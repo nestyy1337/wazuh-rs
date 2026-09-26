@@ -11,11 +11,18 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: matrix
+        run: echo "matrix=$(jq -c '{include}' ci/matrix.json)" >> "$GITHUB_OUTPUT"
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
@@ -31,18 +38,16 @@ jobs:
         run: |
           rustup toolchain install 1.88.0 --profile minimal
           nix develop -c rustup run 1.88.0 cargo test --locked --all-targets
-      - id: matrix
-        run: echo "matrix=$(jq -c '{include}' ci/matrix.json)" >> "$GITHUB_OUTPUT"
   compatibility:
     name: Wazuh ${{ matrix.version }} (${{ matrix.policy }})
-    needs: checks
+    needs: matrix
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     continue-on-error: ${{ matrix.policy == 'observe' }}
     strategy:
       fail-fast: false
       max-parallel: 5
-      matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
