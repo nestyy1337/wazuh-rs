@@ -4,6 +4,8 @@ Async Rust client for Wazuh agent management and SOC investigations. All network
 
 The first implementation targets the Wazuh **4.14.x** manager API, using the **4.14.8** specification, and Wazuh indexer alert/vulnerability searches. It has local HTTP/TLS contract tests, but has **not yet been tested against a running Wazuh deployment**. The crate is unpublished and its public interface is still experimental.
 
+[Compatibility CI](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) runs the same suite against pinned 4.10.5, 4.11.2, 4.12.0, 4.13.1 and 4.14.8 environments. Historical results are observations, with no maintenance or backport promise. See the [testing policy and suite audit](docs/testing.md).
+
 ## Implemented scope
 
 | Area | Operations |

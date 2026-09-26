@@ -1,0 +1,55 @@
+# Testing and compatibility observations
+
+Maintain one async crate with Rust API versioning independent of Wazuh versions. The current required target is 4.14.8. Historical rows measure which operations work; they are not supported release branches or promises to fix old Wazuh versions.
+
+## Suite audit
+
+The original 27 local tests cover transport and workflow behavior: coordinated JWT refresh, partial failures, mutation retry restrictions, pagination, response limits, TLS trust/hostname verification, scroll handling and degraded SOC reports. They use real HTTP sockets, but the responses are synthetic. Client code and fixtures can agree on an incorrect upstream contract. They cannot establish compatibility with any deployed version.
+
+The original ignored live test is a read-only smoke test. It depends on external credentials and inventory, and accepts empty search results. It establishes reachability and some parsing, not the correctness of searches, scan completion or command execution. It remains available for an operator's existing deployment; it is not the matrix suite.
+
+The matrix suite adds known data and observable outcomes. Its 19 cases run against a real manager, indexer and enrolled Linux agent. They cover pagination/filtering, registration/removal, groups/configuration, inventory, known SCA pass/fail results, a changed FIM hash after requesting a scan, logtest matching a fixture rule, and execution of a harmless response script. It also queries seeded alert/vulnerability documents, exhausts a scroll, exercises SOC workflows, and checks that an actual FIM modification reaches the ordinary alert index through Filebeat. Agent restart is tested as dispatch only.
+
+Services may be empty in a container without systemd. Network port results may also be empty. Windows hotfixes, Windows/macOS collection, production RBAC layouts, cluster failover, upgrades, CTI vulnerability detection, large datasets and sustained load are not validated by this Linux fixture. Seeded vulnerability documents prove the query contract, not the vulnerability detection engine.
+
+## Pinned environments
+
+`ci/matrix.json` is the inventory of exact manager/indexer digests, matching upstream configuration commits, agent package checksums, architecture and expected cases. The rows are 4.10.5, 4.11.2, 4.12.0, 4.13.1 and 4.14.8. Images were verified against the Docker Registry v2 manifests. Matching agent packages were downloaded and their SHA256 hashes verified. [Official container repository](https://github.com/wazuh/wazuh-docker), [Wazuh package repository](https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/).
+
+All rows build the same Ubuntu 22.04 agent fixture with the matching Wazuh package. The OS image is pinned by digest, dependencies use Ubuntu snapshot `20260901T000000Z`, and the initial CA package is checksummed. Official agent images are unavailable for some older rows. Snapshot retention is finite, so an unavailable image/package/snapshot must be reported as an infrastructure error, never replaced silently. [Ubuntu snapshots](https://snapshot.ubuntu.com/).
+
+Every environment has a fresh private network and storage, with API ports bound only to host loopback. Generated certificates include the tested hostnames and are trusted explicitly by the Rust clients. Certificate verification stays enabled. The suite checks the running manager and agent versions against the selected row before mutations. Indexer-reported build metadata and the derived agent image ID are recorded alongside the pinned references.
+
+`ManagerClient::info()` reads the actual server identity without a support decision. The matrix uses it so the 4.14-only `check_compatibility()` guard does not prevent observations of older versions. That existing explicit guard is unchanged; a historical passing row does not broaden its promise.
+
+Users and services inventory routes are absent through 4.13.1 and present in 4.14.8. Only these declared cases may turn an HTTP 404 into `unavailable`. Other errors fail. A configured response uses its registered API identifier; the fixture's zero-timeout command becomes `wazuh-rs-marker0`. These are examples of contracts that generic HTTP mocks missed. [4.13.1 specification](https://github.com/wazuh/wazuh/blob/v4.13.1/api/api/spec/spec.yaml), [4.14.8 specification](https://github.com/wazuh/wazuh/blob/v4.14.8/api/api/spec/spec.yaml), [response identifier construction](https://github.com/wazuh/wazuh/blob/v4.14.8/src/config/active-response.c).
+
+## Run and inspect
+
+On a machine with working Docker, Docker Compose and sufficient memory:
+
+```sh
+results=$(mktemp -d /tmp/wazuh-rs-results.XXXXXXXX)
+nix develop -c bash ci/run-matrix.sh 4.14.8 "$results/matrix-4.14.8"
+nix develop -c bash ci/report-matrix.sh "$results"
+```
+
+The fixture needs `vm.max_map_count` of at least 262144; CI sets it on its disposable runner. Local users should set it through their normal host configuration. No production service is required. The harness uses test-only credentials, runs mutations solely against its newly created environment, and removes that environment on exit. It never runs a global Docker prune. Logs and JSON results are copied outside the temporary environment before cleanup. Do not run this ignored integration test manually against an existing deployment.
+
+Each report records the crate commit/version, suite revision, timestamp, CI run, exact image/package tuple, observed versions and each case's result. A running test saves its progress atomically. A timeout or setup failure cannot become a successful empty test run.
+
+CI retains local HTTP/TLS tests and adds formatting, Clippy, dependency audit, script/workflow validation, report-generator checks and tests on the declared Rust 1.88 minimum. Each image row runs independently with fail-fast disabled. The final job publishes a Markdown capability matrix and machine-readable reports as artifacts and in the job summary. Follow the [workflow runs](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) for the current commit; an older green run is not evidence for a new revision.
+
+## Result and regression policy
+
+- `passed`: the case's assertions ran successfully.
+- `failed`: an operation or assertion failed after setup.
+- `unavailable`: a specifically declared historical endpoint returned HTTP 404. This capability is not counted as working.
+- `infrastructure_error`: setup, image retrieval, an interrupted suite or a missing expected case prevented a complete observation.
+- `not_run`: no report exists for that version and requested commit.
+
+The 4.14.8 row and deterministic checks gate the workflow. Historical failures remain visible but do not force compatibility fixes. `ci/baseline.json` holds reviewed observations from a previous tested revision. A previously passing case that fails or becomes unavailable on the same declared environment and suite revision is marked `REGRESSION`. Changing images or the meaning of a case requires a new baseline or suite revision; adding a new case is new coverage, not evidence of a regression.
+
+Before publishing a crate release, run the complete matrix for the release commit, review historical regressions, and retain its reports with the release. To establish a reviewed baseline, copy that run's `reports.json` into the `results` field of `ci/baseline.json`, retaining the suite revision. Never refresh the baseline automatically just to make failures disappear. Publishing the crate and choosing a distribution license are separate steps.
+
+The upstream approach and the distinctions from Elasticsearch's support policy are documented in [testing research](testing-research.md).

@@ -95,10 +95,15 @@ impl ManagerClient {
         Self::builder(base, auth).build()
     }
 
+    /// Reads the actual server identity without declaring version support.
+    pub async fn info(&self) -> Result<ManagerInfo> {
+        self.data(Method::GET, &[], &[], None).await
+    }
+
     /// Inspect the server before using the typed 4.14.x operations. Raw requests
     /// remain available for explicitly handling other versions.
     pub async fn check_compatibility(&self) -> Result<ManagerInfo> {
-        let info: ManagerInfo = self.data(Method::GET, &[], &[], None).await?;
+        let info = self.info().await?;
         let version = info.api_version.trim_start_matches('v');
         if !version.starts_with("4.14.") {
             return Err(Error::UnsupportedVersion {

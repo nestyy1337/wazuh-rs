@@ -1,0 +1,53 @@
+services:
+  manager:
+    image: ${MANAGER_IMAGE:?}
+    platform: linux/amd64
+    hostname: wazuh.manager
+    ports:
+      - "127.0.0.1::55000"
+    environment:
+      INDEXER_URL: https://wazuh.indexer:9200
+      INDEXER_USERNAME: admin
+      INDEXER_PASSWORD: SecretPassword
+      FILEBEAT_SSL_VERIFICATION_MODE: full
+      SSL_CERTIFICATE_AUTHORITIES: /etc/ssl/root-ca.pem
+      SSL_CERTIFICATE: /etc/ssl/filebeat.pem
+      SSL_KEY: /etc/ssl/filebeat.key
+      API_USERNAME: wazuh-wui
+      API_PASSWORD: MyS3cr37P450r.*-
+    volumes:
+      - ${MATRIX_TMP:?}/certs/root-ca.pem:/etc/ssl/root-ca.pem:ro
+      - ${MATRIX_TMP:?}/certs/wazuh.manager.pem:/etc/ssl/filebeat.pem:ro
+      - ${MATRIX_TMP:?}/certs/wazuh.manager-key.pem:/etc/ssl/filebeat.key:ro
+      - ${MATRIX_TMP:?}/manager.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - ${MATRIX_TMP:?}/manager-init.sh:/entrypoint-scripts/99-matrix.sh:ro
+      - ${MATRIX_TMP:?}/certs:/matrix-certs:ro
+      - ${MATRIX_ROOT:?}/ci/fixtures/rules.xml:/wazuh-config-mount/etc/rules/wazuh-rs.xml:ro
+    networks:
+      default:
+        aliases: [wazuh.manager]
+  indexer:
+    image: ${INDEXER_IMAGE:?}
+    platform: linux/amd64
+    hostname: wazuh.indexer
+    environment:
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    ulimits:
+      memlock: {soft: -1, hard: -1}
+      nofile: {soft: 65536, hard: 65536}
+    ports:
+      - "127.0.0.1::9200"
+    volumes:
+      - ${MATRIX_TMP:?}/certs:${INDEXER_CONFIG_ROOT:?}/certs:ro
+      - ${MATRIX_TMP:?}/indexer.yml:${INDEXER_CONFIG_ROOT:?}/opensearch.yml:ro
+      - ${MATRIX_TMP:?}/internal_users.yml:${INDEXER_CONFIG_ROOT:?}/opensearch-security/internal_users.yml:ro
+    networks:
+      default:
+        aliases: [wazuh.indexer]
+  agent:
+    image: ${AGENT_IMAGE:?}
+    platform: linux/amd64
+    hostname: matrix-agent
+    depends_on: [manager]
+    volumes:
+      - ${MATRIX_TMP:?}/fixtures:/fixtures

@@ -1,0 +1,638 @@
+use std::{collections::BTreeSet, env, future::Future, path::PathBuf, time::Instant};
+
+use chrono::{Duration as ChronoDuration, Utc};
+use futures_util::{StreamExt, pin_mut};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::time::{Duration, sleep, timeout};
+use wazuh_rs::{
+    AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
+    ManagerAuth, ManagerClient, Method, Query,
+    indexer::{AlertQuery, CveId, Indicator, TimeRange, VulnerabilityQuery},
+    response::ResponseCommand,
+    soc::{HuntQuery, Section, SocClient, TriageOptions},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Serialize)]
+struct Case {
+    name: &'static str,
+    status: &'static str,
+    seconds: f64,
+    detail: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Report {
+    environment: Value,
+    started_at: chrono::DateTime<Utc>,
+    completed: bool,
+    cases: Vec<Case>,
+    #[serde(skip)]
+    path: PathBuf,
+}
+
+impl Report {
+    async fn save(&self) -> Result<()> {
+        let temporary = self.path.with_extension("tmp");
+        tokio::fs::write(&temporary, serde_json::to_vec_pretty(self)?).await?;
+        tokio::fs::rename(temporary, &self.path).await?;
+        Ok(())
+    }
+
+    async fn run(
+        &mut self,
+        name: &'static str,
+        absent_on_this_version: bool,
+        test: impl Future<Output = Result<()>>,
+    ) -> Result<()> {
+        let started = Instant::now();
+        let (status, detail) = match timeout(Duration::from_secs(90), test).await {
+            Ok(Ok(())) => ("passed", None),
+            Ok(Err(error)) => {
+                let unavailable = absent_on_this_version
+                    && matches!(
+                        error.downcast_ref::<Error>(),
+                        Some(Error::Http { status: 404, .. })
+                    );
+                (
+                    if unavailable { "unavailable" } else { "failed" },
+                    Some(error.to_string()),
+                )
+            }
+            Err(_) => ("failed", Some("case exceeded 90 seconds".into())),
+        };
+        println!("{name}: {status} {}", detail.as_deref().unwrap_or_default());
+        self.cases.push(Case {
+            name,
+            status,
+            seconds: started.elapsed().as_secs_f64(),
+            detail,
+        });
+        self.save().await
+    }
+}
+
+fn require(condition: bool, message: &str) -> Result<()> {
+    if !condition {
+        return Err(message.to_owned().into());
+    }
+    Ok(())
+}
+
+fn successful<T>(batch: Batch<T>) -> Result<Batch<T>> {
+    require(
+        batch.is_success(),
+        &format!(
+            "batch error {}, {} item failures",
+            batch.error, batch.total_failed_items
+        ),
+    )?;
+    Ok(batch)
+}
+
+async fn eventually<F, Fut>(mut check: F) -> Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<bool>>,
+{
+    for _ in 0..40 {
+        if check().await? {
+            return Ok(());
+        }
+        sleep(Duration::from_secs(2)).await;
+    }
+    Err("expected fixture state was not observed within 80 seconds".into())
+}
+
+fn loopback(variable: &str) -> Result<String> {
+    let value = env::var(variable)?;
+    let url = url::Url::parse(&value)?;
+    require(
+        matches!(url.host_str(), Some("127.0.0.1" | "localhost")),
+        "matrix writes require a loopback fixture URL",
+    )?;
+    Ok(value)
+}
+
+#[tokio::test]
+#[ignore = "creates and mutates disposable fixtures; invoke through ci/run-matrix.sh"]
+async fn image_compatibility() -> Result<()> {
+    require(
+        env::var("WAZUH_MATRIX_DISPOSABLE").as_deref() == Ok("1"),
+        "disposable matrix environment required",
+    )?;
+    let environment: Value = serde_json::from_str(&env::var("WAZUH_MATRIX_ENV")?)?;
+    let expected = environment["row"]["version"]
+        .as_str()
+        .ok_or("missing matrix version")?
+        .to_owned();
+    let extended = environment["row"]["extended_inventory"]
+        .as_bool()
+        .ok_or("missing capability declaration")?;
+    let mut report = Report {
+        environment,
+        started_at: Utc::now(),
+        completed: false,
+        cases: Vec::new(),
+        path: env::var("WAZUH_MATRIX_REPORT")?.into(),
+    };
+    report.environment["crate_version"] = json!(env!("CARGO_PKG_VERSION"));
+    report.save().await?;
+    let ca = tokio::fs::read(env::var("WAZUH_API_CA")?).await?;
+    let options = ConnectionOptions::default()
+        .root_certificate_pem(ca)
+        .timeout(Duration::from_secs(10));
+    let manager = ManagerClient::builder(
+        loopback("WAZUH_API_URL")?,
+        ManagerAuth::credentials(env::var("WAZUH_API_USER")?, env::var("WAZUH_API_PASSWORD")?),
+    )
+    .connection(options.clone())
+    .build()?;
+    let indexer = IndexerClient::builder(
+        loopback("WAZUH_INDEXER_URL")?,
+        IndexerAuth::basic(
+            env::var("WAZUH_INDEXER_USER")?,
+            env::var("WAZUH_INDEXER_PASSWORD")?,
+        ),
+    )
+    .connection(options.clone())
+    .alert_indices("wazuh-rs-fixture-alerts")
+    .vulnerability_indices("wazuh-rs-fixture-vulnerabilities")
+    .build()?;
+    let agent = AgentId::new(env::var("WAZUH_TEST_AGENT")?)?;
+    let targets = AgentTargets::one(agent.clone());
+    let fixtures = PathBuf::from(env::var("WAZUH_MATRIX_FIXTURES")?);
+    let info = manager.info().await?;
+    require(
+        info.api_version.trim_start_matches('v') == expected,
+        "running API version differs from pinned matrix row",
+    )?;
+    let identity = successful(manager.agents().get(&agent).await?)?;
+    require(
+        identity.affected_items.len() == 1,
+        "fixture agent was not found",
+    )?;
+    require(
+        identity.affected_items[0].version.as_deref()
+            == Some(format!("Wazuh v{expected}").as_str()),
+        "fixture agent version differs from matrix row",
+    )?;
+    report.environment["reported_manager_version"] = json!(info.api_version);
+    report.environment["reported_agent_version"] = json!(identity.affected_items[0].version);
+    report.environment["reported_indexer"] = indexer.raw_json(Method::GET, &[], &[], None).await?;
+    report.save().await?;
+    let query = Query::new().limit(20);
+
+    macro_rules! case {
+        ($name:literal, $body:expr) => {
+            report
+                .run($name, false, async {
+                    $body;
+                    Ok(())
+                })
+                .await?;
+        };
+    }
+
+    case!("agents.read_and_pagination", {
+        let pages = manager.agents().pages(Query::new().limit(1));
+        pin_mut!(pages);
+        let mut ids = BTreeSet::new();
+        while let Some(page) = pages.next().await {
+            for item in successful(page?)?.affected_items {
+                require(ids.insert(item.id), "pagination duplicated an agent")?;
+            }
+        }
+        require(
+            ids.contains(&agent) && ids.len() >= 2,
+            "pagination did not retrieve the fixture and manager",
+        )?;
+        let filtered = successful(
+            manager
+                .agents()
+                .list(&Query::new().wql("name=matrix-agent;status=active"))
+                .await?,
+        )?;
+        require(
+            filtered.affected_items.len() == 1 && filtered.affected_items[0].id == agent,
+            "agent filter returned the wrong identity",
+        )?;
+    });
+    case!("agents.registration_and_removal", {
+        let created = manager
+            .agents()
+            .register("matrix-registration", "any")
+            .await?;
+        require(
+            !created.key.expose_secret().is_empty(),
+            "registration key missing",
+        )?;
+        let registered = successful(manager.agents().get(&created.id).await?)?;
+        require(
+            registered.affected_items.len() == 1,
+            "registered agent cannot be read back",
+        )?;
+        let removed = successful(
+            manager
+                .agents()
+                .remove(&AgentTargets::one(created.id.clone()), true)
+                .await?,
+        )?;
+        require(
+            removed.affected_items.contains(&created.id),
+            "removal did not include the created agent",
+        )?;
+    });
+    case!("groups.lifecycle_and_configuration", {
+        manager.agents().create_group("matrix-group").await?;
+        successful(
+            manager
+                .agents()
+                .assign_group(&agent, "matrix-group")
+                .await?,
+        )?;
+        eventually(|| async {
+            let result = successful(manager.agents().get(&agent).await?)?;
+            Ok(result.affected_items[0]
+                .group
+                .iter()
+                .any(|g| g == "matrix-group"))
+        })
+        .await?;
+        let groups = successful(manager.agents().groups(&query).await?)?;
+        require(
+            groups
+                .affected_items
+                .iter()
+                .any(|g| g.name == "matrix-group"),
+            "created group is absent",
+        )?;
+        successful(
+            manager
+                .agents()
+                .group_configuration("matrix-group", &query)
+                .await?,
+        )?;
+        successful(manager.agents().configuration_sync(&agent).await?)?;
+        manager
+            .agents()
+            .remove_from_group(&agent, "matrix-group")
+            .await?;
+        let deleted = manager
+            .raw_json(
+                Method::DELETE,
+                &["groups"],
+                &[("groups_list".into(), "matrix-group".into())],
+                None,
+            )
+            .await?;
+        require(deleted["error"] == 0, "fixture group cleanup failed")?;
+    });
+    case!("agents.active_configuration", {
+        let config = manager
+            .agents()
+            .active_configuration(&agent, "logcollector", "localfile")
+            .await?;
+        require(config.is_object(), "active configuration is not an object")?;
+    });
+    case!("inventory.os_hardware", {
+        let os = successful(manager.inventory().os(&agent).await?)?;
+        require(
+            os.affected_items
+                .iter()
+                .any(|o| o.hostname.as_deref() == Some("matrix-agent")),
+            "OS hostname missing",
+        )?;
+        require(
+            !successful(manager.inventory().hardware(&agent).await?)?
+                .affected_items
+                .is_empty(),
+            "hardware inventory empty",
+        )?;
+    });
+    case!("inventory.packages", {
+        let packages = successful(manager.inventory().packages(&agent, &query).await?)?;
+        require(
+            packages
+                .affected_items
+                .iter()
+                .any(|p| p.name.is_some() && p.version.is_some()),
+            "package names/versions missing",
+        )?;
+    });
+    case!("inventory.processes", {
+        let processes = successful(manager.inventory().processes(&agent, &query).await?)?;
+        require(
+            processes
+                .affected_items
+                .iter()
+                .any(|p| p.pid.is_some() && p.name.is_some()),
+            "process inventory missing",
+        )?;
+    });
+    case!("inventory.network", {
+        require(
+            !successful(manager.inventory().netiface(&agent, &query).await?)?
+                .affected_items
+                .is_empty(),
+            "network interfaces empty",
+        )?;
+        require(
+            !successful(manager.inventory().netaddr(&agent, &query).await?)?
+                .affected_items
+                .is_empty(),
+            "network addresses empty",
+        )?;
+        successful(manager.inventory().ports(&agent, &query).await?)?;
+    });
+    report
+        .run("inventory.users", !extended, async {
+            eventually(|| async {
+                let users = successful(manager.inventory().users(&agent, &query).await?)?;
+                Ok(users.affected_items.iter().any(|u| {
+                    u.user
+                        .as_ref()
+                        .is_some_and(|u| u.name.as_deref() == Some("root"))
+                }))
+            })
+            .await
+        })
+        .await?;
+    report
+        .run("inventory.services", !extended, async {
+            successful(manager.inventory().services(&agent, &query).await?)?;
+            Ok(())
+        })
+        .await?;
+    case!("sca.known_pass_and_failure", {
+        eventually(|| async {
+            let policies = successful(manager.sca().policies(&agent, &query).await?)?;
+            Ok(policies
+                .affected_items
+                .iter()
+                .any(|p| p.policy_id == "wazuh_rs_fixture"))
+        })
+        .await?;
+        let checks = successful(
+            manager
+                .sca()
+                .checks(&agent, "wazuh_rs_fixture", &Query::new())
+                .await?,
+        )?;
+        require(
+            checks
+                .affected_items
+                .iter()
+                .any(|c| c.result.as_deref() == Some("passed")),
+            "known passing SCA check absent",
+        )?;
+        let failed = successful(
+            manager
+                .sca()
+                .checks(
+                    &agent,
+                    "wazuh_rs_fixture",
+                    &Query::new().filter("result", "failed"),
+                )
+                .await?,
+        )?;
+        require(
+            failed.affected_items.len() == 1 && failed.affected_items[0].remediation.is_some(),
+            "known SCA failure/remediation absent",
+        )?;
+    });
+    case!("fim.scan_and_changed_hash", {
+        let filter = Query::new().filter("file", "/fixtures/fim/known-file");
+        eventually(|| async {
+            Ok(!successful(manager.fim().files(&agent, &filter).await?)?
+                .affected_items
+                .is_empty())
+        })
+        .await?;
+        let original = successful(manager.fim().files(&agent, &filter).await?)?.affected_items[0]
+            .sha256
+            .clone();
+        require(original.is_some(), "original FIM hash absent")?;
+        tokio::fs::write(
+            fixtures.join("fim/known-file"),
+            b"changed by compatibility test\n",
+        )
+        .await?;
+        successful(manager.fim().run_scan(&targets).await?)?;
+        eventually(|| async {
+            let result = successful(manager.fim().files(&agent, &filter).await?)?;
+            Ok(result
+                .affected_items
+                .iter()
+                .any(|f| f.sha256.is_some() && f.sha256 != original))
+        })
+        .await?;
+        require(
+            !successful(manager.fim().last_scan(&agent).await?)?
+                .affected_items
+                .is_empty(),
+            "last scan metadata absent",
+        )?;
+    });
+    case!("detection.rules_decoders_logtest", {
+        require(
+            !successful(
+                manager
+                    .detection()
+                    .rules(&Query::new().filter("rule_ids", "100001"))
+                    .await?,
+            )?
+            .affected_items
+            .is_empty(),
+            "fixture rule absent",
+        )?;
+        require(
+            !successful(manager.detection().decoders(&query).await?)?
+                .affected_items
+                .is_empty(),
+            "decoders empty",
+        )?;
+        let result = manager
+            .detection()
+            .logtest(
+                r#"{"wazuh_rs_fixture":"known-event"}"#,
+                "matrix",
+                "syslog",
+                None,
+            )
+            .await?;
+        let id = result
+            .output
+            .as_ref()
+            .and_then(|v| v.pointer("/rule/id"))
+            .ok_or("logtest did not match a rule")?;
+        require(
+            id == "100001" || id == 100001,
+            "logtest matched the wrong rule",
+        )?;
+    });
+    case!("response.dispatch_and_execution", {
+        let receipt = manager
+            .response()
+            .dispatch(&targets, &ResponseCommand::new("wazuh-rs-marker0")?)
+            .await?;
+        successful(receipt.dispatch)?;
+        eventually(|| async {
+            Ok(tokio::fs::read_to_string(fixtures.join("response/marker"))
+                .await
+                .ok()
+                .as_deref()
+                == Some("executed\n"))
+        })
+        .await?;
+    });
+
+    let time = TimeRange::new(
+        Utc::now() - ChronoDuration::hours(1),
+        Utc::now() + ChronoDuration::minutes(1),
+    )?;
+    case!("indexer.seeded_alert_queries_and_scroll", {
+        indexer
+            .raw_json(
+                Method::PUT,
+                &["wazuh-rs-fixture-alerts"],
+                &[],
+                Some(&json!({"mappings":{"properties":{
+                    "timestamp":{"type":"date"},"agent":{"properties":{"id":{"type":"keyword"}}},
+                    "rule":{"properties":{"id":{"type":"keyword"},"level":{"type":"integer"}}},
+                    "data":{"properties":{"srcip":{"type":"ip"}}}
+                }}})),
+            )
+            .await?;
+        for id in ["one", "two", "three"] {
+            indexer.raw_json(Method::PUT, &["wazuh-rs-fixture-alerts", "_doc", id], &[("refresh".into(), "true".into())],
+                Some(&json!({"timestamp":Utc::now(),"agent":{"id":agent},"rule":{"id":"100001","level":10},"data":{"srcip":"192.0.2.10"},"fixture":{"id":id}}))).await?;
+        }
+        let alert_query = AlertQuery::new(time.clone())
+            .agent(&agent)
+            .minimum_level(10)
+            .indicator(&Indicator::Ip("192.0.2.10".parse()?))?
+            .page_size(1);
+        let hits = indexer.search_alerts(&alert_query).await?;
+        require(
+            hits.is_complete()
+                && hits.is_truncated()
+                && hits.hits.total.value() == 3
+                && hits.hits.hits.len() == 1,
+            "alert query/pagination metadata incorrect",
+        )?;
+        let mut scroll = indexer
+            .scroll_alerts(&alert_query, Duration::from_secs(60))
+            .await?;
+        let mut ids = BTreeSet::new();
+        while let Some(page) = scroll.next_page().await? {
+            require(page.is_complete(), "incomplete scroll page")?;
+            for hit in page.hits.hits {
+                require(ids.insert(hit.id), "scroll duplicated a hit")?;
+            }
+        }
+        require(ids.len() == 3, "scroll lost fixture documents")?;
+        scroll.close().await?;
+    });
+    case!("indexer.seeded_vulnerability_queries", {
+        indexer.raw_json(Method::PUT, &["wazuh-rs-fixture-vulnerabilities"], &[], Some(&json!({"mappings":{"properties":{
+            "agent":{"properties":{"id":{"type":"keyword"}}},"vulnerability":{"properties":{"id":{"type":"keyword"},"severity":{"type":"keyword"}}},
+            "package":{"properties":{"name":{"type":"keyword"}}}
+        }}}))).await?;
+        indexer.raw_json(Method::PUT, &["wazuh-rs-fixture-vulnerabilities", "_doc", "known"], &[("refresh".into(), "true".into())],
+            Some(&json!({"agent":{"id":agent},"package":{"name":"fixture-package","version":"1.0"},"vulnerability":{"id":"CVE-2026-12345","severity":"High"}}))).await?;
+        let query = VulnerabilityQuery::new()
+            .agent(&agent)
+            .cve(&CveId::new("CVE-2026-12345")?)
+            .severity("High")
+            .package("fixture-package");
+        let result = indexer.search_vulnerabilities(&query).await?;
+        require(
+            result.is_complete()
+                && result.hits.total.value() == 1
+                && result.hits.hits[0]
+                    .source
+                    .package
+                    .as_ref()
+                    .and_then(|p| p.name.as_deref())
+                    == Some("fixture-package"),
+            "known vulnerability fixture missing",
+        )?;
+    });
+    case!("soc.triage_and_hunt", {
+        let soc = SocClient::new("matrix", manager.clone(), indexer.clone())?;
+        let hunt = soc
+            .hunt(&HuntQuery::Cve(CveId::new("CVE-2026-12345")?), 10)
+            .await?;
+        require(
+            hunt.complete
+                && !hunt.truncated
+                && hunt.endpoints.len() == 1
+                && hunt.endpoints[0].agent.agent_id == agent,
+            "hunt attribution incorrect",
+        )?;
+        let triage = soc
+            .triage(&agent, &TriageOptions::new(time.clone()))
+            .await?;
+        require(
+            matches!(triage.identity, Section::Available { limited: false, .. }),
+            "triage identity unavailable",
+        )?;
+        require(
+            matches!(
+                triage.vulnerabilities,
+                Section::Available { limited: false, .. }
+            ),
+            "triage vulnerability fixture unavailable",
+        )?;
+        require(
+            matches!(triage.users, Section::Available { .. }) == extended,
+            "triage did not retain expected inventory availability",
+        )?;
+    });
+    case!("ingestion.fim_alert", {
+        let ingestion = IndexerClient::builder(
+            loopback("WAZUH_INDEXER_URL")?,
+            IndexerAuth::basic(
+                env::var("WAZUH_INDEXER_USER")?,
+                env::var("WAZUH_INDEXER_PASSWORD")?,
+            ),
+        )
+        .connection(options)
+        .build()?;
+        let query = AlertQuery::new(time)
+            .agent(&agent)
+            .filter(json!({"term":{"syscheck.path":"/fixtures/fim/known-file"}}));
+        eventually(|| async {
+            let hits = match ingestion.search_alerts(&query).await {
+                Ok(hits) => hits,
+                Err(Error::Http { status: 404, .. }) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
+            Ok(hits.is_complete()
+                && hits.hits.hits.iter().any(|hit| {
+                    hit.source
+                        .syscheck
+                        .as_ref()
+                        .is_some_and(|s| s["event"] == "modified" && s["sha256_after"].is_string())
+                }))
+        })
+        .await?;
+    });
+    case!("agents.restart_dispatch", {
+        let restarted = successful(manager.agents().restart(&targets).await?)?;
+        require(
+            restarted.affected_items.contains(&agent),
+            "restart dispatch omitted the fixture agent",
+        )?;
+    });
+
+    report.completed = true;
+    report.save().await?;
+    require(
+        report.cases.iter().all(|case| case.status != "failed"),
+        "compatibility failures recorded in result.json",
+    )
+}

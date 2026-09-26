@@ -1,0 +1,20 @@
+policy:
+  id: wazuh_rs_fixture
+  file: wazuh-rs-sca.yaml
+  name: Wazuh Rust compatibility fixture
+  description: Deterministic local file checks for the disposable test agent.
+checks:
+  - id: 990001
+    title: Fixture file exists
+    description: Check the known file.
+    rationale: Exercise a passing result.
+    remediation: Restore the test fixture.
+    condition: all
+    rules: ['f:/fixtures/fim/known-file']
+  - id: 990002
+    title: Absent fixture file
+    description: Check a deliberately absent file.
+    rationale: Exercise a failing result.
+    remediation: This finding is intentional in the compatibility fixture.
+    condition: all
+    rules: ['f:/fixtures/intentionally-absent']

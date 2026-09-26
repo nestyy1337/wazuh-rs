@@ -1,0 +1,7 @@
+<group name="wazuh_rs,">
+  <rule id="100001" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="wazuh_rs_fixture">^known-event$</field>
+    <description>Wazuh Rust compatibility fixture event.</description>
+  </rule>
+</group>

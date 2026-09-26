@@ -1,0 +1,89 @@
+name: Tests and compatibility observations
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'tests/**', 'ci/**', '!ci/baseline.json', 'Cargo.*', 'flake.*', '.github/workflows/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - run: nix develop -c cargo fmt --all -- --check
+      - run: nix develop -c cargo clippy --locked --all-targets -- -D warnings
+      - run: nix develop -c cargo test --locked --all-targets
+      - run: nix develop -c cargo test --locked --doc
+      - run: nix develop -c shellcheck ci/*.sh ci/fixtures/*.sh
+      - run: nix develop -c actionlint
+      - run: nix develop -c bash ci/test-report.sh
+      - run: nix develop -c cargo audit
+      - name: Verify declared Rust minimum
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          nix develop -c rustup run 1.88.0 cargo test --locked --all-targets
+      - id: matrix
+        run: echo "matrix=$(jq -c '{include}' ci/matrix.json)" >> "$GITHUB_OUTPUT"
+  compatibility:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.policy == 'observe' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - run: sudo sysctl -w vm.max_map_count=262144
+      - name: Build suite
+        run: nix develop -c cargo test --locked --test compatibility --no-run
+      - name: Run pinned environment
+        env:
+          MATRIX_VERSION: ${{ matrix.version }}
+        run: nix develop -c bash ci/run-matrix.sh "$MATRIX_VERSION" "$RUNNER_TEMP/matrix-results"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: matrix-${{ matrix.version }}
+          path: ${{ runner.temp }}/matrix-results/
+          if-no-files-found: warn
+          retention-days: 30
+  report:
+    needs: [checks, compatibility]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: matrix-*
+          path: ${{ runner.temp }}/matrix-results
+      - name: Generate matrix and enforce current target
+        env:
+          MATRIX_EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          status=0
+          bash ci/report-matrix.sh "$RUNNER_TEMP/matrix-results" || status=$?
+          cat "$RUNNER_TEMP/matrix-results/matrix.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: compatibility-matrix
+          path: |
+            ${{ runner.temp }}/matrix-results/matrix.md
+            ${{ runner.temp }}/matrix-results/summary.json
+            ${{ runner.temp }}/matrix-results/reports.json
+          retention-days: 90
