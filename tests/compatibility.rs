@@ -8,6 +8,7 @@ use tokio::time::{Duration, sleep, timeout};
 use wazuh_rs::{
     AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
     ManagerAuth, ManagerClient, Method, Query,
+    health::Daemon,
     indexer::{AlertQuery, CveId, Indicator, TimeRange, VulnerabilityQuery},
     response::ResponseCommand,
     soc::{HuntQuery, Section, SocClient, TriageOptions},
@@ -227,6 +228,130 @@ async fn image_compatibility() -> Result<()> {
             "agent filter returned the wrong identity",
         )?;
     });
+    case!("health.agent_collection", {
+        tokio::fs::write(
+            fixtures.join("collected.log"),
+            b"wazuh-rs collection health probe\n",
+        )
+        .await?;
+        eventually(|| async {
+            let stats = successful(manager.health().logcollector_stats(&agent).await?)?;
+            Ok(stats.affected_items.iter().any(|stats| {
+                stats
+                    .global
+                    .as_ref()
+                    .and_then(|global| global.files.as_ref())
+                    .is_some_and(|files| {
+                        files.iter().any(|file| {
+                            file.location.as_deref() == Some("/fixtures/collected.log")
+                                && file.events.unwrap_or(0) > 0
+                        })
+                    })
+            }))
+        })
+        .await?;
+        let stats = successful(manager.health().agent_stats(&agent).await?)?;
+        require(
+            stats
+                .affected_items
+                .iter()
+                .any(|stats| stats.msg_sent.unwrap_or(0) > 0 && stats.last_ack.is_some()),
+            "endpoint send counters missing",
+        )?;
+        let daemons = successful(
+            manager
+                .health()
+                .agent_daemon_stats(&agent, &[Daemon::Remoted, Daemon::Analysisd])
+                .await?,
+        )?;
+        require(
+            daemons.affected_items.len() == 2
+                && daemons.affected_items.iter().all(|daemon| {
+                    daemon.timestamp.is_some()
+                        && daemon
+                            .agents
+                            .as_ref()
+                            .is_some_and(|agents| !agents.is_empty())
+                }),
+            "manager per-agent statistics missing",
+        )?;
+    });
+    case!("health.manager", {
+        let health = manager.health();
+        let status = successful(health.manager_status().await?)?;
+        require(
+            status
+                .affected_items
+                .iter()
+                .any(|s| s.daemons.get("wazuh-analysisd").map(String::as_str) == Some("running")),
+            "analysisd is not running",
+        )?;
+        let stats = successful(
+            health
+                .manager_daemon_stats(&[Daemon::Analysisd, Daemon::Remoted, Daemon::Db])
+                .await?,
+        )?;
+        require(
+            stats.affected_items.len() == 3
+                && stats.affected_items.iter().all(|s| {
+                    s.timestamp.is_some() && s.metrics.as_ref().is_some_and(|m| !m.is_empty())
+                }),
+            "manager daemon metrics missing",
+        )?;
+        let logs = successful(
+            health
+                .manager_logs(&Query::new().limit(1).sort("-timestamp"))
+                .await?,
+        )?;
+        require(
+            logs.affected_items.len() == 1
+                && logs.affected_items[0].timestamp.is_some()
+                && logs.affected_items[0].description.is_some(),
+            "manager log missing",
+        )?;
+    });
+    case!("health.cluster_status", {
+        let status = manager.health().cluster_status().await?;
+        require(
+            ["yes", "no"].contains(&status.enabled.as_str())
+                && ["yes", "no"].contains(&status.running.as_str()),
+            "cluster status missing",
+        )?;
+        if status.enabled == "no" {
+            require(
+                manager.health().cluster_health(&[]).await.is_err(),
+                "disabled cluster returned a health report",
+            )?;
+        } else {
+            let nodes = successful(manager.health().cluster_nodes(&query).await?)?;
+            require(
+                !nodes.affected_items.is_empty(),
+                "enabled cluster has no visible nodes",
+            )?;
+            let health = successful(manager.health().cluster_health(&[]).await?)?;
+            require(
+                !health.affected_items.is_empty(),
+                "cluster health has no nodes",
+            )?;
+            for node in nodes.affected_items {
+                let name = node.name.ok_or("cluster node has no name")?;
+                successful(manager.health().node_status(&name).await?)?;
+                successful(
+                    manager
+                        .health()
+                        .node_daemon_stats(&name, &[Daemon::Remoted])
+                        .await?,
+                )?;
+                successful(
+                    manager
+                        .health()
+                        .node_logs(&name, &Query::new().limit(1))
+                        .await?,
+                )?;
+            }
+        }
+    });
+
     case!("agents.active_configuration", {
         let config = manager
             .agents()

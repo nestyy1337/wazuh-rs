@@ -12,6 +12,7 @@ The first implementation targets the Wazuh **4.14.x** manager API, using the **4
 | --- | --- |
 | Agent management | List/filter/page agents, inspect status, register, remove, restart, list/create groups, assign/remove membership, inspect group/active configuration and synchronization |
 | Endpoint inventory | OS, hardware, packages, processes, ports, network interfaces/addresses, services, users, Windows hotfixes |
+| Collection health | Endpoint send/buffer counters, logcollector events/drops, manager and per-agent daemon metrics, manager/node status and logs, cluster nodes and synchronization health |
 | File integrity | Query current file records and last scan, request a scan, search indexed change events |
 | Configuration assessment | Policies, scores, checks, failed findings and remediation |
 | Detection | Rules, decoders, logtest with optional session reuse |
@@ -20,6 +21,8 @@ The first implementation targets the Wazuh **4.14.x** manager API, using the **4
 | SOC workflows | Bounded endpoint triage and indicator/CVE hunts with evidence grouped by deployment and agent |
 
 `ManagerClient` and `IndexerClient` have independent URLs, credentials, TLS settings and connection limits. `SocClient` composes them. Unknown response fields are retained in `extra` maps, and both clients expose `raw_json` for endpoints without typed methods. Adding coverage does not require redesigning authentication or introducing a second client stack.
+
+`manager.health()` reads collection health. `agent_stats(&agent)` reports endpoint send/buffer counters; `logcollector_stats(&agent)` includes per-file events and target drops. `agent_daemon_stats(&agent, &[])` reports the manager's processing of that agent's traffic. Manager/node daemon metrics retain nested counters and queues without assuming that all versions expose the same fields. Counters may reset on restart; a connected agent or running daemon does not prove that expected events reached the indexer. Cluster errors and batch failures remain visible. Manager/node log queries cover only Wazuh's last 2000 log entries.
 
 ## Use it
 

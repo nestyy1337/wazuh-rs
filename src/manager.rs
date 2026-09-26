@@ -131,6 +131,9 @@ impl ManagerClient {
     pub fn detection(&self) -> crate::detection::Detection<'_> {
         crate::detection::Detection(self)
     }
+    pub fn health(&self) -> crate::health::Health<'_> {
+        crate::health::Health(self)
+    }
 
     async fn token(&self, rejected: Option<u64>) -> Result<(HeaderValue, u64)> {
         if let ManagerAuth::Bearer(secret) = &self.0.auth {

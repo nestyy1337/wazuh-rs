@@ -7,7 +7,8 @@
     "inventory.network", "inventory.users", "inventory.services", "sca.known_pass_and_failure",
     "fim.scan_and_changed_hash", "detection.rules_decoders_logtest", "response.dispatch_and_execution",
     "indexer.seeded_alert_queries_and_scroll", "indexer.seeded_vulnerability_queries", "soc.triage_and_hunt",
-    "ingestion.fim_alert", "agents.restart_dispatch"
+    "ingestion.fim_alert", "agents.restart_dispatch",
+    "health.agent_collection", "health.manager", "health.cluster_status"
   ],
   "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
   "fixture_dependencies": {

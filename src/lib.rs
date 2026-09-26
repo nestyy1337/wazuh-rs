@@ -9,6 +9,7 @@ pub mod agents;
 pub mod detection;
 pub mod error;
 pub mod fim;
+pub mod health;
 pub mod indexer;
 pub mod inventory;
 pub mod manager;
