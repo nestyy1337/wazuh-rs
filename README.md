@@ -2,7 +2,7 @@
 
 Async Rust client for Wazuh agent management and SOC investigations. All network operations use Tokio; there is no blocking client or sync feature.
 
-The first implementation targets the Wazuh **4.14.x** manager API, using the **4.14.8** specification, and Wazuh indexer alert/vulnerability searches. It has local HTTP/TLS contract tests, but has **not yet been tested against a running Wazuh deployment**. The crate is unpublished and its public interface is still experimental.
+The first implementation targets the Wazuh **4.14.x** manager API, using the **4.14.8** specification, and Wazuh indexer alert/vulnerability searches. It has local HTTP/TLS tests and a compatibility suite against real manager, indexer and Linux agent containers. The crate is unpublished and its public interface is still experimental.
 
 [Compatibility CI](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) runs the same suite against pinned 4.10.5, 4.11.2, 4.12.0, 4.13.1 and 4.14.8 environments. Historical results are observations, with no maintenance or backport promise. See the [testing policy and suite audit](docs/testing.md).
 
@@ -129,7 +129,7 @@ With a disposable Wazuh deployment configured through the variables above, selec
 WAZUH_TEST_AGENT=001 nix develop -c cargo test --test live -- --ignored
 ```
 
-Actual enrollment, group changes, scan completion, endpoint command execution, RBAC differences, index mappings and large-data behavior still need live validation before operational use. The examples compile and the underlying workflows run in fixture tests; the examples have not been executed against Wazuh.
+The container matrix exercises enrollment, group changes, SCA results, FIM scan results and ingestion, endpoint command execution, seeded searches and SOC workflows. Its observations apply to the pinned Linux environments and stated assertions. Windows/macOS inventory, production RBAC and mappings, cluster behavior, CTI vulnerability detection, automatic agent reloads and large datasets still need validation. The standalone examples compile but are not executed by the matrix.
 
 Next coverage should build on that validation: configuration writes, agent upgrades/task tracking, more inventory sources, rootcheck, MITRE metadata, manager/cluster health and detection-content management. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
 

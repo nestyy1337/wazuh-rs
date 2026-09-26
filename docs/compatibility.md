@@ -33,4 +33,6 @@ The SDK does not assert a complete mapping for arbitrary Wazuh integrations. Bui
 
 ## Validation boundary
 
-Local HTTP/TLS tests exercise the client's actual transport and public methods, including concurrent authentication, partial data and mutation failure paths. They are not official-server integration tests. The ignored live test performs only reads and can establish basic compatibility for one configured manager, indexer and agent; it does not test writes or command execution. A supported release requires running those scenarios in a disposable environment and testing representative Linux/Windows inventory and custom index mappings.
+Local HTTP/TLS tests exercise the client's actual transport and public methods, including concurrent authentication, partial data and mutation failure paths. The separate container matrix runs 19 cases against pinned official manager/indexer images and an enrolled Linux agent. It tests known SCA results, FIM scan results and actual ingestion, response execution, agent/group operations, seeded indexer queries and SOC workflows. See the [testing policy and limitations](testing.md) and [CI reports](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml).
+
+These observations do not establish Windows/macOS compatibility, arbitrary index mappings, production RBAC, CTI detection or cluster behavior. Historical rows do not broaden the explicit 4.14-only compatibility guard or promise fixes for older servers. The original ignored live test remains a read-only smoke test for an operator's existing deployment.

@@ -33,6 +33,7 @@ cleanup() {
   fi
   "${compose[@]}" logs --no-color > "$results/containers.log" 2>&1 || true
   "${compose[@]}" exec -T manager cat /var/ossec/logs/ossec.log > "$results/manager.log" 2>&1 || true
+  "${compose[@]}" exec -T manager cat /var/ossec/logs/api.log > "$results/api.log" 2>&1 || true
   "${compose[@]}" exec -T agent cat /var/ossec/logs/ossec.log > "$results/agent.log" 2>&1 || true
   "${compose[@]}" down --volumes --remove-orphans --timeout 15 || true
   docker image rm "$AGENT_IMAGE" >/dev/null 2>&1 || true

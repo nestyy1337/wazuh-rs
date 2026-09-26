@@ -227,31 +227,6 @@ async fn image_compatibility() -> Result<()> {
             "agent filter returned the wrong identity",
         )?;
     });
-    case!("agents.registration_and_removal", {
-        let created = manager
-            .agents()
-            .register("matrix-registration", "any")
-            .await?;
-        require(
-            !created.key.expose_secret().is_empty(),
-            "registration key missing",
-        )?;
-        let registered = successful(manager.agents().get(&created.id).await?)?;
-        require(
-            registered.affected_items.len() == 1,
-            "registered agent cannot be read back",
-        )?;
-        let removed = successful(
-            manager
-                .agents()
-                .remove(&AgentTargets::one(created.id.clone()), true)
-                .await?,
-        )?;
-        require(
-            removed.affected_items.contains(&created.id),
-            "removal did not include the created agent",
-        )?;
-    });
     case!("agents.active_configuration", {
         let config = manager
             .agents()
@@ -648,6 +623,31 @@ async fn image_compatibility() -> Result<()> {
         require(
             restarted.affected_items.contains(&agent),
             "restart dispatch omitted the fixture agent",
+        )?;
+    });
+    case!("agents.registration_and_removal", {
+        let created = manager
+            .agents()
+            .register("matrix-registration", "any")
+            .await?;
+        require(
+            !created.key.expose_secret().is_empty(),
+            "registration key missing",
+        )?;
+        let registered = successful(manager.agents().get(&created.id).await?)?;
+        require(
+            registered.affected_items.len() == 1,
+            "registered agent cannot be read back",
+        )?;
+        let removed = successful(
+            manager
+                .agents()
+                .remove(&AgentTargets::one(created.id.clone()), true)
+                .await?,
+        )?;
+        require(
+            removed.affected_items.contains(&created.id),
+            "removal did not include the created agent",
         )?;
     });
 
