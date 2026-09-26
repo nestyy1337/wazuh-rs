@@ -1,6 +1,6 @@
 # Testing and compatibility observations
 
-Maintain one async crate with Rust API versioning independent of Wazuh versions. The current required target is 4.14.8. Historical rows measure which operations work; they are not supported release branches or promises to fix old Wazuh versions.
+Maintain one async crate with Rust API versioning independent of Wazuh versions. The current required target is 4.14.8. Historical rows measure which operations work; they are not supported release branches or promises to fix old Wazuh versions. The [recorded matrix](compatibility-matrix.md) contains the reviewed baseline and its CI provenance.
 
 ## Suite audit
 
@@ -14,7 +14,7 @@ Services may be empty in a container without systemd. Network port results may a
 
 The fixture disables automatic agent reloads and waits for the shared command definition, executor socket and active-response configuration before testing one-shot dispatch. Wazuh 4.14 can keep an agent connected while replacing its executor during a reload; an accepted command in that interval need not execute. The first matrix run exposed this race. Automatic reload reliability is outside this suite, and the client must not retry an accepted action to conceal it. SCA readiness waits for the checks themselves because Wazuh sends a policy summary before its first check dump. [Agent reload sequence](https://github.com/wazuh/wazuh/blob/v4.14.8/src/client-agent/agentd.c), [command map refresh](https://github.com/wazuh/wazuh/blob/v4.14.8/src/os_execd/execd.c), [SCA first-scan delivery](https://github.com/wazuh/wazuh/blob/v4.14.8/src/wazuh_modules/wm_sca.c).
 
-Registration/removal runs last because changing `client.keys` can reset a manager's cached agent cipher on older Wazuh versions. The first rerun reproduced authentication warnings and control-request timeouts on 4.10.5 and 4.12.0. Wazuh fixed the cipher preservation bug in 4.14.8. Separating these mutations gives repeatable endpoint observations; a historical passing row does not establish reliability when enrollment changes overlap endpoint operations. [Upstream fix and reproduction](https://github.com/wazuh/wazuh/pull/37524).
+Registration/removal runs last because changing `client.keys` can reset a manager's cached agent cipher on older Wazuh versions. A [recorded run](https://github.com/nestyy1337/wazuh-rs/actions/runs/36239482603) reproduced authentication warnings and control-request timeouts on 4.10.5 and 4.12.0. Wazuh fixed the cipher preservation bug in 4.14.8. Separating these mutations gives repeatable endpoint observations; a historical passing row does not establish reliability when enrollment changes overlap endpoint operations. [Upstream fix and reproduction](https://github.com/wazuh/wazuh/pull/37524).
 
 ## Pinned environments
 
