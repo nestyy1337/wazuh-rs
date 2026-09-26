@@ -19,11 +19,18 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
     $a.fixture_dependencies == $b.fixture_dependencies and
     ($a.row | {manager,indexer,agent_sha256,docker_source}) == ($b.row | {manager,indexer,agent_sha256,docker_source});
   [$config[0].include[] as $row |
-    ([$reports[0][] | select(.environment.row.version == $row.version)] | first) as $result |
+    ([$reports[0][] | select(.environment.row.version == $row.version)] | first) as $candidate |
+    (if $candidate != null and ($expected_commit == "" or $candidate.environment.commit == $expected_commit)
+      then $candidate else null end) as $result |
     ([$baseline[0].results[] | select(.environment.row.version == $row.version)] | first) as $before |
     {version:$row.version,policy:$row.policy,
-     status:(if $result == null or ($expected_commit != "" and $result.environment.commit != $expected_commit) then "not_run"
-       elif $result.completed != true or ($result.cases | map(.name) | sort) != ($config[0].cases | sort) then "infrastructure_error"
+     status:(if $result == null then "not_run"
+       elif $result.completed != true or
+         (comparable($result.environment; $config[0] + {row:$row}) | not) or
+         ($result.cases | map(.name) | sort) != ($config[0].cases | sort) or
+         any($result.cases[]; .status != "passed" and .status != "failed" and
+           (.status != "unavailable" or $row.extended_inventory or
+             (.name != "inventory.users" and .name != "inventory.services"))) then "infrastructure_error"
        elif any($result.cases[]; .status == "failed") then "failed" else "passed" end),
      phase:$result.phase,commit:$result.environment.commit,
      cases:[$result.cases[]? | . as $case |
@@ -33,10 +40,10 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
 {
   printf '# Wazuh compatibility observations\n\n'
   printf 'Each column is one pinned manager/indexer/agent tuple. Historical observations do not promise fixes or backports.\n\n'
-  jq -r '"| Result | " + (map(.version + " (" + .policy + ")") | join(" | ")) + " |",
+  jq -r --slurpfile config "$root/ci/matrix.json" '"| Result | " + (map(.version + " (" + .policy + ")") | join(" | ")) + " |",
     "|---|" + (map("---") | join("|")) + "|",
     "| Overall | " + (map(.status) | join(" | ")) + " |",
-    . as $rows | (map(.cases[].name) | unique)[] as $name |
+    . as $rows | $config[0].cases[] as $name |
     "| " + $name + " | " + ([$rows[] |
       ([.cases[] | select(.name == $name)] | first) as $case |
       if $case == null then "not_run" elif $case.regression then "REGRESSION" else $case.status end] | join(" | ")) + " |"

@@ -22,7 +22,20 @@ jq -e '.[] | select(.version == "4.10.5") | .status == "failed" and .cases[0].re
 if MATRIX_EXPECTED_COMMIT=new_commit bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
   printf 'Stale report incorrectly passed the gate\n' >&2; exit 1
 fi
-jq -e 'all(.[]; .status == "not_run")' "$scratch/summary.json" >/dev/null
+jq -e 'all(.[]; .status == "not_run" and .cases == [])' "$scratch/summary.json" >/dev/null
+
+cp "$scratch/matrix-4.14.8/result.json" "$scratch/valid.json"
+jq '.environment.row.manager = "different-image"' "$scratch/valid.json" > "$scratch/matrix-4.14.8/result.json"
+if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
+  printf 'Wrong environment incorrectly passed the gate\n' >&2; exit 1
+fi
+jq -e '.[] | select(.version == "4.14.8") | .status == "infrastructure_error"' "$scratch/summary.json" >/dev/null
+
+jq '.cases[0].status = "unavailable"' "$scratch/valid.json" > "$scratch/matrix-4.14.8/result.json"
+if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
+  printf 'Undeclared unavailable case incorrectly passed the gate\n' >&2; exit 1
+fi
+cp "$scratch/valid.json" "$scratch/matrix-4.14.8/result.json"
 
 jq '.cases = []' "$scratch/matrix-4.14.8/result.json" > "$scratch/changed.json"
 mv "$scratch/changed.json" "$scratch/matrix-4.14.8/result.json"

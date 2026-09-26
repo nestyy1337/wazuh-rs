@@ -58,7 +58,14 @@ impl Report {
                     );
                 (
                     if unavailable { "unavailable" } else { "failed" },
-                    Some(error.to_string()),
+                    Some(match error.downcast_ref::<Error>() {
+                        Some(Error::Decode(source)) => format!("invalid response JSON: {source}"),
+                        Some(Error::Http { status, body }) => format!("HTTP {status}: {body}"),
+                        Some(Error::Api { code, details }) => {
+                            format!("API error {code}: {details}")
+                        }
+                        _ => error.to_string(),
+                    }),
                 )
             }
             Err(_) => ("failed", Some("case exceeded 90 seconds".into())),
@@ -85,8 +92,8 @@ fn successful<T>(batch: Batch<T>) -> Result<Batch<T>> {
     require(
         batch.is_success(),
         &format!(
-            "batch error {}, {} item failures",
-            batch.error, batch.total_failed_items
+            "batch error {}, {} item failures: {:?}",
+            batch.error, batch.total_failed_items, batch.failed_items
         ),
     )?;
     Ok(batch)

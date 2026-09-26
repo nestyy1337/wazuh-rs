@@ -73,7 +73,7 @@ for name in wazuh.manager wazuh.indexer admin; do
     -extfile "$MATRIX_TMP/certs/extensions" -out "$MATRIX_TMP/certs/$name.pem" >/dev/null 2>&1
 done
 cp "$MATRIX_TMP/certs/wazuh.indexer-key.pem" "$MATRIX_TMP/certs/wazuh.indexer.key"
-chmod 644 "$MATRIX_TMP"/certs/*.pem "$MATRIX_TMP"/certs/*-key.pem
+chmod 644 "$MATRIX_TMP"/certs/*.pem "$MATRIX_TMP/certs/wazuh.indexer.key"
 cat > "$MATRIX_TMP/manager-init.sh" <<'INIT'
 #!/usr/bin/env bash
 set -euo pipefail

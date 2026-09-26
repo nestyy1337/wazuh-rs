@@ -34,6 +34,7 @@ jobs:
       - id: matrix
         run: echo "matrix=$(jq -c '{include}' ci/matrix.json)" >> "$GITHUB_OUTPUT"
   compatibility:
+    name: Wazuh ${{ matrix.version }} (${{ matrix.policy }})
     needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
