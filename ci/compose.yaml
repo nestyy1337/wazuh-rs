@@ -3,6 +3,8 @@ services:
     image: ${MANAGER_IMAGE:?}
     platform: linux/amd64
     hostname: wazuh.manager
+    ulimits:
+      nofile: {soft: 655360, hard: 655360}
     ports:
       - "127.0.0.1::55000"
     environment:

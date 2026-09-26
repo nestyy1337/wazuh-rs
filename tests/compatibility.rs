@@ -252,51 +252,6 @@ async fn image_compatibility() -> Result<()> {
             "removal did not include the created agent",
         )?;
     });
-    case!("groups.lifecycle_and_configuration", {
-        manager.agents().create_group("matrix-group").await?;
-        successful(
-            manager
-                .agents()
-                .assign_group(&agent, "matrix-group")
-                .await?,
-        )?;
-        eventually(|| async {
-            let result = successful(manager.agents().get(&agent).await?)?;
-            Ok(result.affected_items[0]
-                .group
-                .iter()
-                .any(|g| g == "matrix-group"))
-        })
-        .await?;
-        let groups = successful(manager.agents().groups(&query).await?)?;
-        require(
-            groups
-                .affected_items
-                .iter()
-                .any(|g| g.name == "matrix-group"),
-            "created group is absent",
-        )?;
-        successful(
-            manager
-                .agents()
-                .group_configuration("matrix-group", &query)
-                .await?,
-        )?;
-        successful(manager.agents().configuration_sync(&agent).await?)?;
-        manager
-            .agents()
-            .remove_from_group(&agent, "matrix-group")
-            .await?;
-        let deleted = manager
-            .raw_json(
-                Method::DELETE,
-                &["groups"],
-                &[("groups_list".into(), "matrix-group".into())],
-                None,
-            )
-            .await?;
-        require(deleted["error"] == 0, "fixture group cleanup failed")?;
-    });
     case!("agents.active_configuration", {
         let config = manager
             .agents()
@@ -376,10 +331,20 @@ async fn image_compatibility() -> Result<()> {
     case!("sca.known_pass_and_failure", {
         eventually(|| async {
             let policies = successful(manager.sca().policies(&agent, &query).await?)?;
-            Ok(policies
-                .affected_items
-                .iter()
-                .any(|p| p.policy_id == "wazuh_rs_fixture"))
+            Ok(policies.affected_items.iter().any(|p| {
+                p.policy_id == "wazuh_rs_fixture" && p.pass == Some(1) && p.fail == Some(1)
+            }))
+        })
+        .await?;
+        eventually(|| async {
+            let checks = successful(
+                manager
+                    .sca()
+                    .checks(&agent, "wazuh_rs_fixture", &Query::new())
+                    .await?,
+            )?;
+            Ok(checks.affected_items.len() == 2
+                && checks.affected_items.iter().all(|c| c.result.is_some()))
         })
         .await?;
         let checks = successful(
@@ -389,11 +354,14 @@ async fn image_compatibility() -> Result<()> {
                 .await?,
         )?;
         require(
-            checks
-                .affected_items
-                .iter()
-                .any(|c| c.result.as_deref() == Some("passed")),
-            "known passing SCA check absent",
+            checks.affected_items.iter().any(|c| {
+                c.title.as_deref() == Some("Fixture file exists")
+                    && c.result.as_deref() == Some("passed")
+            }),
+            &format!(
+                "known passing SCA check absent: {:?}",
+                checks.affected_items
+            ),
         )?;
         let failed = successful(
             manager
@@ -406,7 +374,9 @@ async fn image_compatibility() -> Result<()> {
                 .await?,
         )?;
         require(
-            failed.affected_items.len() == 1 && failed.affected_items[0].remediation.is_some(),
+            failed.affected_items.len() == 1
+                && failed.affected_items[0].title.as_deref() == Some("Absent fixture file")
+                && failed.affected_items[0].remediation.is_some(),
             "known SCA failure/remediation absent",
         )?;
     });
@@ -448,7 +418,7 @@ async fn image_compatibility() -> Result<()> {
             !successful(
                 manager
                     .detection()
-                    .rules(&Query::new().filter("rule_ids", "100001"))
+                    .rules(&Query::new().filter("rule_ids", "110001"))
                     .await?,
             )?
             .affected_items
@@ -476,7 +446,7 @@ async fn image_compatibility() -> Result<()> {
             .and_then(|v| v.pointer("/rule/id"))
             .ok_or("logtest did not match a rule")?;
         require(
-            id == "100001" || id == 100001,
+            id == "110001" || id == 110001,
             "logtest matched the wrong rule",
         )?;
     });
@@ -515,7 +485,7 @@ async fn image_compatibility() -> Result<()> {
             .await?;
         for id in ["one", "two", "three"] {
             indexer.raw_json(Method::PUT, &["wazuh-rs-fixture-alerts", "_doc", id], &[("refresh".into(), "true".into())],
-                Some(&json!({"timestamp":Utc::now(),"agent":{"id":agent},"rule":{"id":"100001","level":10},"data":{"srcip":"192.0.2.10"},"fixture":{"id":id}}))).await?;
+                Some(&json!({"timestamp":Utc::now(),"agent":{"id":agent},"rule":{"id":"110001","level":10},"data":{"srcip":"192.0.2.10"},"fixture":{"id":id}}))).await?;
         }
         let alert_query = AlertQuery::new(time.clone())
             .agent(&agent)
@@ -627,6 +597,51 @@ async fn image_compatibility() -> Result<()> {
                 }))
         })
         .await?;
+    });
+    case!("groups.lifecycle_and_configuration", {
+        manager.agents().create_group("matrix-group").await?;
+        successful(
+            manager
+                .agents()
+                .assign_group(&agent, "matrix-group")
+                .await?,
+        )?;
+        eventually(|| async {
+            let result = successful(manager.agents().get(&agent).await?)?;
+            Ok(result.affected_items[0]
+                .group
+                .iter()
+                .any(|g| g == "matrix-group"))
+        })
+        .await?;
+        let groups = successful(manager.agents().groups(&query).await?)?;
+        require(
+            groups
+                .affected_items
+                .iter()
+                .any(|g| g.name == "matrix-group"),
+            "created group is absent",
+        )?;
+        successful(
+            manager
+                .agents()
+                .group_configuration("matrix-group", &query)
+                .await?,
+        )?;
+        successful(manager.agents().configuration_sync(&agent).await?)?;
+        manager
+            .agents()
+            .remove_from_group(&agent, "matrix-group")
+            .await?;
+        let deleted = manager
+            .raw_json(
+                Method::DELETE,
+                &["groups"],
+                &[("groups_list".into(), "matrix-group".into())],
+                None,
+            )
+            .await?;
+        require(deleted["error"] == 0, "fixture group cleanup failed")?;
     });
     case!("agents.restart_dispatch", {
         let restarted = successful(manager.agents().restart(&targets).await?)?;

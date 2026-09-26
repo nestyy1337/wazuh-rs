@@ -33,7 +33,7 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
              (.name != "inventory.users" and .name != "inventory.services"))) then "infrastructure_error"
        elif any($result.cases[]; .status == "failed") then "failed" else "passed" end),
      phase:$result.phase,commit:$result.environment.commit,
-     cases:[$result.cases[]? | . as $case |
+     cases:[$result | select(. != null and comparable(.environment; $config[0] + {row:$row})) | .cases[]? | . as $case |
        . + {regression:($before != null and comparable($result.environment; $before.environment) and
           (.status == "failed" or .status == "unavailable") and any($before.cases[]; .name == $case.name and .status == "passed"))}]}]
   ' > "$directory/summary.json"

@@ -29,7 +29,7 @@ jq '.environment.row.manager = "different-image"' "$scratch/valid.json" > "$scra
 if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
   printf 'Wrong environment incorrectly passed the gate\n' >&2; exit 1
 fi
-jq -e '.[] | select(.version == "4.14.8") | .status == "infrastructure_error"' "$scratch/summary.json" >/dev/null
+jq -e '.[] | select(.version == "4.14.8") | .status == "infrastructure_error" and .cases == []' "$scratch/summary.json" >/dev/null
 
 jq '.cases[0].status = "unavailable"' "$scratch/valid.json" > "$scratch/matrix-4.14.8/result.json"
 if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then

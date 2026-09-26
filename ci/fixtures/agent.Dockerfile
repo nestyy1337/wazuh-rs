@@ -12,7 +12,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       ca-certificates lsb-release debconf adduser procps \
     && rm -rf /var/lib/apt/lists/*
 COPY wazuh-agent.deb /tmp/wazuh-agent.deb
-RUN dpkg -i /tmp/wazuh-agent.deb && rm /tmp/wazuh-agent.deb
+RUN dpkg -i /tmp/wazuh-agent.deb && rm /tmp/wazuh-agent.deb \
+    && rm -f /var/ossec/ruleset/sca/*.yml /var/ossec/ruleset/sca/*.yaml
 COPY agent.conf /var/ossec/etc/ossec.conf
 COPY sca.yaml /var/ossec/etc/wazuh-rs-sca.yaml
 COPY marker.sh /var/ossec/active-response/bin/wazuh-rs-marker

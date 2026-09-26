@@ -47,6 +47,7 @@ docker info >/dev/null
 mkdir -p "$MATRIX_TMP/certs" "$MATRIX_TMP/agent" "$MATRIX_TMP/fixtures/fim" "$MATRIX_TMP/fixtures/response"
 chmod 755 "$MATRIX_TMP"
 printf '%s\n' initial > "$MATRIX_TMP/fixtures/fim/known-file"
+touch "$MATRIX_TMP/fixtures/collected.log"
 chmod 666 "$MATRIX_TMP/fixtures/fim/known-file"
 upstream="https://raw.githubusercontent.com/wazuh/wazuh-docker/$(jq -r .docker_source <<< "$row")/single-node"
 curl --fail --silent --show-error --retry 3 "$upstream/config/wazuh_indexer/wazuh.indexer.yml" -o "$MATRIX_TMP/indexer.yml"
@@ -122,7 +123,7 @@ while ((SECONDS < deadline)); do
 done
 [[ $ready == true ]] || { printf 'Manager/indexer readiness timed out\n' >&2; exit 1; }
 
-phase=agent_inventory
+phase=agent_readiness
 ready=false
 deadline=$((SECONDS + 360))
 while ((SECONDS < deadline)); do
@@ -131,13 +132,18 @@ while ((SECONDS < deadline)); do
     "$WAZUH_API_URL/agents" | jq -r '.data.affected_items[0].id // empty') || agent=''
   if [[ -n "$agent" ]] && curl --fail --silent --max-time 3 --cacert "$WAZUH_API_CA" \
       -H "Authorization: Bearer $token" "$WAZUH_API_URL/syscollector/$agent/os" \
-      | jq -e '.data.total_affected_items > 0' >/dev/null; then
+      | jq -e '.data.total_affected_items > 0' >/dev/null \
+    && "${compose[@]}" exec -T agent sh -c \
+      'test -S /var/ossec/queue/alerts/execq && grep -q "^wazuh-rs-marker0 - " /var/ossec/etc/shared/ar.conf' 2>/dev/null \
+    && curl --fail --silent --max-time 3 --cacert "$WAZUH_API_CA" \
+      -H "Authorization: Bearer $token" "$WAZUH_API_URL/agents/$agent/config/com/active-response" \
+      | jq -e '.error == 0 and (.data | type == "object")' >/dev/null; then
     ready=true
     break
   fi
   sleep 2
 done
-[[ $ready == true ]] || { printf 'Enrolled agent inventory timed out\n' >&2; exit 1; }
+[[ $ready == true ]] || { printf 'Enrolled agent inventory/response readiness timed out\n' >&2; exit 1; }
 export WAZUH_TEST_AGENT="$agent"
 phase=tests
 cargo test --locked --test compatibility -- --ignored --nocapture 2>&1 | tee "$results/tests.log"
