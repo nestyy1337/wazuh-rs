@@ -1,0 +1,88 @@
+use crate::{Batch, Error, ManagerClient, Query, Result, SecretString, inventory::NumericId};
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Rule {
+    pub id: NumericId,
+    #[serde(default)]
+    pub level: Option<u8>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Decoder {
+    pub name: String,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub details: Option<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+pub struct LogtestResult {
+    #[serde(default)]
+    pub token: Option<SecretString>,
+    #[serde(default)]
+    pub alert: Option<bool>,
+    #[serde(default)]
+    pub output: Option<Value>,
+    #[serde(default)]
+    pub messages: Vec<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl std::fmt::Debug for LogtestResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogtestResult")
+            .field("alert", &self.alert)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct Detection<'a>(pub(crate) &'a ManagerClient);
+impl Detection<'_> {
+    pub async fn rules(&self, query: &Query) -> Result<Batch<Rule>> {
+        self.0
+            .batch(Method::GET, &["rules"], &query.params()?, None)
+            .await
+    }
+    pub async fn decoders(&self, query: &Query) -> Result<Batch<Decoder>> {
+        self.0
+            .batch(Method::GET, &["decoders"], &query.params()?, None)
+            .await
+    }
+    /// Optional session tokens allow testing stateful detection rules.
+    pub async fn logtest(
+        &self,
+        event: &str,
+        location: &str,
+        log_format: &str,
+        session: Option<&SecretString>,
+    ) -> Result<LogtestResult> {
+        if event.is_empty() || location.is_empty() || log_format.is_empty() {
+            return Err(Error::InvalidInput(
+                "event, location and log format are required",
+            ));
+        }
+        let mut body = json!({"event": event, "location": location, "log_format": log_format});
+        if let Some(session) = session {
+            body["token"] = json!(session.expose_secret());
+        }
+        self.0
+            .data(Method::PUT, &["logtest"], &[], Some(&body))
+            .await
+    }
+}

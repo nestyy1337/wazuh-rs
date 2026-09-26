@@ -1,0 +1,187 @@
+use crate::{
+    AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result, SecretString, types::segment,
+};
+use futures_core::Stream;
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: AgentId,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Retains new statuses introduced by future servers.
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(default)]
+    pub group: Vec<String>,
+    #[serde(default, rename = "lastKeepAlive")]
+    pub last_keep_alive: Option<String>,
+    #[serde(default, rename = "dateAdd")]
+    pub date_added: Option<String>,
+    #[serde(default)]
+    pub os: Option<OperatingSystem>,
+    #[serde(default)]
+    pub group_config_status: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OperatingSystem {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub platform: Option<String>,
+    #[serde(default)]
+    pub arch: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Group {
+    pub name: String,
+    #[serde(default)]
+    pub count: Option<usize>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Registration {
+    pub id: AgentId,
+    pub key: SecretString,
+}
+
+pub struct Agents<'a>(pub(crate) &'a ManagerClient);
+
+impl Agents<'_> {
+    pub async fn list(&self, query: &Query) -> Result<Batch<Agent>> {
+        self.0
+            .batch(Method::GET, &["agents"], &query.params()?, None)
+            .await
+    }
+    pub fn pages(&self, query: Query) -> impl Stream<Item = Result<Batch<Agent>>> + Send + 'static {
+        self.0.pages(vec!["agents".into()], query)
+    }
+    pub async fn get(&self, id: &AgentId) -> Result<Batch<Agent>> {
+        self.list(&Query::new().filter("agents_list", id.as_str()))
+            .await
+    }
+    pub async fn register(&self, name: &str, ip: &str) -> Result<Registration> {
+        if name.is_empty() || ip.is_empty() {
+            return Err(Error::InvalidInput("agent name and IP cannot be empty"));
+        }
+        self.0
+            .data(
+                Method::POST,
+                &["agents"],
+                &[],
+                Some(&json!({"name": name, "ip": ip})),
+            )
+            .await
+    }
+    pub async fn remove(&self, targets: &AgentTargets, purge: bool) -> Result<Batch<AgentId>> {
+        let mut query = targets.query()?;
+        query.extend([
+            ("status".into(), "all".into()),
+            ("older_than".into(), "0s".into()),
+            ("purge".into(), purge.to_string()),
+        ]);
+        self.0
+            .batch(Method::DELETE, &["agents"], &query, None)
+            .await
+    }
+    pub async fn restart(&self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
+        self.0
+            .batch(Method::PUT, &["agents", "restart"], &targets.query()?, None)
+            .await
+    }
+    pub async fn groups(&self, query: &Query) -> Result<Batch<Group>> {
+        self.0
+            .batch(Method::GET, &["groups"], &query.params()?, None)
+            .await
+    }
+    pub async fn create_group(&self, group: &str) -> Result<Value> {
+        segment(group)?;
+        self.0
+            .acknowledged(
+                Method::POST,
+                &["groups"],
+                &[],
+                Some(&json!({"group_id": group})),
+            )
+            .await
+    }
+    pub async fn assign_group(&self, agent: &AgentId, group: &str) -> Result<Batch<AgentId>> {
+        agent.require_endpoint()?;
+        segment(group)?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["agents", agent.as_str(), "group", group],
+                &[("force_single_group".into(), "false".into())],
+                None,
+            )
+            .await
+    }
+    pub async fn remove_from_group(&self, agent: &AgentId, group: &str) -> Result<Value> {
+        agent.require_endpoint()?;
+        segment(group)?;
+        self.0
+            .acknowledged(
+                Method::DELETE,
+                &["agents", agent.as_str(), "group", group],
+                &[],
+                None,
+            )
+            .await
+    }
+    pub async fn group_configuration(&self, group: &str, query: &Query) -> Result<Batch<Value>> {
+        segment(group)?;
+        self.0
+            .batch(
+                Method::GET,
+                &["groups", group, "configuration"],
+                &query.params()?,
+                None,
+            )
+            .await
+    }
+    pub async fn configuration_sync(&self, agent: &AgentId) -> Result<Batch<Value>> {
+        self.0
+            .batch(
+                Method::GET,
+                &["agents", agent.as_str(), "group", "is_sync"],
+                &[],
+                None,
+            )
+            .await
+    }
+    pub async fn active_configuration(
+        &self,
+        agent: &AgentId,
+        component: &str,
+        configuration: &str,
+    ) -> Result<Value> {
+        segment(component)?;
+        segment(configuration)?;
+        self.0
+            .data(
+                Method::GET,
+                &["agents", agent.as_str(), "config", component, configuration],
+                &[],
+                None,
+            )
+            .await
+    }
+}

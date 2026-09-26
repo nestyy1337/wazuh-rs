@@ -1,0 +1,320 @@
+use crate::{
+    Batch, ConnectionOptions, Error, Query, Result, SecretString,
+    transport::{Transport, basic, bearer},
+};
+use base64::Engine;
+use futures_core::Stream;
+use reqwest::{Method, StatusCode, header::HeaderValue};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::Mutex;
+
+#[derive(Clone, Debug)]
+pub enum ManagerAuth {
+    Credentials {
+        username: String,
+        password: SecretString,
+    },
+    Bearer(SecretString),
+}
+
+impl ManagerAuth {
+    pub fn credentials(username: impl Into<String>, password: impl Into<String>) -> Self {
+        Self::Credentials {
+            username: username.into(),
+            password: SecretString::new(password),
+        }
+    }
+    pub fn bearer(token: impl Into<String>) -> Self {
+        Self::Bearer(SecretString::new(token))
+    }
+}
+
+#[derive(Clone)]
+pub struct ManagerClient(Arc<Inner>);
+
+struct Inner {
+    transport: Transport,
+    auth: ManagerAuth,
+    token: Mutex<Option<Token>>,
+}
+
+struct Token {
+    header: HeaderValue,
+    generation: u64,
+    expires_at: Option<i64>,
+}
+
+pub struct ManagerBuilder {
+    base: String,
+    auth: ManagerAuth,
+    connection: ConnectionOptions,
+}
+
+impl ManagerBuilder {
+    pub fn connection(mut self, connection: ConnectionOptions) -> Self {
+        self.connection = connection;
+        self
+    }
+    pub fn build(self) -> Result<ManagerClient> {
+        match &self.auth {
+            ManagerAuth::Credentials { username, password } => {
+                basic(username, password.expose_secret())?;
+            }
+            ManagerAuth::Bearer(secret) => {
+                bearer(secret.expose_secret())?;
+            }
+        }
+        Ok(ManagerClient(Arc::new(Inner {
+            transport: Transport::new(&self.base, self.connection)?,
+            auth: self.auth,
+            token: Mutex::new(None),
+        })))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManagerInfo {
+    pub api_version: String,
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl ManagerClient {
+    pub fn builder(base: impl Into<String>, auth: ManagerAuth) -> ManagerBuilder {
+        ManagerBuilder {
+            base: base.into(),
+            auth,
+            connection: ConnectionOptions::default(),
+        }
+    }
+    pub fn new(base: impl Into<String>, auth: ManagerAuth) -> Result<Self> {
+        Self::builder(base, auth).build()
+    }
+
+    /// Inspect the server before using the typed 4.14.x operations. Raw requests
+    /// remain available for explicitly handling other versions.
+    pub async fn check_compatibility(&self) -> Result<ManagerInfo> {
+        let info: ManagerInfo = self.data(Method::GET, &[], &[], None).await?;
+        let version = info.api_version.trim_start_matches('v');
+        if !version.starts_with("4.14.") {
+            return Err(Error::UnsupportedVersion {
+                version: info.api_version,
+            });
+        }
+        Ok(info)
+    }
+
+    pub fn agents(&self) -> crate::agents::Agents<'_> {
+        crate::agents::Agents(self)
+    }
+    pub fn inventory(&self) -> crate::inventory::Inventory<'_> {
+        crate::inventory::Inventory(self)
+    }
+    pub fn fim(&self) -> crate::fim::Fim<'_> {
+        crate::fim::Fim(self)
+    }
+    pub fn sca(&self) -> crate::sca::Sca<'_> {
+        crate::sca::Sca(self)
+    }
+    pub fn response(&self) -> crate::response::ActiveResponse<'_> {
+        crate::response::ActiveResponse(self)
+    }
+    pub fn detection(&self) -> crate::detection::Detection<'_> {
+        crate::detection::Detection(self)
+    }
+
+    async fn token(&self, rejected: Option<u64>) -> Result<(HeaderValue, u64)> {
+        if let ManagerAuth::Bearer(secret) = &self.0.auth {
+            return Ok((bearer(secret.expose_secret())?, 0));
+        }
+        let mut cached = self.0.token.lock().await;
+        if let Some(token) = cached.as_ref() {
+            let fresh = token
+                .expires_at
+                .is_none_or(|exp| exp > chrono::Utc::now().timestamp() + 30);
+            if fresh && rejected != Some(token.generation) {
+                return Ok((token.header.clone(), token.generation));
+            }
+        }
+        let ManagerAuth::Credentials { username, password } = &self.0.auth else {
+            unreachable!()
+        };
+        let auth = basic(username, password.expose_secret())?;
+        let body = self
+            .0
+            .transport
+            .send(
+                Method::POST,
+                &["security", "user", "authenticate"],
+                &[],
+                None,
+                &auth,
+                false,
+            )
+            .await?
+            .json()?;
+        api_code(&body)?;
+        let secret = body
+            .pointer("/data/token")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .ok_or(Error::Protocol("authentication response has no token"))?;
+        let header = bearer(secret)?;
+        let expires_at = secret
+            .split('.')
+            .nth(1)
+            .and_then(|part| {
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(part)
+                    .ok()
+            })
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|claims| claims.get("exp").and_then(Value::as_i64));
+        let generation = cached.as_ref().map_or(1, |token| token.generation + 1);
+        *cached = Some(Token {
+            header: header.clone(),
+            generation,
+            expires_at,
+        });
+        Ok((header, generation))
+    }
+
+    /// Same-origin JSON escape hatch. `path` contains unescaped path segments.
+    /// GET/HEAD can retry transient HTTP failures. Mutations can only be retried
+    /// after an explicit 401, once, using a newly authenticated token.
+    /// Wazuh's JSON `error` field is preserved for the caller to interpret.
+    pub async fn raw_json(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let (header, generation) = self.token(None).await?;
+        let replay_safe = method == Method::GET || method == Method::HEAD;
+        let response = self
+            .0
+            .transport
+            .send(method.clone(), path, query, body, &header, replay_safe)
+            .await?;
+        if response.status == StatusCode::UNAUTHORIZED
+            && matches!(self.0.auth, ManagerAuth::Credentials { .. })
+        {
+            let (header, _) = self.token(Some(generation)).await?;
+            return self
+                .0
+                .transport
+                .send(method, path, query, body, &header, replay_safe)
+                .await?
+                .json();
+        }
+        response.json()
+    }
+
+    pub(crate) async fn data<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<&Value>,
+    ) -> Result<T> {
+        let response = self.raw_json(method, path, query, body).await?;
+        api_code(&response)?;
+        Ok(serde_json::from_value(
+            response
+                .get("data")
+                .cloned()
+                .ok_or(Error::Protocol("missing response data"))?,
+        )?)
+    }
+
+    pub(crate) async fn batch<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<&Value>,
+    ) -> Result<Batch<T>> {
+        let response = self.raw_json(method, path, query, body).await?;
+        let code = response
+            .get("error")
+            .and_then(Value::as_u64)
+            .ok_or(Error::Protocol("missing API outcome code"))?;
+        if code > 2 || (code != 0 && response.get("data").is_none()) {
+            return Err(Error::Api {
+                code,
+                details: response,
+            });
+        }
+        let mut batch: Batch<T> = serde_json::from_value(
+            response
+                .get("data")
+                .cloned()
+                .ok_or(Error::Protocol("missing batch data"))?,
+        )?;
+        batch.error = code;
+        batch.message = response
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if code != 0 && batch.total_failed_items == 0 && batch.failed_items.is_empty() {
+            return Err(Error::Api {
+                code,
+                details: response,
+            });
+        }
+        Ok(batch)
+    }
+
+    /// Lazily fetch pages, preserving every page's partial-failure metadata.
+    /// A partial/failed batch is yielded once and ends the stream.
+    pub fn pages<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: Vec<String>,
+        mut query: Query,
+    ) -> impl Stream<Item = Result<Batch<T>>> + Send + 'static {
+        let client = self.clone();
+        async_stream::try_stream! {
+            loop {
+                let parts: Vec<_> = path.iter().map(String::as_str).collect();
+                let batch = client.batch::<T>(Method::GET, &parts, &query.params()?, None).await?;
+                let count = batch.affected_items.len();
+                let more = batch.is_success() && batch.has_more(query.offset);
+                if more && count == 0 { Err(Error::Protocol("pagination made no progress"))?; }
+                query.offset = query.offset.checked_add(count).ok_or(Error::Protocol("pagination offset overflow"))?;
+                yield batch;
+                if !more { break; }
+            }
+        }
+    }
+
+    pub(crate) async fn acknowledged(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let response = self.raw_json(method, path, query, body).await?;
+        api_code(&response)?;
+        Ok(response)
+    }
+}
+
+fn api_code(response: &Value) -> Result<()> {
+    let code = response
+        .get("error")
+        .and_then(Value::as_u64)
+        .ok_or(Error::Protocol("missing API outcome code"))?;
+    if code != 0 {
+        return Err(Error::Api {
+            code,
+            details: response.clone(),
+        });
+    }
+    Ok(())
+}

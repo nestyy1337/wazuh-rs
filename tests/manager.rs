@@ -1,0 +1,425 @@
+mod common;
+use common::{Reply, Server, batch, options};
+use futures_util::{StreamExt, pin_mut};
+use serde_json::json;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use wazuh_rs::{
+    AgentId, AgentTargets, Error, ManagerAuth, ManagerClient, Method, Query,
+    response::ResponseCommand,
+};
+
+#[tokio::test]
+async fn concurrent_requests_share_login_and_refresh_after_401() {
+    let logins = Arc::new(AtomicUsize::new(0));
+    let count = logins.clone();
+    let server = Server::start(move |request| {
+        if request.path == "/security/user/authenticate" {
+            assert_eq!(request.method, "POST");
+            assert!(request.authorization.starts_with("Basic "));
+            let token = if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                "expired-token"
+            } else {
+                "fresh-token"
+            };
+            return Reply::json(200, json!({"error": 0, "data": {"token": token}}))
+                .delay(Duration::from_millis(25));
+        }
+        if request.authorization == "Bearer expired-token" {
+            return Reply::json(401, json!({"error": 6002}));
+        }
+        assert_eq!(request.authorization, "Bearer fresh-token");
+        Reply::json(
+            200,
+            batch(
+                json!([{"id":"001","status":"future-status","new_field":42}]),
+                1,
+            ),
+        )
+    })
+    .await;
+    let client = server.manager_auth(ManagerAuth::credentials("soc", "password-secret"));
+    let results = futures_util::future::join_all((0..20).map(|_| {
+        let client = client.clone();
+        async move { client.agents().list(&Query::new()).await.unwrap() }
+    }))
+    .await;
+    assert_eq!(logins.load(Ordering::SeqCst), 2);
+    assert_eq!(results[0].affected_items[0].id.as_str(), "001");
+    assert_eq!(
+        results[0].affected_items[0].status.as_deref(),
+        Some("future-status")
+    );
+    assert_eq!(results[0].affected_items[0].extra["new_field"], 42);
+}
+
+#[tokio::test]
+async fn token_expiration_is_refreshed_before_the_next_request() {
+    use base64::Engine;
+    let expired = format!(
+        "e30.{}.signature",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"exp":1}"#)
+    );
+    let count = Arc::new(AtomicUsize::new(0));
+    let logins = count.clone();
+    let server = Server::start(move |request| {
+        if request.path.ends_with("authenticate") {
+            let token = if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                &expired
+            } else {
+                "fresh"
+            };
+            return Reply::json(200, json!({"error":0,"data":{"token":token}}));
+        }
+        Reply::json(200, batch(json!([]), 0))
+    })
+    .await;
+    let client = server.manager_auth(ManagerAuth::credentials("soc", "password"));
+    client.agents().list(&Query::new()).await.unwrap();
+    client.agents().list(&Query::new()).await.unwrap();
+    assert_eq!(logins.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn partial_and_total_batch_failures_survive_http_200() {
+    let server = Server::start(|_| Reply::json(200, json!({"error":2,"message":"partial","data":{
+        "affected_items":["001"],"total_affected_items":1,
+        "failed_items":[{"id":["999"],"error":{"code":1701,"message":"missing"}}],"total_failed_items":1
+    }}))).await;
+    let targets =
+        AgentTargets::selected([AgentId::new("001").unwrap(), AgentId::new("999").unwrap()])
+            .unwrap();
+    let result = server.manager().agents().restart(&targets).await.unwrap();
+    assert!(!result.is_success());
+    assert_eq!(result.failed_items[0].id, vec![json!("999")]);
+    assert_eq!(result.affected_items[0].as_str(), "001");
+    assert_eq!(server.requests()[0].query["agents_list"], "001,999");
+    let server = Server::start(|_| Reply::json(200, json!({"error":1,"data":{
+        "affected_items":[],"total_affected_items":0,
+        "failed_items":[{"id":["001","999"],"error":{"code":1701,"message":"missing"}}],"total_failed_items":2
+    }}))).await;
+    let result = server.manager().agents().restart(&targets).await.unwrap();
+    assert!(!result.is_success());
+    assert!(result.affected_items.is_empty());
+    assert_eq!(result.total_failed_items, 2);
+}
+
+#[tokio::test]
+async fn api_errors_and_auth_errors_are_not_successful_empty_results() {
+    let server =
+        Server::start(|_| Reply::json(200, json!({"error":1701,"message":"secret-echo"}))).await;
+    let err = server
+        .manager()
+        .agents()
+        .list(&Query::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Api { code: 1701, .. }));
+    assert!(!format!("{err:?} {err}").contains("secret-echo"));
+    let server = Server::start(|_| Reply::json(401, json!({"error":6002}))).await;
+    assert!(matches!(
+        server.manager().agents().list(&Query::new()).await,
+        Err(Error::Http { status: 401, .. })
+    ));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn services_and_users_decode_nested_inventory_records() {
+    let server = Server::start(|request| {
+        let item = if request.path.ends_with("/services") {
+            json!({"service":{"name":"sshd","enabled":"enabled","state":"running"},"process":{"pid":51,"executable":"/usr/sbin/sshd","args":"-D"},"scan":{"time":"2026-09-26T08:00:00Z"}})
+        } else {
+            json!({"user":{"name":"analyst","id":1000,"group_id":1000,"shell":"/bin/bash","password_status":"usable","uid_signed":1000},"process_pid":51})
+        };
+        Reply::json(200,batch(json!([item]),1))
+    }).await;
+    let client = server.manager();
+    let agent = AgentId::new("001").unwrap();
+    let services = client
+        .inventory()
+        .services(&agent, &Query::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        services.affected_items[0]
+            .service
+            .as_ref()
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("sshd")
+    );
+    assert_eq!(
+        services.affected_items[0]
+            .process
+            .as_ref()
+            .unwrap()
+            .executable
+            .as_deref(),
+        Some("/usr/sbin/sshd")
+    );
+    let users = client
+        .inventory()
+        .users(&agent, &Query::new())
+        .await
+        .unwrap();
+    let account = users.affected_items[0].user.as_ref().unwrap();
+    assert_eq!(account.name.as_deref(), Some("analyst"));
+    assert_eq!(account.extra["uid_signed"], 1000);
+}
+
+#[tokio::test]
+async fn version_check_rejects_unsupported_contracts() {
+    let server =
+        Server::start(|_| Reply::json(200, json!({"error":0,"data":{"api_version":"5.0.0"}})))
+            .await;
+    assert!(matches!(
+        server.manager().check_compatibility().await,
+        Err(Error::UnsupportedVersion { .. })
+    ));
+}
+
+#[tokio::test]
+async fn endpoint_mutations_reject_manager_identity_without_sending() {
+    let server = Server::start(|_| panic!("invalid target must not reach the server")).await;
+    let client = server.manager();
+    let manager = AgentId::new("000").unwrap();
+    let targets = AgentTargets::one(manager.clone());
+    assert!(client.agents().restart(&targets).await.is_err());
+    assert!(client.agents().remove(&targets, true).await.is_err());
+    assert!(client.agents().assign_group(&manager, "soc").await.is_err());
+    assert!(
+        client
+            .agents()
+            .remove_from_group(&manager, "soc")
+            .await
+            .is_err()
+    );
+    assert!(client.fim().run_scan(&targets).await.is_err());
+    assert!(
+        client
+            .response()
+            .dispatch(&targets, &ResponseCommand::new("configured").unwrap())
+            .await
+            .is_err()
+    );
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn pages_advance_by_actual_count_and_preserve_filters() {
+    let server = Server::start(|request| {
+        assert_eq!(request.query["q"], "status=active;name~web");
+        match request.query["offset"].as_str() {
+            "0" => Reply::json(200, batch(json!([{"id":"001"},{"id":"002"}]), 3)),
+            "2" => Reply::json(200, batch(json!([{"id":"003"}]), 3)),
+            _ => panic!("unexpected page"),
+        }
+    })
+    .await;
+    let pages = server
+        .manager()
+        .agents()
+        .pages(Query::new().limit(500).wql("status=active;name~web"));
+    pin_mut!(pages);
+    let mut ids = Vec::new();
+    while let Some(page) = pages.next().await {
+        ids.extend(
+            page.unwrap()
+                .affected_items
+                .into_iter()
+                .map(|a| a.id.to_string()),
+        );
+    }
+    assert_eq!(ids, ["001", "002", "003"]);
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn pagination_refuses_no_progress() {
+    let server = Server::start(|_| Reply::json(200, batch(json!([]), 10))).await;
+    let pages = server.manager().agents().pages(Query::new());
+    pin_mut!(pages);
+    assert!(matches!(pages.next().await, Some(Err(Error::Protocol(_)))));
+    assert!(pages.next().await.is_none());
+}
+
+#[tokio::test]
+async fn mutations_are_not_replayed_on_503_or_timeout() {
+    let server = Server::start(|_| Reply::json(503, json!({"error":"busy"}))).await;
+    let client = server.manager();
+    let targets = AgentTargets::one(AgentId::new("001").unwrap());
+    assert!(matches!(
+        client
+            .response()
+            .dispatch(&targets, &ResponseCommand::new("firewall-drop").unwrap())
+            .await,
+        Err(Error::Http { status: 503, .. })
+    ));
+    assert_eq!(server.requests().len(), 1);
+
+    let slow = Server::start(|_| {
+        Reply::json(200, batch(json!(["001"]), 1)).delay(Duration::from_millis(300))
+    })
+    .await;
+    let client = ManagerClient::builder(&slow.url, ManagerAuth::bearer("secret"))
+        .connection(options().timeout(Duration::from_millis(60)))
+        .build()
+        .unwrap();
+    assert!(matches!(
+        client.agents().restart(&targets).await,
+        Err(Error::Transport {
+            delivery: wazuh_rs::error::Delivery::Unknown,
+            ..
+        })
+    ));
+    assert_eq!(slow.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn reads_retry_transient_status_but_respect_long_retry_after() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = attempts.clone();
+    let server = Server::start(move |_| {
+        if count.fetch_add(1, Ordering::SeqCst) < 2 {
+            Reply::json(503, json!({})).header("retry-after", "0")
+        } else {
+            Reply::json(200, batch(json!([]), 0))
+        }
+    })
+    .await;
+    server.manager().agents().list(&Query::new()).await.unwrap();
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    let server = Server::start(|_| Reply::json(429, json!({})).header("retry-after", "120")).await;
+    assert!(server.manager().agents().list(&Query::new()).await.is_err());
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn redirects_never_forward_credentials() {
+    let destination = Server::start(|_| Reply::json(200, batch(json!([]), 0))).await;
+    let url = destination.url.clone();
+    let server = Server::start(move |_| Reply::json(302, json!({})).header("location", &url)).await;
+    assert!(matches!(
+        server.manager().agents().list(&Query::new()).await,
+        Err(Error::Http { status: 302, .. })
+    ));
+    assert!(destination.requests().is_empty());
+}
+
+#[tokio::test]
+async fn bounded_responses_include_chunked_bodies() {
+    for chunked in [false, true] {
+        let server = Server::start(move |_| {
+            let reply = Reply::json(200, batch(json!([{"id":"001","blob":"x".repeat(4096)}]), 1));
+            if chunked { reply.chunked() } else { reply }
+        })
+        .await;
+        let client = ManagerClient::builder(&server.url, ManagerAuth::bearer("secret"))
+            .connection(options().max_response_bytes(256))
+            .build()
+            .unwrap();
+        assert!(matches!(
+            client.agents().list(&Query::new()).await,
+            Err(Error::ResponseTooLarge)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn prefix_paths_are_preserved_and_unsafe_segments_rejected() {
+    let server = Server::start(|r| {
+        assert_eq!(r.path, "/proxy/wazuh/agents");
+        Reply::json(200, batch(json!([]), 0))
+    })
+    .await;
+    let client = ManagerClient::builder(
+        format!("{}/proxy/wazuh", server.url),
+        ManagerAuth::bearer("secret"),
+    )
+    .connection(options())
+    .build()
+    .unwrap();
+    client.agents().list(&Query::new()).await.unwrap();
+    for path in ["..", "%2e%2e", "//elsewhere", "a/b", "a\\b"] {
+        assert!(matches!(
+            client.raw_json(Method::GET, &[path], &[], None).await,
+            Err(Error::InvalidInput(_))
+        ));
+    }
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn configuration_inventory_and_registration_use_their_actual_envelopes() {
+    let server = Server::start(|r| match (r.method.as_str(), r.path.as_str()) {
+        ("GET", "/agents/001/config/agent/client") => {
+            Reply::json(200, json!({"error":0,"data":{"client":{"notify_time":20}}}))
+        }
+        ("GET", "/syscollector/001/os") | ("GET", "/syscollector/001/hardware") => {
+            assert!(r.query.is_empty());
+            Reply::json(
+                200,
+                batch(json!([{"scan":{"id":0,"time":"2020-01-01T00:00:00Z"}}]), 1),
+            )
+        }
+        ("POST", "/agents") => Reply::json(
+            200,
+            json!({"error":0,"data":{"id":"001","key":"registration-secret"}}),
+        ),
+        _ => Reply::json(404, json!({})),
+    })
+    .await;
+    let client = server.manager();
+    let agent = AgentId::new("001").unwrap();
+    assert_eq!(
+        client
+            .agents()
+            .active_configuration(&agent, "agent", "client")
+            .await
+            .unwrap()["client"]["notify_time"],
+        20
+    );
+    let os = client.inventory().os(&agent).await.unwrap();
+    assert_eq!(
+        os.affected_items[0].scan.as_ref().unwrap().time.as_deref(),
+        Some("2020-01-01T00:00:00Z")
+    );
+    client.inventory().hardware(&agent).await.unwrap();
+    let registration = client.agents().register("host", "any").await.unwrap();
+    assert!(!format!("{registration:?}").contains("registration-secret"));
+    assert_eq!(registration.key.expose_secret(), "registration-secret");
+}
+
+#[test]
+fn invalid_configuration_and_empty_targets_fail_without_io() {
+    assert!(ManagerClient::new("http://localhost", ManagerAuth::bearer("secret")).is_err());
+    assert!(
+        ManagerClient::new(
+            "https://user:password@localhost",
+            ManagerAuth::bearer("secret")
+        )
+        .is_err()
+    );
+    assert!(
+        ManagerClient::new(
+            "https://localhost/?key=secret",
+            ManagerAuth::bearer("secret")
+        )
+        .is_err()
+    );
+    assert!(AgentTargets::selected([]).is_err());
+    assert!(AgentId::new("all").is_err());
+    assert!(AgentId::new("1").is_err());
+    assert!(ResponseCommand::new("!shell.sh").is_err());
+    assert!(
+        !format!("{:?}", ManagerAuth::credentials("soc", "password-secret"))
+            .contains("password-secret")
+    );
+}

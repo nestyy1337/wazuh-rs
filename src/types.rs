@@ -1,0 +1,245 @@
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeMap, fmt};
+use zeroize::Zeroizing;
+
+/// An owned secret. Debug is redacted; serialization is deliberately absent.
+#[derive(Clone)]
+pub struct SecretString(Zeroizing<String>);
+
+impl SecretString {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(Zeroizing::new(value.into()))
+    }
+    pub fn expose_secret(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl<'de> Deserialize<'de> for SecretString {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        Ok(Self::new(String::deserialize(deserializer)?))
+    }
+}
+
+/// Numeric agent identifier, retaining leading zeros.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AgentId(String);
+
+impl AgentId {
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        if !(3..=32).contains(&value.len()) || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::InvalidInput(
+                "agent ID must contain 3 to 32 ASCII digits",
+            ));
+        }
+        Ok(Self(value))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+    pub(crate) fn require_endpoint(&self) -> Result<()> {
+        if self.as_str() == "000" {
+            return Err(Error::InvalidInput(
+                "manager agent 000 cannot be an endpoint mutation target",
+            ));
+        }
+        Ok(())
+    }
+}
+impl TryFrom<String> for AgentId {
+    type Error = Error;
+    fn try_from(value: String) -> Result<Self> {
+        Self::new(value)
+    }
+}
+impl From<AgentId> for String {
+    fn from(value: AgentId) -> Self {
+        value.0
+    }
+}
+impl fmt::Display for AgentId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::str::FromStr for AgentId {
+    type Err = Error;
+    fn from_str(value: &str) -> Result<Self> {
+        Self::new(value)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentRef {
+    pub deployment: String,
+    pub agent_id: AgentId,
+}
+
+/// Explicit mutation targets. An empty list can never mean the entire fleet.
+#[derive(Debug, Clone)]
+pub struct AgentTargets(Vec<AgentId>);
+
+impl AgentTargets {
+    pub fn one(id: AgentId) -> Self {
+        Self(vec![id])
+    }
+    pub fn selected(ids: impl IntoIterator<Item = AgentId>) -> Result<Self> {
+        let mut ids: Vec<_> = ids.into_iter().collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return Err(Error::InvalidInput("at least one agent is required"));
+        }
+        for id in &ids {
+            id.require_endpoint()?;
+        }
+        Ok(Self(ids))
+    }
+    pub fn ids(&self) -> &[AgentId] {
+        &self.0
+    }
+    pub(crate) fn query(&self) -> Result<Vec<(String, String)>> {
+        for id in &self.0 {
+            id.require_endpoint()?;
+        }
+        Ok(vec![(
+            "agents_list".into(),
+            self.0
+                .iter()
+                .map(AgentId::as_str)
+                .collect::<Vec<_>>()
+                .join(","),
+        )])
+    }
+}
+
+/// Manager offset pagination and server-side filters. Streams do not provide
+/// snapshot isolation: concurrent inventory changes can affect page membership.
+#[derive(Debug, Clone)]
+pub struct Query {
+    pub(crate) offset: usize,
+    pub(crate) limit: usize,
+    filters: BTreeMap<String, String>,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            limit: 500,
+            filters: BTreeMap::new(),
+        }
+    }
+}
+
+impl Query {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
+    pub fn offset(mut self, offset: usize) -> Self {
+        self.offset = offset;
+        self
+    }
+    pub fn filter(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.filters.insert(name.into(), value.into());
+        self
+    }
+    pub fn wql(self, expression: impl Into<String>) -> Self {
+        self.filter("q", expression)
+    }
+    pub fn sort(self, fields: impl Into<String>) -> Self {
+        self.filter("sort", fields)
+    }
+    pub(crate) fn params(&self) -> Result<Vec<(String, String)>> {
+        if !(1..=5000).contains(&self.limit) {
+            return Err(Error::InvalidInput("page limit must be 1 to 5000"));
+        }
+        if self.filters.contains_key("offset") || self.filters.contains_key("limit") {
+            return Err(Error::InvalidInput(
+                "use offset/limit methods for pagination",
+            ));
+        }
+        let mut params: Vec<_> = self
+            .filters
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        params.push(("offset".into(), self.offset.to_string()));
+        params.push(("limit".into(), self.limit.to_string()));
+        Ok(params)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemFailure {
+    #[serde(default)]
+    pub id: Vec<Value>,
+    pub error: ApiFailure,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiFailure {
+    pub code: u64,
+    pub message: String,
+    #[serde(default)]
+    pub remediation: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Includes item failures even when the HTTP status was 200.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+pub struct Batch<T> {
+    pub affected_items: Vec<T>,
+    pub total_affected_items: usize,
+    #[serde(default)]
+    pub failed_items: Vec<ItemFailure>,
+    #[serde(default)]
+    pub total_failed_items: usize,
+    #[serde(default)]
+    pub error: u64,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl<T> Batch<T> {
+    pub fn is_success(&self) -> bool {
+        self.error == 0 && self.total_failed_items == 0 && self.failed_items.is_empty()
+    }
+    pub fn has_more(&self, offset: usize) -> bool {
+        offset.saturating_add(self.affected_items.len()) < self.total_affected_items
+    }
+}
+
+pub(crate) fn segment(value: &str) -> Result<()> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.contains(['/', '\\', '%', '?', '#'])
+        || value.chars().any(char::is_control)
+    {
+        return Err(Error::InvalidInput("invalid path segment"));
+    }
+    Ok(())
+}

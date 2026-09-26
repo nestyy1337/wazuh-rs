@@ -1,0 +1,667 @@
+//! Alert and vulnerability searches, including explicit async scroll cleanup.
+
+use crate::{
+    AgentId, ConnectionOptions, Error, Result, SecretString,
+    transport::{Transport, basic, bearer},
+    types::segment,
+};
+use chrono::{DateTime, Utc};
+use reqwest::{Method, header::HeaderValue};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, net::IpAddr, sync::Arc, time::Duration};
+
+#[derive(Clone, Debug)]
+pub enum IndexerAuth {
+    Basic {
+        username: String,
+        password: SecretString,
+    },
+    Bearer(SecretString),
+}
+
+impl IndexerAuth {
+    pub fn basic(username: impl Into<String>, password: impl Into<String>) -> Self {
+        Self::Basic {
+            username: username.into(),
+            password: SecretString::new(password),
+        }
+    }
+    pub fn bearer(token: impl Into<String>) -> Self {
+        Self::Bearer(SecretString::new(token))
+    }
+}
+
+#[derive(Clone)]
+pub struct IndexerClient(Arc<Inner>);
+struct Inner {
+    transport: Transport,
+    auth: HeaderValue,
+    alerts: String,
+    vulnerabilities: String,
+}
+
+pub struct IndexerBuilder {
+    base: String,
+    auth: IndexerAuth,
+    connection: ConnectionOptions,
+    alerts: String,
+    vulnerabilities: String,
+}
+
+impl IndexerBuilder {
+    pub fn connection(mut self, options: ConnectionOptions) -> Self {
+        self.connection = options;
+        self
+    }
+    pub fn alert_indices(mut self, pattern: impl Into<String>) -> Self {
+        self.alerts = pattern.into();
+        self
+    }
+    pub fn vulnerability_indices(mut self, pattern: impl Into<String>) -> Self {
+        self.vulnerabilities = pattern.into();
+        self
+    }
+    pub fn build(self) -> Result<IndexerClient> {
+        segment(&self.alerts)?;
+        segment(&self.vulnerabilities)?;
+        let auth = match self.auth {
+            IndexerAuth::Basic { username, password } => {
+                basic(&username, password.expose_secret())?
+            }
+            IndexerAuth::Bearer(token) => bearer(token.expose_secret())?,
+        };
+        Ok(IndexerClient(Arc::new(Inner {
+            transport: Transport::new(&self.base, self.connection)?,
+            auth,
+            alerts: self.alerts,
+            vulnerabilities: self.vulnerabilities,
+        })))
+    }
+}
+
+/// A fixed interval, so paginated investigations do not move with `now`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimeRange {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+}
+
+impl TimeRange {
+    pub fn new(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Self> {
+        if start > end {
+            return Err(Error::InvalidInput("time range starts after it ends"));
+        }
+        Ok(Self { start, end })
+    }
+    pub fn start(&self) -> DateTime<Utc> {
+        self.start
+    }
+    pub fn end(&self) -> DateTime<Utc> {
+        self.end
+    }
+    fn filter(&self) -> Result<Value> {
+        if self.start > self.end {
+            return Err(Error::InvalidInput("time range starts after it ends"));
+        }
+        Ok(
+            json!({"range": {"timestamp": {"gte": self.start.to_rfc3339(), "lte": self.end.to_rfc3339()}}}),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CveId(String);
+impl CveId {
+    pub fn new(id: impl Into<String>) -> Result<Self> {
+        let id = id.into().to_ascii_uppercase();
+        let parts: Vec<_> = id.split('-').collect();
+        if parts.len() != 3
+            || parts[0] != "CVE"
+            || parts[1].len() != 4
+            || parts[2].len() < 4
+            || !parts[1..]
+                .iter()
+                .all(|v| v.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err(Error::InvalidInput("invalid CVE identifier"));
+        }
+        Ok(Self(id))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl TryFrom<String> for CveId {
+    type Error = Error;
+    fn try_from(value: String) -> Result<Self> {
+        Self::new(value)
+    }
+}
+impl From<CveId> for String {
+    fn from(value: CveId) -> Self {
+        value.0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Indicator {
+    Ip(IpAddr),
+    FileHash(String),
+    User(String),
+}
+
+impl Indicator {
+    pub fn file_hash(hash: impl Into<String>) -> Result<Self> {
+        let hash = hash.into();
+        if !matches!(hash.len(), 32 | 40 | 64) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::InvalidInput(
+                "expected an MD5, SHA1 or SHA256 hex digest",
+            ));
+        }
+        Ok(Self::FileHash(hash.to_ascii_lowercase()))
+    }
+    fn filter(&self) -> Result<Value> {
+        let (fields, value): (Vec<String>, String) = match self {
+            Self::Ip(ip) => (
+                vec![
+                    "data.srcip".into(),
+                    "data.dstip".into(),
+                    "data.win.eventdata.ipAddress".into(),
+                ],
+                ip.to_string(),
+            ),
+            Self::User(user) if !user.is_empty() => (
+                vec![
+                    "data.srcuser".into(),
+                    "data.dstuser".into(),
+                    "data.win.eventdata.targetUserName".into(),
+                ],
+                user.clone(),
+            ),
+            Self::User(_) => return Err(Error::InvalidInput("empty user indicator")),
+            Self::FileHash(hash) => {
+                Self::file_hash(hash)?;
+                let algorithm = match hash.len() {
+                    32 => "md5",
+                    40 => "sha1",
+                    _ => "sha256",
+                };
+                (
+                    vec![
+                        format!("syscheck.{algorithm}_after"),
+                        format!("syscheck.{algorithm}_before"),
+                        format!("data.virustotal.{algorithm}"),
+                        format!("data.{algorithm}"),
+                    ],
+                    hash.to_ascii_lowercase(),
+                )
+            }
+        };
+        let should: Vec<_> = fields
+            .iter()
+            .map(|field| json!({"term": {(field): value}}))
+            .collect();
+        Ok(json!({"bool": {"should": should, "minimum_should_match": 1}}))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AlertQuery {
+    time: TimeRange,
+    filters: Vec<Value>,
+    size: usize,
+}
+impl AlertQuery {
+    pub fn new(time: TimeRange) -> Self {
+        Self {
+            time,
+            filters: Vec::new(),
+            size: 100,
+        }
+    }
+    pub fn agent(mut self, agent: &AgentId) -> Self {
+        self.filters
+            .push(json!({"term": {"agent.id": agent.as_str()}}));
+        self
+    }
+    pub fn minimum_level(mut self, level: u8) -> Self {
+        self.filters
+            .push(json!({"range": {"rule.level": {"gte": level}}}));
+        self
+    }
+    pub fn rule(mut self, id: impl Into<String>) -> Self {
+        self.filters.push(json!({"term": {"rule.id": id.into()}}));
+        self
+    }
+    pub fn mitre_technique(mut self, id: impl Into<String>) -> Self {
+        self.filters
+            .push(json!({"term": {"rule.mitre.id": id.into()}}));
+        self
+    }
+    pub fn indicator(mut self, indicator: &Indicator) -> Result<Self> {
+        self.filters.push(indicator.filter()?);
+        Ok(self)
+    }
+    pub fn filter(mut self, query_dsl: Value) -> Self {
+        self.filters.push(query_dsl);
+        self
+    }
+    pub fn page_size(mut self, size: usize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn time_range(&self) -> &TimeRange {
+        &self.time
+    }
+    fn body(&self) -> Result<Value> {
+        let mut filters = self.filters.clone();
+        filters.push(self.time.filter()?);
+        let mut body = search_body(filters, self.size)?;
+        body["sort"] = json!([{"timestamp": "desc"}]);
+        Ok(body)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct VulnerabilityQuery {
+    filters: Vec<Value>,
+    size: usize,
+}
+impl Default for VulnerabilityQuery {
+    fn default() -> Self {
+        Self {
+            filters: Vec::new(),
+            size: 100,
+        }
+    }
+}
+impl VulnerabilityQuery {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn agent(mut self, agent: &AgentId) -> Self {
+        self.filters
+            .push(json!({"term": {"agent.id": agent.as_str()}}));
+        self
+    }
+    pub fn cve(mut self, id: &CveId) -> Self {
+        self.filters
+            .push(json!({"term": {"vulnerability.id": id.as_str()}}));
+        self
+    }
+    pub fn severity(mut self, severity: impl Into<String>) -> Self {
+        self.filters
+            .push(json!({"term": {"vulnerability.severity": severity.into()}}));
+        self
+    }
+    pub fn package(mut self, name: impl Into<String>) -> Self {
+        self.filters
+            .push(json!({"term": {"package.name": name.into()}}));
+        self
+    }
+    pub fn filter(mut self, query_dsl: Value) -> Self {
+        self.filters.push(query_dsl);
+        self
+    }
+    pub fn page_size(mut self, size: usize) -> Self {
+        self.size = size;
+        self
+    }
+    fn body(&self) -> Result<Value> {
+        search_body(self.filters.clone(), self.size)
+    }
+}
+
+fn search_body(filters: Vec<Value>, size: usize) -> Result<Value> {
+    if !(1..=5000).contains(&size) {
+        return Err(Error::InvalidInput("search page size must be 1 to 5000"));
+    }
+    if filters.iter().any(|filter| !filter.is_object()) {
+        return Err(Error::InvalidInput("query filters must be JSON objects"));
+    }
+    Ok(json!({"size": size, "track_total_hits": true, "query": {"bool": {"filter": filters}}}))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventAgent {
+    #[serde(default)]
+    pub id: Option<AgentId>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Alert {
+    #[serde(default)]
+    pub timestamp: Option<String>,
+    #[serde(default)]
+    pub agent: Option<EventAgent>,
+    #[serde(default)]
+    pub rule: Option<crate::detection::Rule>,
+    #[serde(default)]
+    pub full_log: Option<String>,
+    #[serde(default)]
+    pub data: Option<Value>,
+    #[serde(default)]
+    pub syscheck: Option<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vulnerability {
+    #[serde(default)]
+    pub agent: Option<EventAgent>,
+    #[serde(default)]
+    pub package: Option<AffectedPackage>,
+    #[serde(default)]
+    pub vulnerability: Option<VulnerabilityDetails>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AffectedPackage {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub architecture: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VulnerabilityDetails {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub severity: Option<String>,
+    #[serde(default)]
+    pub detected_at: Option<String>,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub score: Option<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit<T> {
+    #[serde(rename = "_index")]
+    pub index: String,
+    #[serde(rename = "_id")]
+    pub id: String,
+    #[serde(rename = "_source")]
+    pub source: T,
+    #[serde(default)]
+    pub sort: Vec<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TotalHits {
+    Object { value: usize, relation: String },
+    Number(usize),
+}
+impl TotalHits {
+    pub fn value(&self) -> usize {
+        match self {
+            Self::Object { value, .. } | Self::Number(value) => *value,
+        }
+    }
+    pub fn is_exact(&self) -> bool {
+        match self {
+            Self::Object { relation, .. } => relation == "eq",
+            Self::Number(_) => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Hits<T> {
+    pub total: TotalHits,
+    pub hits: Vec<SearchHit<T>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Shards {
+    pub failed: usize,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResponse<T> {
+    pub hits: Hits<T>,
+    pub timed_out: bool,
+    #[serde(rename = "_shards")]
+    pub shards: Shards,
+    #[serde(default)]
+    pub took: Option<u64>,
+    #[serde(default, skip_serializing)]
+    _scroll_id: Option<SecretString>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl<T> SearchResponse<T> {
+    pub fn is_complete(&self) -> bool {
+        !self.timed_out && self.shards.failed == 0
+    }
+    pub fn is_truncated(&self) -> bool {
+        !self.hits.total.is_exact() || self.hits.hits.len() < self.hits.total.value()
+    }
+}
+
+impl IndexerClient {
+    pub fn builder(base: impl Into<String>, auth: IndexerAuth) -> IndexerBuilder {
+        IndexerBuilder {
+            base: base.into(),
+            auth,
+            connection: ConnectionOptions::default(),
+            alerts: "wazuh-alerts-*".into(),
+            vulnerabilities: "wazuh-states-vulnerabilities-*".into(),
+        }
+    }
+    pub fn new(base: impl Into<String>, auth: IndexerAuth) -> Result<Self> {
+        Self::builder(base, auth).build()
+    }
+
+    /// Raw same-origin JSON request. Only GET/HEAD retry transient HTTP errors.
+    pub async fn raw_json(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let safe = method == Method::GET || method == Method::HEAD;
+        self.request(method, path, query, body, safe).await
+    }
+    async fn request(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<&Value>,
+        replay_safe: bool,
+    ) -> Result<Value> {
+        self.0
+            .transport
+            .send(method, path, query, body, &self.0.auth, replay_safe)
+            .await?
+            .json()
+    }
+    pub async fn search_alerts(&self, query: &AlertQuery) -> Result<SearchResponse<Alert>> {
+        self.search(&self.0.alerts, query.body()?).await
+    }
+    pub async fn search_vulnerabilities(
+        &self,
+        query: &VulnerabilityQuery,
+    ) -> Result<SearchResponse<Vulnerability>> {
+        self.search(&self.0.vulnerabilities, query.body()?).await
+    }
+    async fn search<T: DeserializeOwned>(
+        &self,
+        index: &str,
+        body: Value,
+    ) -> Result<SearchResponse<T>> {
+        let response = self
+            .request(Method::POST, &[index, "_search"], &[], Some(&body), true)
+            .await?;
+        Ok(serde_json::from_value(response)?)
+    }
+    pub async fn scroll_alerts(
+        &self,
+        query: &AlertQuery,
+        keep_alive: Duration,
+    ) -> Result<Scroll<Alert>> {
+        self.scroll(&self.0.alerts, query.body()?, keep_alive).await
+    }
+    pub async fn scroll_vulnerabilities(
+        &self,
+        query: &VulnerabilityQuery,
+        keep_alive: Duration,
+    ) -> Result<Scroll<Vulnerability>> {
+        self.scroll(&self.0.vulnerabilities, query.body()?, keep_alive)
+            .await
+    }
+    async fn scroll<T: DeserializeOwned>(
+        &self,
+        index: &str,
+        mut body: Value,
+        keep_alive: Duration,
+    ) -> Result<Scroll<T>> {
+        if !(1..=300).contains(&keep_alive.as_secs()) {
+            return Err(Error::InvalidInput(
+                "scroll lifetime must be 1 to 300 seconds",
+            ));
+        }
+        let keep_alive = format!("{}s", keep_alive.as_secs());
+        body["sort"] = json!(["_doc"]);
+        let response = self
+            .request(
+                Method::POST,
+                &[index, "_search"],
+                &[("scroll".into(), keep_alive.clone())],
+                Some(&body),
+                false,
+            )
+            .await?;
+        let id = response
+            .get("_scroll_id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(SecretString::new)
+            .ok_or(Error::Protocol("missing scroll identifier"))?;
+        let first: SearchResponse<T> = match serde_json::from_value(response) {
+            Ok(first) => first,
+            Err(error) => {
+                let _ = self.clear_scroll(&id).await;
+                return Err(error.into());
+            }
+        };
+        Ok(Scroll {
+            client: self.clone(),
+            id: Some(id),
+            keep_alive,
+            first: Some(first),
+            finished: false,
+        })
+    }
+
+    async fn clear_scroll(&self, id: &SecretString) -> Result<()> {
+        let response = self
+            .request(
+                Method::DELETE,
+                &["_search", "scroll"],
+                &[],
+                Some(&json!({"scroll_id": [id.expose_secret()]})),
+                false,
+            )
+            .await?;
+        if response.get("succeeded").and_then(Value::as_bool) != Some(true) {
+            return Err(Error::Protocol("indexer did not confirm scroll cleanup"));
+        }
+        Ok(())
+    }
+}
+
+/// Snapshot pagination. Call `close().await` when stopping early, including on
+/// errors. Dropping a cursor leaves its server context until keep_alive expires.
+/// A failed advance is terminal because retrying could silently skip a page.
+pub struct Scroll<T> {
+    client: IndexerClient,
+    id: Option<SecretString>,
+    keep_alive: String,
+    first: Option<SearchResponse<T>>,
+    finished: bool,
+}
+
+impl<T: DeserializeOwned> Scroll<T> {
+    pub async fn next_page(&mut self) -> Result<Option<SearchResponse<T>>> {
+        if self.finished {
+            return Ok(None);
+        }
+        let page = if let Some(first) = self.first.take() {
+            first
+        } else {
+            let Some(id) = &self.id else {
+                self.finished = true;
+                return Ok(None);
+            };
+            let body = json!({"scroll": self.keep_alive, "scroll_id": id.expose_secret()});
+            self.finished = true;
+            let response = self
+                .client
+                .request(
+                    Method::POST,
+                    &["_search", "scroll"],
+                    &[],
+                    Some(&body),
+                    false,
+                )
+                .await?;
+            if let Some(id) = response
+                .get("_scroll_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+            {
+                self.id = Some(SecretString::new(id));
+            }
+            let page: SearchResponse<T> = serde_json::from_value(response)?;
+            self.finished = false;
+            page
+        };
+        if page.hits.hits.is_empty() && page.is_complete() {
+            self.close().await?;
+            return Ok(None);
+        }
+        if !page.is_complete() {
+            self.finished = true;
+        }
+        Ok(Some(page))
+    }
+    pub async fn close(&mut self) -> Result<()> {
+        self.finished = true;
+        self.first = None;
+        if let Some(id) = &self.id {
+            self.client.clear_scroll(id).await?;
+            self.id = None;
+        }
+        Ok(())
+    }
+}
