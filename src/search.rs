@@ -1,0 +1,211 @@
+//! Shared indexer sorting and aggregation options.
+
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SortOrder {
+    Asc,
+    Desc,
+}
+
+#[derive(Debug, Clone)]
+pub enum Aggregation {
+    Terms {
+        field: String,
+        size: usize,
+    },
+    DateHistogram {
+        field: String,
+        fixed_interval: String,
+    },
+    /// Indexer DSL, including nested aggregations and metrics.
+    Raw(Value),
+}
+
+impl Aggregation {
+    pub fn terms(field: impl Into<String>, size: usize) -> Self {
+        Self::Terms {
+            field: field.into(),
+            size,
+        }
+    }
+
+    pub fn date_histogram(field: impl Into<String>, fixed_interval: impl Into<String>) -> Self {
+        Self::DateHistogram {
+            field: field.into(),
+            fixed_interval: fixed_interval.into(),
+        }
+    }
+
+    fn body(&self) -> Result<Value> {
+        match self {
+            Self::Terms { field, size } => {
+                field_name(field)?;
+                if !(1..=5000).contains(size) {
+                    return Err(Error::InvalidInput("terms bucket limit must be 1 to 5000"));
+                }
+                Ok(json!({"terms":{"field":field,"size":size,"show_term_doc_count_error":true}}))
+            }
+            Self::DateHistogram {
+                field,
+                fixed_interval,
+            } => {
+                field_name(field)?;
+                let number_end = fixed_interval
+                    .bytes()
+                    .take_while(u8::is_ascii_digit)
+                    .count();
+                let (number, unit) = fixed_interval.split_at(number_end);
+                if !number.parse::<u64>().is_ok_and(|n| n > 0)
+                    || !["ms", "s", "m", "h", "d"].contains(&unit)
+                {
+                    return Err(Error::InvalidInput(
+                        "fixed histogram interval must be positive with unit ms, s, m, h or d",
+                    ));
+                }
+                Ok(json!({"date_histogram":{"field":field,"fixed_interval":fixed_interval}}))
+            }
+            Self::Raw(value)
+                if value.is_object() && value.as_object().is_some_and(|v| !v.is_empty()) =>
+            {
+                Ok(value.clone())
+            }
+            Self::Raw(_) => Err(Error::InvalidInput(
+                "aggregation must be a nonempty JSON object",
+            )),
+        }
+    }
+}
+
+fn field_name(field: &str) -> Result<()> {
+    if field.trim().is_empty() || field.chars().any(char::is_control) {
+        return Err(Error::InvalidInput(
+            "search field must be nonempty without control characters",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SearchOptions {
+    sort: Vec<(String, SortOrder)>,
+    aggregations: BTreeMap<String, Aggregation>,
+    aggregations_only: bool,
+}
+
+impl SearchOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a sort field. Use a unique final field when ordering equal timestamps.
+    /// Missing values sort last. Sorting does not create historical state data.
+    pub fn sort(mut self, field: impl Into<String>, order: SortOrder) -> Self {
+        self.sort.push((field.into(), order));
+        self
+    }
+
+    pub fn aggregate(mut self, name: impl Into<String>, aggregation: Aggregation) -> Self {
+        self.aggregations.insert(name.into(), aggregation);
+        self
+    }
+
+    /// Requests counts/aggregations without hits. Hit truncation is still reported.
+    pub fn aggregations_only(mut self) -> Self {
+        self.aggregations_only = true;
+        self
+    }
+
+    pub(crate) fn apply(&self, body: &mut Value) -> Result<()> {
+        if !self.sort.is_empty() {
+            let sort = self
+                .sort
+                .iter()
+                .map(|(field, order)| {
+                    field_name(field)?;
+                    Ok(json!({(field):{"order":order,"missing":"_last"}}))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            body["sort"] = json!(sort);
+        }
+        if !self.aggregations.is_empty() {
+            let mut aggregations = BTreeMap::new();
+            for (name, aggregation) in &self.aggregations {
+                if name.trim().is_empty() {
+                    return Err(Error::InvalidInput("aggregation name must be nonempty"));
+                }
+                aggregations.insert(name, aggregation.body()?);
+            }
+            body["aggs"] = json!(aggregations);
+        }
+        if self.aggregations_only {
+            body["size"] = json!(0);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn scroll_sort(&self) -> Result<bool> {
+        if self.aggregations_only || !self.aggregations.is_empty() {
+            return Err(Error::InvalidInput(
+                "run aggregations as a separate search before scrolling hits",
+            ));
+        }
+        Ok(!self.sort.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TermsBucket {
+    pub key: Value,
+    pub doc_count: u64,
+    #[serde(default)]
+    pub doc_count_error_upper_bound: Option<i64>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TermsAggregation {
+    pub buckets: Vec<TermsBucket>,
+    #[serde(default)]
+    pub doc_count_error_upper_bound: Option<i64>,
+    #[serde(default)]
+    pub sum_other_doc_count: Option<u64>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl TermsAggregation {
+    /// Checks reported bucket/count limits. Also check SearchResponse::is_complete.
+    /// Document counts are not distinct endpoint counts.
+    pub fn is_exact(&self) -> bool {
+        self.doc_count_error_upper_bound == Some(0)
+            && self.sum_other_doc_count == Some(0)
+            && self
+                .buckets
+                .iter()
+                .all(|b| b.doc_count_error_upper_bound.is_none_or(|n| n == 0))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DateHistogramBucket {
+    /// Unix epoch milliseconds.
+    pub key: i64,
+    #[serde(default)]
+    pub key_as_string: Option<String>,
+    pub doc_count: u64,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DateHistogramAggregation {
+    pub buckets: Vec<DateHistogramBucket>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}

@@ -8,7 +8,9 @@
     "fim.scan_and_changed_hash", "detection.rules_decoders_logtest", "response.dispatch_and_execution",
     "indexer.seeded_alert_queries_and_scroll", "indexer.seeded_vulnerability_queries", "soc.triage_and_hunt",
     "ingestion.fim_alert", "agents.restart_dispatch",
-    "health.agent_collection", "health.manager", "health.cluster_status"
+    "health.agent_collection", "health.manager", "health.cluster_status",
+    "indexer.inventory_packages", "indexer.inventory_processes", "indexer.inventory_services",
+    "indexer.inventory_users", "indexer.inventory_browser_extensions", "indexer.aggregations_and_timeline"
   ],
   "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
   "fixture_dependencies": {

@@ -1,4 +1,9 @@
-//! Alert and vulnerability searches, including explicit async scroll cleanup.
+//! Alert, vulnerability and inventory searches with explicit async scroll cleanup.
+
+pub use crate::inventory_search::{InventoryDocument, InventoryKind, InventoryQuery};
+pub use crate::search::{
+    Aggregation, DateHistogramAggregation, SearchOptions, SortOrder, TermsAggregation,
+};
 
 use crate::{
     AgentId, ConnectionOptions, Error, Result, SecretString,
@@ -39,6 +44,7 @@ struct Inner {
     auth: HeaderValue,
     alerts: String,
     vulnerabilities: String,
+    inventory: BTreeMap<InventoryKind, String>,
 }
 
 pub struct IndexerBuilder {
@@ -47,6 +53,7 @@ pub struct IndexerBuilder {
     connection: ConnectionOptions,
     alerts: String,
     vulnerabilities: String,
+    inventory: BTreeMap<InventoryKind, String>,
 }
 
 impl IndexerBuilder {
@@ -62,9 +69,16 @@ impl IndexerBuilder {
         self.vulnerabilities = pattern.into();
         self
     }
+    pub fn inventory_indices(mut self, kind: InventoryKind, pattern: impl Into<String>) -> Self {
+        self.inventory.insert(kind, pattern.into());
+        self
+    }
     pub fn build(self) -> Result<IndexerClient> {
         segment(&self.alerts)?;
         segment(&self.vulnerabilities)?;
+        for pattern in self.inventory.values() {
+            segment(pattern)?;
+        }
         let auth = match self.auth {
             IndexerAuth::Basic { username, password } => {
                 basic(&username, password.expose_secret())?
@@ -76,6 +90,7 @@ impl IndexerBuilder {
             auth,
             alerts: self.alerts,
             vulnerabilities: self.vulnerabilities,
+            inventory: self.inventory,
         })))
     }
 }
@@ -212,6 +227,7 @@ pub struct AlertQuery {
     time: TimeRange,
     filters: Vec<Value>,
     size: usize,
+    options: SearchOptions,
 }
 impl AlertQuery {
     pub fn new(time: TimeRange) -> Self {
@@ -219,6 +235,7 @@ impl AlertQuery {
             time,
             filters: Vec::new(),
             size: 100,
+            options: SearchOptions::default(),
         }
     }
     pub fn agent(mut self, agent: &AgentId) -> Self {
@@ -255,11 +272,16 @@ impl AlertQuery {
     pub fn time_range(&self) -> &TimeRange {
         &self.time
     }
+    pub fn options(mut self, options: SearchOptions) -> Self {
+        self.options = options;
+        self
+    }
     fn body(&self) -> Result<Value> {
         let mut filters = self.filters.clone();
         filters.push(self.time.filter()?);
         let mut body = search_body(filters, self.size)?;
         body["sort"] = json!([{"timestamp": "desc"}]);
+        self.options.apply(&mut body)?;
         Ok(body)
     }
 }
@@ -268,12 +290,14 @@ impl AlertQuery {
 pub struct VulnerabilityQuery {
     filters: Vec<Value>,
     size: usize,
+    options: SearchOptions,
 }
 impl Default for VulnerabilityQuery {
     fn default() -> Self {
         Self {
             filters: Vec::new(),
             size: 100,
+            options: SearchOptions::default(),
         }
     }
 }
@@ -309,12 +333,18 @@ impl VulnerabilityQuery {
         self.size = size;
         self
     }
+    pub fn options(mut self, options: SearchOptions) -> Self {
+        self.options = options;
+        self
+    }
     fn body(&self) -> Result<Value> {
-        search_body(self.filters.clone(), self.size)
+        let mut body = search_body(self.filters.clone(), self.size)?;
+        self.options.apply(&mut body)?;
+        Ok(body)
     }
 }
 
-fn search_body(filters: Vec<Value>, size: usize) -> Result<Value> {
+pub(crate) fn search_body(filters: Vec<Value>, size: usize) -> Result<Value> {
     if !(1..=5000).contains(&size) {
         return Err(Error::InvalidInput("search page size must be 1 to 5000"));
     }
@@ -451,6 +481,8 @@ pub struct SearchResponse<T> {
     pub shards: Shards,
     #[serde(default)]
     pub took: Option<u64>,
+    #[serde(default)]
+    pub aggregations: BTreeMap<String, Value>,
     #[serde(default, skip_serializing)]
     _scroll_id: Option<SecretString>,
     #[serde(flatten)]
@@ -458,6 +490,13 @@ pub struct SearchResponse<T> {
 }
 
 impl<T> SearchResponse<T> {
+    pub fn aggregation<A: DeserializeOwned>(&self, name: &str) -> Result<A> {
+        let value = self
+            .aggregations
+            .get(name)
+            .ok_or(Error::Protocol("requested aggregation is missing"))?;
+        Ok(serde_json::from_value(value.clone())?)
+    }
     pub fn is_complete(&self) -> bool {
         !self.timed_out && self.shards.failed == 0
     }
@@ -474,6 +513,7 @@ impl IndexerClient {
             connection: ConnectionOptions::default(),
             alerts: "wazuh-alerts-*".into(),
             vulnerabilities: "wazuh-states-vulnerabilities-*".into(),
+            inventory: BTreeMap::new(),
         }
     }
     pub fn new(base: impl Into<String>, auth: IndexerAuth) -> Result<Self> {
@@ -514,13 +554,51 @@ impl IndexerClient {
     ) -> Result<SearchResponse<Vulnerability>> {
         self.search(&self.0.vulnerabilities, query.body()?).await
     }
+    fn inventory_indices(&self, kind: InventoryKind) -> &str {
+        self.0
+            .inventory
+            .get(&kind)
+            .map(String::as_str)
+            .unwrap_or_else(|| kind.default_indices())
+    }
+    /// Searches stored fleet state. No missing index or permission error is
+    /// converted into a successful empty result.
+    pub async fn search_inventory(
+        &self,
+        query: &InventoryQuery,
+    ) -> Result<SearchResponse<InventoryDocument>> {
+        self.search(self.inventory_indices(query.kind()), query.body()?)
+            .await
+    }
+    pub async fn scroll_inventory(
+        &self,
+        query: &InventoryQuery,
+        keep_alive: Duration,
+    ) -> Result<Scroll<InventoryDocument>> {
+        self.scroll(
+            self.inventory_indices(query.kind()),
+            query.body()?,
+            keep_alive,
+            query.options.scroll_sort()?,
+        )
+        .await
+    }
     async fn search<T: DeserializeOwned>(
         &self,
         index: &str,
         body: Value,
     ) -> Result<SearchResponse<T>> {
         let response = self
-            .request(Method::POST, &[index, "_search"], &[], Some(&body), true)
+            .request(
+                Method::POST,
+                &[index, "_search"],
+                &[
+                    ("allow_no_indices".into(), "false".into()),
+                    ("ignore_unavailable".into(), "false".into()),
+                ],
+                Some(&body),
+                true,
+            )
             .await?;
         Ok(serde_json::from_value(response)?)
     }
@@ -529,21 +607,33 @@ impl IndexerClient {
         query: &AlertQuery,
         keep_alive: Duration,
     ) -> Result<Scroll<Alert>> {
-        self.scroll(&self.0.alerts, query.body()?, keep_alive).await
+        self.scroll(
+            &self.0.alerts,
+            query.body()?,
+            keep_alive,
+            query.options.scroll_sort()?,
+        )
+        .await
     }
     pub async fn scroll_vulnerabilities(
         &self,
         query: &VulnerabilityQuery,
         keep_alive: Duration,
     ) -> Result<Scroll<Vulnerability>> {
-        self.scroll(&self.0.vulnerabilities, query.body()?, keep_alive)
-            .await
+        self.scroll(
+            &self.0.vulnerabilities,
+            query.body()?,
+            keep_alive,
+            query.options.scroll_sort()?,
+        )
+        .await
     }
     async fn scroll<T: DeserializeOwned>(
         &self,
         index: &str,
         mut body: Value,
         keep_alive: Duration,
+        preserve_sort: bool,
     ) -> Result<Scroll<T>> {
         if !(1..=300).contains(&keep_alive.as_secs()) {
             return Err(Error::InvalidInput(
@@ -551,12 +641,18 @@ impl IndexerClient {
             ));
         }
         let keep_alive = format!("{}s", keep_alive.as_secs());
-        body["sort"] = json!(["_doc"]);
+        if !preserve_sort {
+            body["sort"] = json!(["_doc"]);
+        }
         let response = self
             .request(
                 Method::POST,
                 &[index, "_search"],
-                &[("scroll".into(), keep_alive.clone())],
+                &[
+                    ("scroll".into(), keep_alive.clone()),
+                    ("allow_no_indices".into(), "false".into()),
+                    ("ignore_unavailable".into(), "false".into()),
+                ],
                 Some(&body),
                 false,
             )

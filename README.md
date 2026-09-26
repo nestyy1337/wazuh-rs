@@ -17,6 +17,7 @@ The first implementation targets the Wazuh **4.14.x** manager API, using the **4
 | Configuration assessment | Policies, scores, checks, failed findings and remediation |
 | Detection | Rules, decoders, logtest with optional session reuse |
 | Security searches | Alerts by agent, time, level, rule, MITRE technique or indicator; vulnerability state by agent, CVE, severity or package |
+| Fleet inventory searches | Packages, processes, services, users and browser extensions by agent/name or query DSL; shared sorting, terms/date aggregations and snapshot scrolls |
 | Response | Dispatch an existing configured active-response command to explicit agents and search subsequent candidate evidence |
 | SOC workflows | Bounded endpoint triage and indicator/CVE hunts with evidence grouped by deployment and agent |
 
@@ -67,7 +68,11 @@ For a private CA, construct with `ManagerClient::builder(url, auth).connection(C
 
 `agents().pages(query)` is an async stream of batches. Other manager lists accept `Query::offset` and `Query::limit`; `Batch::has_more(offset)` tells you whether more affected items remain. Offset pagination is not a snapshot if the underlying inventory changes.
 
-Indexer searches return a bounded page. Check both `SearchResponse::is_complete()` (no timeout or failed shards) and `is_truncated()` (more hits or an inexact total). For exports, use `scroll_alerts` or `scroll_vulnerabilities`, then `next_page().await`. Scrolls use `_doc` order, not chronological order. Exhaustion closes the cursor; call `close().await` when stopping early or after an error. Dropping a cursor cannot perform async cleanup, so its server context remains until its configured lifetime expires, at most five minutes. A failed advance stops the cursor and is never automatically replayed.
+Indexer searches return a bounded page. Check both `SearchResponse::is_complete()` (no timeout or failed shards) and `is_truncated()` (more hits or an inexact total). For exports, use `scroll_alerts`, `scroll_vulnerabilities` or `scroll_inventory`, then `next_page().await`. Scrolls default to `_doc` order and honor explicit sorting in `SearchOptions`. Exhaustion closes the cursor; call `close().await` when stopping early or after an error. Dropping a cursor cannot perform async cleanup, so its server context remains until its configured lifetime expires, at most five minutes. A failed advance stops the cursor and is never automatically replayed. Missing index patterns and permission errors remain errors.
+
+Fleet searches use `InventoryQuery::new(InventoryKind::Packages).name("openssl")` with `indexer.search_inventory(&query).await`. Defaults select each kind's `wazuh-states-inventory-…-*` indices; `IndexerBuilder::inventory_indices(kind, pattern)` selects a deployment-specific pattern. These are stored state documents. Stock 4.14 mappings have no universal collection timestamp. Package installation, process start and last login times retain their original meaning, and extension fields retain any custom collection metadata.
+
+All three query types accept `.options(SearchOptions::new().sort("FIELD", SortOrder::Desc).aggregate("agents", Aggregation::terms("agent.id", 100)))`. Use a mapped keyword/date/numeric field for sorting or aggregation. `Aggregation::date_histogram("timestamp", "1h")` builds an alert timeline; `Aggregation::Raw` permits nested aggregations and other indexer DSL. Decode named results using `response.aggregation::<TermsAggregation>("agents")`. Check `TermsAggregation::is_exact()` as well as response completeness: top buckets can omit agents or have approximate counts. Bucket counts describe documents, not distinct hosts. `aggregations_only()` requests no hits; aggregations must run separately from scroll exports. `HuntQuery::Inventory(query)` groups bounded inventory evidence by deployment and endpoint.
 
 ## Runnable examples
 
@@ -88,7 +93,11 @@ The examples use these environment variables. Supply secrets through your own en
 nix develop -c cargo run --example triage_agent -- 001
 nix develop -c cargo run --example hunt_indicator -- ip 192.0.2.10
 nix develop -c cargo run --example hunt_indicator -- cve CVE-2026-12345
+nix develop -c cargo run --example collection_health -- 001
+nix develop -c cargo run --example hunt_inventory -- packages openssl
 ```
+
+`collection_health` needs only manager credentials; `hunt_inventory` needs only indexer credentials. Both are read-only.
 
 Triage collects inventory, failed SCA checks, recent high-level alerts, FIM state/events and current vulnerabilities. It retains successful sections when another source fails. Each section records retrieval time and whether it was limited; source scan timestamps are retained. The default reads up to 100 items per section and checks at most 20 policies. A successful retrieval does not make stale inventory current. The report's time range applies to alert searches; inventory and vulnerabilities describe the available current state.
 

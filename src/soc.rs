@@ -5,8 +5,8 @@ use crate::{
     agents::Agent,
     fim::{FileRecord, LastScan},
     indexer::{
-        Alert, AlertQuery, CveId, Indicator, SearchHit, SearchResponse, TimeRange, Vulnerability,
-        VulnerabilityQuery,
+        Alert, AlertQuery, CveId, Indicator, InventoryDocument, InventoryQuery, SearchHit,
+        SearchResponse, TimeRange, Vulnerability, VulnerabilityQuery,
     },
     inventory::{OsInventory, Package, Port, Process, Service, User},
     response::DispatchReceipt,
@@ -119,6 +119,7 @@ pub enum HuntQuery {
         time: TimeRange,
     },
     Cve(CveId),
+    Inventory(InventoryQuery),
 }
 
 #[derive(Debug, Serialize)]
@@ -126,6 +127,7 @@ pub enum HuntQuery {
 pub enum Evidence {
     Alert(SearchHit<Alert>),
     Vulnerability(SearchHit<Vulnerability>),
+    Inventory(Box<SearchHit<InventoryDocument>>),
 }
 
 #[derive(Debug, Serialize)]
@@ -144,6 +146,7 @@ pub struct HuntReport {
     pub truncated: bool,
     pub endpoints: Vec<EndpointEvidence>,
     pub unattributed: Vec<Evidence>,
+    pub aggregations: BTreeMap<String, Value>,
 }
 
 #[derive(Clone)]
@@ -286,7 +289,7 @@ impl SocClient {
     /// A bounded first page grouped by endpoint. Use indexer scroll methods to
     /// exhaust large result sets. Missing agent identities remain unattributed.
     pub async fn hunt(&self, query: &HuntQuery, page_size: usize) -> Result<HuntReport> {
-        let (evidence, total_hits, complete, truncated, description) = match query {
+        let (evidence, total_hits, complete, truncated, description, aggregations) = match query {
             HuntQuery::Indicator { indicator, time } => {
                 let query = AlertQuery::new(time.clone())
                     .indicator(indicator)?
@@ -308,6 +311,7 @@ impl SocClient {
                     meta.1,
                     meta.2,
                     json!({"indicator": format!("{indicator:?}"), "time": time}),
+                    response.aggregations,
                 )
             }
             HuntQuery::Cve(cve) => {
@@ -333,6 +337,29 @@ impl SocClient {
                     meta.1,
                     meta.2,
                     json!({"cve": cve}),
+                    response.aggregations,
+                )
+            }
+            HuntQuery::Inventory(query) => {
+                let query = query.clone().page_size(page_size);
+                let response = self.indexer.search_inventory(&query).await?;
+                let meta = (
+                    response.hits.total.value(),
+                    response.is_complete(),
+                    response.is_truncated(),
+                );
+                (
+                    response
+                        .hits
+                        .hits
+                        .into_iter()
+                        .map(|hit| Evidence::Inventory(Box::new(hit)))
+                        .collect::<Vec<_>>(),
+                    meta.0,
+                    meta.1,
+                    meta.2,
+                    json!({"inventory":query.kind(), "search":query.body()?}),
+                    response.aggregations,
                 )
             }
         };
@@ -342,6 +369,7 @@ impl SocClient {
             let agent = match &item {
                 Evidence::Alert(hit) => &hit.source.agent,
                 Evidence::Vulnerability(hit) => &hit.source.agent,
+                Evidence::Inventory(hit) => &hit.source.agent,
             };
             match agent.as_ref().and_then(|agent| agent.id.clone()) {
                 Some(id) => endpoints.entry(id).or_default().push(item),
@@ -366,6 +394,7 @@ impl SocClient {
                 })
                 .collect(),
             unattributed,
+            aggregations,
         })
     }
 

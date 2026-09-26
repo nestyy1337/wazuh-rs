@@ -9,7 +9,10 @@ use wazuh_rs::{
     AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
     ManagerAuth, ManagerClient, Method, Query,
     health::Daemon,
-    indexer::{AlertQuery, CveId, Indicator, TimeRange, VulnerabilityQuery},
+    indexer::{
+        Aggregation, AlertQuery, CveId, DateHistogramAggregation, Indicator, InventoryKind,
+        InventoryQuery, SearchOptions, SortOrder, TermsAggregation, TimeRange, VulnerabilityQuery,
+    },
     response::ResponseCommand,
     soc::{HuntQuery, Section, SocClient, TriageOptions},
 };
@@ -124,6 +127,117 @@ fn loopback(variable: &str) -> Result<String> {
     Ok(value)
 }
 
+async fn inventory_search_case(indexer: &IndexerClient, kind: InventoryKind) -> Result<()> {
+    let index = kind.default_indices().replace('*', "wazuh-rs-fixture");
+    let (section, time_field) = match kind {
+        InventoryKind::Packages | InventoryKind::BrowserExtensions => {
+            ("package", Some("installed"))
+        }
+        InventoryKind::Processes => ("process", Some("start")),
+        InventoryKind::Users => ("user", Some("last_login")),
+        InventoryKind::Services => ("service", None),
+        _ => return Err("unhandled inventory fixture".into()),
+    };
+    let mut properties = json!({"name":{"type":"keyword"}});
+    if let Some(field) = time_field {
+        properties[field] = json!({"type":"date"});
+    }
+    indexer.raw_json(Method::PUT, &[&index], &[], Some(&json!({"settings":{"number_of_shards":1,"number_of_replicas":0},"mappings":{"properties":{
+        "agent":{"properties":{"id":{"type":"keyword"}}},
+        (section):{"properties":properties}
+    }}}))).await?;
+    for (id, agent, name, date) in [
+        ("older", "001", "needle", "2025-01-01T00:00:00Z"),
+        ("newer", "002", "needle", "2026-01-01T00:00:00Z"),
+        ("unrelated", "003", "other", "2026-02-01T00:00:00Z"),
+    ] {
+        let mut source = json!({"agent":{"id":agent},(section):{"name":name},"wazuh":{"cluster":{"name":"matrix"}}});
+        if let Some(field) = time_field {
+            source[section][field] = json!(date);
+        }
+        if kind == InventoryKind::BrowserExtensions {
+            source["browser"] = json!({"name":"chrome","profile":{"name":"Default"}});
+            source["package"]["enabled"] = json!(true);
+            source["package"]["permissions"] = json!(["tabs", "storage"]);
+        }
+        indexer
+            .raw_json(
+                Method::PUT,
+                &[&index, "_doc", id],
+                &[("refresh".into(), "true".into())],
+                Some(&source),
+            )
+            .await?;
+    }
+    let sort_field =
+        time_field.map_or_else(|| "agent.id".into(), |field| format!("{section}.{field}"));
+    let options = SearchOptions::new().sort(&sort_field, SortOrder::Desc);
+    let query = InventoryQuery::new(kind)
+        .name("needle")
+        .page_size(1)
+        .options(
+            options
+                .clone()
+                .aggregate("agents", Aggregation::terms("agent.id", 10)),
+        );
+    let result = indexer.search_inventory(&query).await?;
+    require(
+        result.is_complete() && result.is_truncated() && result.hits.total.value() == 2,
+        "fleet inventory query count incorrect",
+    )?;
+    require(
+        result.hits.hits[0].id == "newer"
+            && result.hits.hits[0]
+                .source
+                .agent
+                .as_ref()
+                .and_then(|a| a.id.as_ref())
+                .map(AgentId::as_str)
+                == Some("002"),
+        "inventory sort or agent attribution incorrect",
+    )?;
+    if kind == InventoryKind::BrowserExtensions {
+        require(
+            result.hits.hits[0]
+                .source
+                .browser
+                .as_ref()
+                .and_then(|b| b.name.as_deref())
+                == Some("chrome"),
+            "browser context missing",
+        )?;
+    }
+    let terms: TermsAggregation = result.aggregation("agents")?;
+    require(
+        terms.is_exact()
+            && terms.buckets.len() == 2
+            && terms.buckets.iter().all(|b| b.doc_count == 1),
+        "inventory aggregation incorrect",
+    )?;
+    let query = query.options(options);
+    let mut cursor = indexer
+        .scroll_inventory(&query, Duration::from_secs(30))
+        .await?;
+    let mut ids = Vec::new();
+    while let Some(page) = cursor.next_page().await? {
+        require(page.is_complete(), "inventory scroll incomplete")?;
+        ids.extend(page.hits.hits.into_iter().map(|hit| hit.id));
+    }
+    cursor.close().await?;
+    require(
+        ids == ["newer", "older"],
+        "inventory scroll lost order or documents",
+    )?;
+    let absent = indexer
+        .search_inventory(&InventoryQuery::new(kind).name("absent-fixture"))
+        .await?;
+    require(
+        absent.is_complete() && absent.hits.total.value() == 0,
+        "inventory name filter did not exclude documents",
+    )?;
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "creates and mutates disposable fixtures; invoke through ci/run-matrix.sh"]
 async fn image_compatibility() -> Result<()> {
@@ -235,7 +349,16 @@ async fn image_compatibility() -> Result<()> {
         )
         .await?;
         eventually(|| async {
-            let stats = successful(manager.health().logcollector_stats(&agent).await?)?;
+            let stats = manager.health().logcollector_stats(&agent).await?;
+            if !stats.failed_items.is_empty()
+                && stats
+                    .failed_items
+                    .iter()
+                    .all(|failure| failure.error.code == 1117)
+            {
+                return Ok(false);
+            }
+            let stats = successful(stats)?;
             Ok(stats.affected_items.iter().any(|stats| {
                 stats
                     .global
@@ -636,6 +759,72 @@ async fn image_compatibility() -> Result<()> {
                     .and_then(|p| p.name.as_deref())
                     == Some("fixture-package"),
             "known vulnerability fixture missing",
+        )?;
+    });
+    for (name, kind) in [
+        ("indexer.inventory_packages", InventoryKind::Packages),
+        ("indexer.inventory_processes", InventoryKind::Processes),
+        ("indexer.inventory_services", InventoryKind::Services),
+        ("indexer.inventory_users", InventoryKind::Users),
+        (
+            "indexer.inventory_browser_extensions",
+            InventoryKind::BrowserExtensions,
+        ),
+    ] {
+        report
+            .run(name, false, inventory_search_case(&indexer, kind))
+            .await?;
+    }
+    case!("indexer.aggregations_and_timeline", {
+        let options = SearchOptions::new()
+            .sort("timestamp", SortOrder::Asc)
+            .aggregate("agents", Aggregation::terms("agent.id", 10))
+            .aggregate("timeline", Aggregation::date_histogram("timestamp", "1h"))
+            .aggregations_only();
+        let result = indexer
+            .search_alerts(&AlertQuery::new(time.clone()).options(options))
+            .await?;
+        require(
+            result.is_complete() && result.hits.hits.is_empty() && result.hits.total.value() == 3,
+            "aggregation-only response incorrect",
+        )?;
+        let terms: TermsAggregation = result.aggregation("agents")?;
+        require(
+            terms.is_exact() && terms.buckets.len() == 1 && terms.buckets[0].doc_count == 3,
+            "alert aggregation incorrect",
+        )?;
+        let timeline: DateHistogramAggregation = result.aggregation("timeline")?;
+        require(
+            timeline.buckets.iter().map(|b| b.doc_count).sum::<u64>() == 3,
+            "timeline lost events",
+        )?;
+        let result = indexer
+            .search_vulnerabilities(
+                &VulnerabilityQuery::new().options(
+                    SearchOptions::new()
+                        .aggregate("packages", Aggregation::terms("package.name", 10))
+                        .aggregations_only(),
+                ),
+            )
+            .await?;
+        let packages: TermsAggregation = result.aggregation("packages")?;
+        require(
+            result.is_complete()
+                && packages.is_exact()
+                && packages.buckets.len() == 1
+                && packages.buckets[0].key == "fixture-package",
+            "vulnerability aggregation incorrect",
+        )?;
+        let soc = SocClient::new("matrix", manager.clone(), indexer.clone())?;
+        let report = soc
+            .hunt(
+                &HuntQuery::Inventory(InventoryQuery::new(InventoryKind::Packages).name("needle")),
+                10,
+            )
+            .await?;
+        require(
+            report.complete && !report.truncated && report.endpoints.len() == 2,
+            "inventory hunt attribution incorrect",
         )?;
     });
     case!("soc.triage_and_hunt", {

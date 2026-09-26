@@ -15,7 +15,8 @@ async fn connection(ca_variable: &str) -> Result<ConnectionOptions> {
     Ok(options)
 }
 
-pub async fn client() -> Result<SocClient> {
+#[allow(dead_code)]
+pub async fn manager() -> Result<ManagerClient> {
     let manager_auth = match env::var("WAZUH_API_TOKEN") {
         Ok(token) => ManagerAuth::bearer(token),
         Err(_) => {
@@ -26,6 +27,11 @@ pub async fn client() -> Result<SocClient> {
         .connection(connection("WAZUH_API_CA").await?)
         .build()?;
     manager.check_compatibility().await?;
+    Ok(manager)
+}
+
+#[allow(dead_code)]
+pub async fn indexer() -> Result<IndexerClient> {
     let indexer_auth = match env::var("WAZUH_INDEXER_TOKEN") {
         Ok(token) => IndexerAuth::bearer(token),
         Err(_) => IndexerAuth::basic(
@@ -41,10 +47,15 @@ pub async fn client() -> Result<SocClient> {
                 .unwrap_or_else(|_| "wazuh-states-vulnerabilities-*".into()),
         )
         .build()?;
+    Ok(indexer)
+}
+
+#[allow(dead_code)]
+pub async fn client() -> Result<SocClient> {
     Ok(SocClient::new(
         env::var("WAZUH_DEPLOYMENT").unwrap_or_else(|_| "default".into()),
-        manager,
-        indexer,
+        manager().await?,
+        indexer().await?,
     )?)
 }
 
