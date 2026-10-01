@@ -31,6 +31,10 @@ cleanup() {
     jq -n --argjson environment "$WAZUH_MATRIX_ENV" --arg phase "$phase" \
       '{environment:$environment,completed:false,status:"infrastructure_error",phase:$phase,cases:[]}' > "$WAZUH_MATRIX_REPORT"
   fi
+  if [[ -f "$results/catchup-result.json" ]]; then
+    jq --slurpfile native "$results/catchup-result.json" '. + {native_management:$native[0]}' "$WAZUH_MATRIX_REPORT" > "$results/merged.json"
+    mv "$results/merged.json" "$WAZUH_MATRIX_REPORT"
+  fi
   "${compose[@]}" logs --no-color > "$results/containers.log" 2>&1 || true
   "${compose[@]}" exec -T manager cat /var/ossec/logs/ossec.log > "$results/manager.log" 2>&1 || true
   "${compose[@]}" exec -T manager cat /var/ossec/logs/api.log > "$results/api.log" 2>&1 || true
@@ -44,6 +48,19 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 docker info >/dev/null
+export MATRIX_MEMLOCK=-1
+export MATRIX_MANAGER_NOFILE=655360
+memory_lock=true
+if docker info --format '{{json .SecurityOptions}}' | jq -e 'index("name=rootless") != null' >/dev/null; then
+  MATRIX_MEMLOCK=0
+  MATRIX_MANAGER_NOFILE=65536
+  hard_nofile=$(ulimit -Hn)
+  if [[ $hard_nofile =~ ^[0-9]+$ ]] && ((hard_nofile > MATRIX_MANAGER_NOFILE)); then
+    MATRIX_MANAGER_NOFILE=$((hard_nofile < 655360 ? hard_nofile : 655360))
+  fi
+  memory_lock=false
+fi
+WAZUH_MATRIX_ENV=$(jq -c --argjson memory_lock "$memory_lock" '. + {fixture_memory_lock:$memory_lock}' <<< "$WAZUH_MATRIX_ENV")
 
 mkdir -p "$MATRIX_TMP/certs" "$MATRIX_TMP/agent" "$MATRIX_TMP/fixtures/fim" "$MATRIX_TMP/fixtures/response"
 chmod 755 "$MATRIX_TMP"
@@ -52,6 +69,10 @@ touch "$MATRIX_TMP/fixtures/collected.log"
 chmod 666 "$MATRIX_TMP/fixtures/fim/known-file"
 upstream="https://raw.githubusercontent.com/wazuh/wazuh-docker/$(jq -r .docker_source <<< "$row")/single-node"
 curl --fail --silent --show-error --retry 3 "$upstream/config/wazuh_indexer/wazuh.indexer.yml" -o "$MATRIX_TMP/indexer.yml"
+if [[ $memory_lock == false ]]; then
+  sed -i '/^bootstrap.memory_lock:/d' "$MATRIX_TMP/indexer.yml"
+  printf '\nbootstrap.memory_lock: false\n' >> "$MATRIX_TMP/indexer.yml"
+fi
 curl --fail --silent --show-error --retry 3 "$upstream/config/wazuh_indexer/internal_users.yml" -o "$MATRIX_TMP/internal_users.yml"
 curl --fail --silent --show-error --retry 3 "$upstream/config/wazuh_cluster/wazuh_manager.conf" -o "$MATRIX_TMP/manager.conf.original"
 sed '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>yes<\/enabled>/<enabled>no<\/enabled>/;
@@ -148,3 +169,8 @@ done
 export WAZUH_TEST_AGENT="$agent"
 phase=tests
 cargo test --locked --test compatibility -- --ignored --nocapture 2>&1 | tee "$results/tests.log"
+if [[ "$version" == 4.14.8 ]]; then
+  export WAZUH_CATCHUP_REPORT="$results/catchup-result.json"
+  phase=catchup_tests
+  cargo test --locked --test catchup -- --ignored --nocapture 2>&1 | tee "$results/catchup-tests.log"
+fi

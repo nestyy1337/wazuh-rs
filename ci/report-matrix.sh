@@ -31,7 +31,13 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
          any($result.cases[]; .status != "passed" and .status != "failed" and
            (.status != "unavailable" or $row.extended_inventory or
              (.name != "inventory.users" and .name != "inventory.services"))) then "infrastructure_error"
-       elif any($result.cases[]; .status == "failed") then "failed" else "passed" end),
+       elif $row.policy == "required" and
+         ($result.native_management.completed != true or
+           $result.native_management.environment != ($result.environment | del(.crate_version,.reported_agent_version,.reported_indexer,.reported_manager_version)) or
+           (($result.native_management.cases // []) | map(.name) | sort) != ($config[0].catchup_cases | sort)) then "infrastructure_error"
+       elif any($result.cases[]; .status == "failed") or
+         ($row.policy == "required" and any($result.native_management.cases[]; .passed != true)) then "failed" else "passed" end),
+     native_management:$result.native_management,
      phase:$result.phase,commit:$result.environment.commit,
      cases:[$result | select(. != null and comparable(.environment; $config[0] + {row:$row})) | .cases[]? | . as $case |
        . + {regression:($before != null and comparable($result.environment; $before.environment) and
@@ -50,6 +56,8 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
     ' "$directory/summary.json"
   printf '\nunavailable means a declared older endpoint returned HTTP 404. It is not a passing feature test. Seeded indexer cases test query contracts; ingestion.fim_alert tests actual ingestion.\n\n'
   jq -r '.[] | .version as $version | .cases[] | select(.detail != null) | "- " + $version + " / " + .name + ": " + .detail' "$directory/summary.json"
+  printf '\n## Current target management workflows\n\n'
+  jq -r '.[] | select(.policy == "required") | .native_management.cases[]? | "- " + .name + ": " + (if .passed == true then "passed" else "failed" end) + (if .detail != null then " / " + .detail else "" end)' "$directory/summary.json"
 } > "$directory/matrix.md"
 cat "$directory/matrix.md"
 jq --exit-status 'all(.[] | select(.policy == "required"); .status == "passed")' "$directory/summary.json" >/dev/null

@@ -1,0 +1,546 @@
+{
+  "spec": {
+    "version": "4.14.8",
+    "url": "https://raw.githubusercontent.com/wazuh/wazuh/v4.14.8/api/api/spec/spec.yaml",
+    "sha256": "b6e3f91181d4b3786baa9d93171d0bf74ab2d07795976a41d5502a8fb9419e9d"
+  },
+  "typed": {
+    "DELETE /agents": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "DELETE /agents/group": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "DELETE /agents/{agent_id}/group/{group_id}": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "DELETE /decoders/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "DELETE /groups": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "DELETE /lists/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "DELETE /rules/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "DELETE /security/policies": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "DELETE /security/roles": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "DELETE /security/roles/{role_id}/policies": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "DELETE /security/roles/{role_id}/rules": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "DELETE /security/rules": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "DELETE /security/users": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "DELETE /security/users/{user_id}/roles": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "GET /": {
+      "source": "src/manager.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /agents": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /agents/upgrade_result": {
+      "source": "src/tasks.rs",
+      "test": "tests/tasks.rs"
+    },
+    "GET /agents/{agent_id}/config/{component}/{configuration}": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /agents/{agent_id}/daemons/stats": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /agents/{agent_id}/group/is_sync": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /agents/{agent_id}/stats/{component}": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /cluster/healthcheck": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /cluster/nodes": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /cluster/status": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /cluster/{node_id}/daemons/stats": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /cluster/{node_id}/logs": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /cluster/{node_id}/status": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /decoders": {
+      "source": "src/detection.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /decoders/files": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /decoders/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /groups": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /groups/{group_id}/configuration": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /groups/{group_id}/files/{file_name}": {
+      "source": "src/configuration.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /lists/files": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /lists/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /manager/configuration": {
+      "source": "src/configuration.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /manager/configuration/validation": {
+      "source": "src/configuration.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /manager/daemons/stats": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /manager/logs": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /manager/status": {
+      "source": "src/health.rs",
+      "test": "tests/health.rs"
+    },
+    "GET /rules": {
+      "source": "src/detection.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /rules/files": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /rules/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "GET /sca/{agent_id}": {
+      "source": "src/sca.rs",
+      "test": "tests/soc.rs"
+    },
+    "GET /sca/{agent_id}/checks/{policy_id}": {
+      "source": "src/sca.rs",
+      "test": "tests/soc.rs"
+    },
+    "GET /security/policies": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "GET /security/roles": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "GET /security/rules": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "GET /security/users": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "GET /syscheck/{agent_id}": {
+      "source": "src/fim.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscheck/{agent_id}/last_scan": {
+      "source": "src/fim.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/hardware": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/hotfixes": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/netaddr": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/netiface": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/os": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/packages": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/ports": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/processes": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/services": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /syscollector/{agent_id}/users": {
+      "source": "src/inventory.rs",
+      "test": "tests/manager.rs"
+    },
+    "GET /tasks/status": {
+      "source": "src/tasks.rs",
+      "test": "tests/tasks.rs"
+    },
+    "POST /agents": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "POST /groups": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "POST /security/policies": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "POST /security/roles": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "POST /security/roles/{role_id}/policies": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "POST /security/roles/{role_id}/rules": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "POST /security/rules": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "POST /security/user/authenticate": {
+      "source": "src/manager.rs",
+      "test": "tests/manager.rs"
+    },
+    "POST /security/users": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "POST /security/users/{user_id}/roles": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "PUT /active-response": {
+      "source": "src/response.rs",
+      "test": "tests/soc.rs"
+    },
+    "PUT /agents/group": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "PUT /agents/restart": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "PUT /agents/upgrade": {
+      "source": "src/tasks.rs",
+      "test": "tests/tasks.rs"
+    },
+    "PUT /agents/{agent_id}/group/{group_id}": {
+      "source": "src/agents.rs",
+      "test": "tests/manager.rs"
+    },
+    "PUT /decoders/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "PUT /groups/{group_id}/configuration": {
+      "source": "src/configuration.rs",
+      "test": "tests/content.rs"
+    },
+    "PUT /lists/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "PUT /logtest": {
+      "source": "src/detection.rs",
+      "test": "tests/manager.rs"
+    },
+    "PUT /manager/configuration": {
+      "source": "src/configuration.rs",
+      "test": "tests/content.rs"
+    },
+    "PUT /rules/files/{filename}": {
+      "source": "src/content.rs",
+      "test": "tests/content.rs"
+    },
+    "PUT /security/policies/{policy_id}": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "PUT /security/roles/{role_id}": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "PUT /security/rules/{rule_id}": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "PUT /security/users/{user_id}": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs"
+    },
+    "PUT /syscheck": {
+      "source": "src/fim.rs",
+      "test": "tests/manager.rs"
+    }
+  },
+  "operations": {
+    "DELETE /agents": "7348e99eac40c73f393606bb534090fb139e1c6783b4bf10ff9cdbae0df84817",
+    "DELETE /agents/group": "b3d8d59ad105c039a5ef2afe58b0d7c997b42ecc75a8fcc568648fd65ef11484",
+    "DELETE /agents/{agent_id}/group": "38e19b2d2e1873c16266ef2fcc6e7acae7b54b7d84c9a98730ece8b6530d9e9b",
+    "DELETE /agents/{agent_id}/group/{group_id}": "b92c0a75494d6da728fb746c8d2aadaf9d48a26da43a6b467d28fafedc5774d4",
+    "DELETE /decoders/files/{filename}": "96832277bb27ebf5fbcea890681a46ee27b5215fcf0ea1876eb4bdecd9f31701",
+    "DELETE /experimental/rootcheck": "790b52f26bdba9bcfbc5d1cd98ca12bab770b6dfed8949a6e4cf0af6d5b4b603",
+    "DELETE /experimental/syscheck": "839694029b2368f1fd1e7d4a483cf3e7a577cd1549865c14956554ad9c23534d",
+    "DELETE /groups": "c4b6726a61165676a479861e98039362270a71826fb5571a878107249a5fffdb",
+    "DELETE /lists/files/{filename}": "182ec84a8c6570559bfadd433a849ea1ad503d72a742c662e9a20fb5714e3c2b",
+    "DELETE /logtest/sessions/{token}": "8e0aa8a0599d082ebfd2680fa339f0620776ec56203d3dfbf076bc5811dac104",
+    "DELETE /rootcheck/{agent_id}": "6fc1f2ab6a49a29328fb024a686a958947b1514dc768b205ce7c2997a4c35b58",
+    "DELETE /rules/files/{filename}": "0ea3e968cfec57592db5d9762b74451b10cc627efcd8e75e8eddcd00dcf20590",
+    "DELETE /security/config": "5d97b22b5fcb193793547b2530aa1bf90d3a101bb75c5986538a6320f15fdcb7",
+    "DELETE /security/policies": "afa2be9d8f718e8f785c3dd4371f216bb25f8e3e339d1291b6489be7f4064b5e",
+    "DELETE /security/roles": "9c2af68d1bb6cb3eb3e9d0371c21e377019fef724ae8c3f9155f974e35fedcd6",
+    "DELETE /security/roles/{role_id}/policies": "498723e7d217177cb74171627eeea457f28ceb32fbffcb81af9205cc2a7a0074",
+    "DELETE /security/roles/{role_id}/rules": "d746ba89feb15bcb135030ac2afbdc64b9a5a83113b46313c506d69b979254e4",
+    "DELETE /security/rules": "67e1359e858e725bc86ed806ed299732b3bff41c12f2820d2407ad1bcf4436a5",
+    "DELETE /security/user/authenticate": "7e54bde6cdfe7039dd5f855d62b7e91648d2430f7c3b09b6c4b79b70de1bcba3",
+    "DELETE /security/users": "8dbc506b2d6d39d3b278c7febdaf15800c8e277529824c68b689cca845d9159f",
+    "DELETE /security/users/{user_id}/roles": "6cc14877b09af255d4dccfb561133864637ccc7fc97b184109501d0e447dca76",
+    "DELETE /syscheck/{agent_id}": "1089a4fc63ac2187c123d100b7c3da85d20c5b6f5a22850ec7a2fb9f3ab0e508",
+    "GET /": "782c17678d2cf633135f29d96ebc56ad5c17520913b3a1d244c6c2ef44615e55",
+    "GET /agents": "ae43f104632b48c7c5adee6685001ababdab83cd7087a2fa8f704b014a6cd532",
+    "GET /agents/no_group": "4e8629523f240e6879fd819cd06f171df053f0eed45cddf8e7961ce490ef730d",
+    "GET /agents/outdated": "bbd74f9432ce287628ecbf32dc371dcd7325d694432cc5f68140b901d403beda",
+    "GET /agents/stats/distinct": "16b4039f071bc10e5c18d89b93b67b15a9d470bc34548e6374f8d0cbdfac9280",
+    "GET /agents/summary": "1470faad08207a8846d20bdcece68508f91be2cf3fe0299f297e9448bb83bb3a",
+    "GET /agents/summary/os": "9658f6b8572c5db4cab543b329d37f4a7f15da526c3387a12f4c0b50ea7930dd",
+    "GET /agents/summary/status": "19af7fca2db77c76f7c42df419c0af21e334a4f98434c6bfe07b808db5f8401b",
+    "GET /agents/uninstall": "91167305a2c83dab6aefab4b885eedb6d58c0ad1efd01c178e7d053db08d5757",
+    "GET /agents/upgrade_result": "23ae5fc95bb660ae88caa3b0c741ec22002ad2ad46cbbbd1befcbd833ef0337f",
+    "GET /agents/{agent_id}/config/{component}/{configuration}": "9c995448482c18df0fb01f7c5370ab16f2d6e801b1c7d6c43ffc7e4b4dfcd1bb",
+    "GET /agents/{agent_id}/daemons/stats": "a5fd94de6ecd591327cdeb00524b467029b4d61bd1b229efeb579c958e51559a",
+    "GET /agents/{agent_id}/group/is_sync": "d1fc9e07398d27ec14a9c36e5683659cb2df8bc27f981ba72bcfbc9f3e8ee31a",
+    "GET /agents/{agent_id}/key": "8f0d525a246ac6cec1a3cac252fe459872bec53f0b50a90f135b6b70730802b7",
+    "GET /agents/{agent_id}/stats/{component}": "21ceefb40a02d955c26bc391514ecde3bd47fddd4ace9c35c7bc3b741318f18a",
+    "GET /ciscat/{agent_id}/results": "63ec76c8276c28ff938a895ef480846a09f1774455178dc6736fa46f4799aebe",
+    "GET /cluster/api/config": "6fdaf113dd1c4fe5e7d97b0e3e518cc146c573f9625a01877724a2ed2398b242",
+    "GET /cluster/configuration/validation": "754dbaca86df7a73c99f5a12f20b819cb0665313fab2633d38b61a36423b1695",
+    "GET /cluster/healthcheck": "f8bc083a0d38c5fbdf4661d833de41be57a45246f151a5a89e0941e570f707ff",
+    "GET /cluster/local/config": "ee695168aa3daabf578f01f2522c108fdaf9e815758359d437ca02b3902f29af",
+    "GET /cluster/local/info": "9560134dd1ff6c91653b4483c5ec5dbcc5cd31c50a6daa77534e6b908486a53e",
+    "GET /cluster/nodes": "d73dfcfec2755b39fc57195355cba01184253efcf2d5198f3ff34503675a6133",
+    "GET /cluster/ruleset/synchronization": "9752d8d153acdc3df76954bb0aecba26d3767542c1a1b6c4c2c079d71d6f2950",
+    "GET /cluster/status": "25623c3bd415f5d0c5e1bbe0750523112d918ab1df0122a0ab93e6e58f9fdb9e",
+    "GET /cluster/{node_id}/configuration": "549a52541ce55000d217a19bab0f2c781febca3620975fa485e6d98d8afea472",
+    "GET /cluster/{node_id}/configuration/{component}/{configuration}": "3bb5fb9094675752f12f1774a00b036d91e6d1c223f8f7e8e98b8a5eaa03aa11",
+    "GET /cluster/{node_id}/daemons/stats": "31474689febd3a791d7d44f4e18223620c43a795137b7cdb191028ff80071461",
+    "GET /cluster/{node_id}/info": "075ea7b0efee7e46fe91239529951cc747b5be23fc66b51bbe5b96c2d8169683",
+    "GET /cluster/{node_id}/logs": "47b5a99a1806c76c8ed9d4dcb75c155e29d4a5dd739a027f4c7f9331dfbe5c76",
+    "GET /cluster/{node_id}/logs/summary": "6218d03975e8d37460eb2ff70173981ff73a9c6e02f0c7f5f8edde3f7a5b5d43",
+    "GET /cluster/{node_id}/stats": "702a403db5fb6a0538bbc382904bc82cb85ebac8d03ea11e825c158ea0fa0d09",
+    "GET /cluster/{node_id}/stats/analysisd": "915eb789b224f61ca6a2e0dfc8e591c429f9a25b46a8e2a570636cd0a8bab992",
+    "GET /cluster/{node_id}/stats/hourly": "1daab4ec898e0e2e4d83120707a150f218899128f21a53b14b7692ef2f44c2e3",
+    "GET /cluster/{node_id}/stats/remoted": "ac21ab2d0e22f3ba7f96aac76d67d58071bd172b483138c26fffbc219492a9cf",
+    "GET /cluster/{node_id}/stats/weekly": "c64e9c785f01f1f43293a7d247e0e1b33d939ca94b271af29b5612768dba01d4",
+    "GET /cluster/{node_id}/status": "b31dd3de3c908dfcb20edcf377e10a0d8b46033fbb8c4de98dcc38f3f6372507",
+    "GET /decoders": "4d6be7ead5ccc86e905093fc2ead354dc2de51c16d442161c8761dd70596ee96",
+    "GET /decoders/files": "6c4cfc84e50e237173f61ba46365e089260755d5e146cacdf576915dfad60e8c",
+    "GET /decoders/files/{filename}": "b972a24369b1dd82777ba87a9b886da0a0b6bb6cabca6f504ea1a388b1acc9fd",
+    "GET /decoders/parents": "991facf5401d7d64692fd80f6f6aeb556c5f06572f92c240e031869f4f8b2e71",
+    "GET /experimental/ciscat/results": "ef1aaf772c0015cf41cf20b1b4468d896c1a397b56768bd88d757f4e80a581dd",
+    "GET /experimental/syscollector/hardware": "a533f2beb2b77e7db29c58212fc35e9d4c4cd6822ef0580ee642e6bac9b10db6",
+    "GET /experimental/syscollector/hotfixes": "30be74ec0f1c9726a873f81152711b8d056cbf3e27fd38b652b65a55e54f964a",
+    "GET /experimental/syscollector/netaddr": "996d19afe008643c5046e92a0fddd63c513e60d1c4ed60a5d3278a3d4e65d04b",
+    "GET /experimental/syscollector/netiface": "d48655f7d8d0024f99bf2c63f39b3ce0f51bf9ccefac082a964f5170f0b29872",
+    "GET /experimental/syscollector/netproto": "9cfe322879ad357ad1d20b2d6a2b9443ece8e0120cf63de1251e55df1c346e25",
+    "GET /experimental/syscollector/os": "757525527ddb818d86f41842ff6543bd7659f4dc9bfd9391e402f061c4efb543",
+    "GET /experimental/syscollector/packages": "380db1d2a3ac3d8596c3c8aa1fd59aa557d1a9e68e43c7073b054a5778d45a34",
+    "GET /experimental/syscollector/ports": "aa4ffb607a091c2fa9673c00c89a250da81d5804b5c026969d50234df97bf02d",
+    "GET /experimental/syscollector/processes": "8f2be62316926504d8636562190c3ee44f815c638d5ec7c00c1b0ced7d77527a",
+    "GET /groups": "3c43e61852091b79af983cf8d79c729c54c31106eedf967bbb5f9c58c8858d68",
+    "GET /groups/{group_id}/agents": "f451d0df11099492f952bc3236f2aefc568dc302e4d9640071f6eeb73b14bbe6",
+    "GET /groups/{group_id}/configuration": "8e3ad55c3c36fef1424af41697ab268f2575f38fd594bfc0c295a8c6d1ded239",
+    "GET /groups/{group_id}/files": "a32ac256f3132b2b5bdef510d846b3d635644c28fdf5794e8e5c5821f2ce8a1b",
+    "GET /groups/{group_id}/files/{file_name}": "a98196b8af7e64b7c20dfa0f327150e2ccc25e974d22424a0566418335516804",
+    "GET /lists": "a659a9f484b523c9ee2efe7b790a5ed0eca7f5b843c299e0fa01d9d9a4cd64ef",
+    "GET /lists/files": "ce98c0342fbe734008a2769b7862628da7cb4acbc78a649d89a37db23fe76bf9",
+    "GET /lists/files/{filename}": "febb063c7694ffdcb8ac42a9796480a6cbd530c7fedfae183d7d6c139731a51f",
+    "GET /manager/api/config": "f17c2d377c4dc041d02c1b1dffaa9f0935624283aa4079d4f2713815f6e4a452",
+    "GET /manager/configuration": "3a97d369838bdd11f415b75b67afb59a4def0581f98a823bd6cbf1d20a6889c7",
+    "GET /manager/configuration/validation": "37244bada98418fbf9d1de81fc43e3eecb7f386460b71c765fa8be769a2b7d5c",
+    "GET /manager/configuration/{component}/{configuration}": "afc3c30c83808c257da4bde29a7ddf2152482c5bbdddb30005d84681143c56d5",
+    "GET /manager/daemons/stats": "fd6e26fb8c05e946c653972bd101a5ef328e0af11464ede908566d886a12a73e",
+    "GET /manager/info": "1c46940c3fb52cefc60fd4d354ba178a0b0c4b3d2d60a45907fd448091116dee",
+    "GET /manager/logs": "0afc2f3c9d9939156f0a1d676b3b71542ee5b38425d6666ebff903b355dade70",
+    "GET /manager/logs/summary": "305022ef8999ef4d7cd642de48275ac31f114169311eca3811b97e2b79091838",
+    "GET /manager/stats": "da9836891aff3c15a081ec68cad35e38abbeb77d95027294abe238d9f2eb98fe",
+    "GET /manager/stats/analysisd": "b2b2709c50a576a1abcd8e61ae9f19d2951e040757938220ea80dd8ee538cbfe",
+    "GET /manager/stats/hourly": "8c2d0e301842443855815962c5eda2cb09c9f5c71d051c010049226860c3f3f7",
+    "GET /manager/stats/remoted": "de9b4b868782b79f687c72b0301f8b78338f660e84e164a4b5e424606b3b09af",
+    "GET /manager/stats/weekly": "8ada549b649b13d235901956f139700bab3d110d1bfcb0efebe07f030f55a171",
+    "GET /manager/status": "a77f9278a2d15a9b123281ba0e43e9f804da200a1dfc2228f099955b10d18cf5",
+    "GET /manager/version/check": "e674619800c5cad26c3366576fc09161d931749a28b51a6a97d4077f2c4c0434",
+    "GET /mitre/groups": "d148a42f2c1a1c7e028acea9b2f9316ea59c2d7aec8803eaae915fc5abc06e73",
+    "GET /mitre/metadata": "38a7406c7028d453ad93068af1fc38ec541228036b2fd8b488eb2dfdfa59baf9",
+    "GET /mitre/mitigations": "803a0871852bdb64697d2290a398d035115fa31406a796727984c5edbca16250",
+    "GET /mitre/references": "20accbc9cc9d63a01ed4c7346e6ec4123a469afa6614e481d17dc2b95dc5c310",
+    "GET /mitre/software": "dda33b034bef674b30ff23352debf5500de6bc754b1688e9ba8dca47e37bbbb4",
+    "GET /mitre/tactics": "69d03ab255ef9a4570dc508711bc3eada6e83db08b8e6cd710d0390b9de7a860",
+    "GET /mitre/techniques": "e239cc779641f0b0affc89e558903daff70e6fe5bcaf244fb8904fbcade97b36",
+    "GET /overview/agents": "f00451a027093f8a5c6fcdef532ec003a78db9e8535a1a630d473dd80fda3157",
+    "GET /rootcheck/{agent_id}": "bfc31995cb37868794074139c0cd8d3775a01aa437f9533aecce0174194732d6",
+    "GET /rootcheck/{agent_id}/last_scan": "e5133dd37c9ac0822b410aa8d032b3249173842a9715fa17c3dc2c6c7b3c215a",
+    "GET /rules": "b2662164acf94ba4b5b33923f60c1df1a7e84f6283c410b539857b23dd3edd96",
+    "GET /rules/files": "6a66c8e7db5895f929b48ee2d5d58577984f6de3b4379de0cba91947a80e8377",
+    "GET /rules/files/{filename}": "30feb62449242feb7f4043ad2d6142e5b87630082fd3e51966755502f45d4317",
+    "GET /rules/groups": "0f3ba167b5f8b7bbd9a548811a26588122e14bc31d1f07d3543261b0f7002813",
+    "GET /rules/requirement/{requirement}": "476eec6f1b84197847b690207bc5d900605fc640bdf38634e31963825369a4e4",
+    "GET /sca/{agent_id}": "11120147d8771c0bb331c723b4edcc6eefd7335f930365e7cc333d280a109020",
+    "GET /sca/{agent_id}/checks/{policy_id}": "8678aa0d398851bd9d650f7abf71d1404e6f0bdee0963dc00e83acb429a6f144",
+    "GET /security/actions": "2f59487f7f72e6f2a78773dca2182c9f926fc44d35f8d76f70cb84c15c77baa6",
+    "GET /security/config": "c58603e70c81fb30ef8b794ddfa809d6fd06b729e2703597d4ee78f5e71e1cd0",
+    "GET /security/policies": "fd61b5a2e1ca6d8aaa932f96b18dc2f3e41ffebdfc4635b73c1ac51eb86295f7",
+    "GET /security/resources": "aab68b94decef8aa9c0b62f67a24b979ebc853da0090fb81877bc4b6c5f4993d",
+    "GET /security/roles": "35f066db258fb10cb660d0d6272cccad445c5e319995ee9fb2d9871de5497768",
+    "GET /security/rules": "af4ea5d5b8337c387feaf0b96d87f1937213963f073ee53071cf6d708d784e49",
+    "GET /security/user/authenticate": "2ffe6f4d8a75226e600125778f7599b3c138ba83d0932f9bd99e86d6e8a3d2ba",
+    "GET /security/users": "1be0758afabf8f3a56c4772274c9c4e59681ba38b0d0eb57962207ad43a113bd",
+    "GET /security/users/me": "b308f1910bf426527dce7ece4dbec58135ae2362338599094fe1f391089baec5",
+    "GET /security/users/me/policies": "da6b5b6f27b962f90e7e58e10460557d0827ff95688775b39082e70fc6246ded",
+    "GET /syscheck/{agent_id}": "0db597bd9a5437e33ae6eda174abb59cd1b4839adf93e9575d220ab4fd413796",
+    "GET /syscheck/{agent_id}/last_scan": "84e47f5b1c44b1b9002b45e4a75bdfeb52d62c8c20e2128c8c0428303b9b64da",
+    "GET /syscollector/{agent_id}/browser_extensions": "51e628b0797d2ada920abc95ab17d8ba60790b1bb2fc7a6a3a4a94e8bac1ca07",
+    "GET /syscollector/{agent_id}/groups": "ff72e73b4aeb7a7dbe392d4064d180368eaac2c16d086fe4e86ca235b769d403",
+    "GET /syscollector/{agent_id}/hardware": "d1fa25c93682e4ceda28d93fd5005f05ac53d1e3a955bd419728c7c0d9a73a65",
+    "GET /syscollector/{agent_id}/hotfixes": "b053b01cce8fc21ed21d73900ce9f977a2a5de08b26abf4ed9cfb28e08e41e9b",
+    "GET /syscollector/{agent_id}/netaddr": "d6732d8c77078faf526a1af06b6d8a6c81d4627611219a649a3fb49cff6cd962",
+    "GET /syscollector/{agent_id}/netiface": "87caa0a642d2fb678f1cd16f6601a8e5873e0d85a808f54327555d71d331b576",
+    "GET /syscollector/{agent_id}/netproto": "5cfd97279caf0413314910fc01cd133f067394b02c23231d8c1f0fdc82e5fb9e",
+    "GET /syscollector/{agent_id}/os": "404be3a71a3ee6b10553f8c1ed45afa59357df21f085e7b5f8d9c1f9883ed8af",
+    "GET /syscollector/{agent_id}/packages": "e223cb1dc25de5342c3114e8d7438334640f4f07c7ba88c76ba4fccbf66421ef",
+    "GET /syscollector/{agent_id}/ports": "616e89bac0ae4e986112fcd8032a914d6e47aec136078647cf113da04d239469",
+    "GET /syscollector/{agent_id}/processes": "0e4e05acb6489436f29ae5f9c4abc2054ad8b2613449c972852cb85fb0312eac",
+    "GET /syscollector/{agent_id}/services": "ba9473befe7d76235d8a683a7b36b9b101c6ff75bc17b0968013413418f29039",
+    "GET /syscollector/{agent_id}/users": "0f584e854153f34801ebf08d067b4d79e34c363f6a0732ee172b3387744556e7",
+    "GET /tasks/status": "0bc72a7cc4fb390992edd8c4c2493a4f8f9fcb28f6c86a1c85184bbf3229faab",
+    "POST /agents": "42f94c6c329b7b3998e769f5a29b8b76140015a96a5fb3d70b0c7275bba0ab5a",
+    "POST /agents/insert": "92c2df2fd02daaa9100fe7f42342e88e741a114624844ca022d8179f3adb38ca",
+    "POST /agents/insert/quick": "c120fd92eeebc4b2b87ef2667dfdffe169e0e0e59de6750a5a138bdc27ec84ba",
+    "POST /events": "8feffd4ed84ee9c37d1ad6d985dba07c3f67d184084f94e0abbbb67df56fca29",
+    "POST /groups": "a3aacc85e8990e7dae8af5efb3281dbf40027afa67b9dbec1272397b4285e023",
+    "POST /security/policies": "2235089dfea1bc4137ce0e964cd2bf11cffa441e9431169b8be5d364a5b43f84",
+    "POST /security/roles": "b47d50decefa99ab0a8fd21dacd556cd51b6c3744bc45b7be32a91306034b3e6",
+    "POST /security/roles/{role_id}/policies": "cf17a8ed4add58f54347faae2557e03f1e90f80be5232b1278b0f165870f0cdd",
+    "POST /security/roles/{role_id}/rules": "ec92cda28cf49a457110caece70af8ee5d298dc0cd726ccc5cce000f5723f95e",
+    "POST /security/rules": "b1193f617ad8502c42135df6f9c93699c74db0b914b1c9a9c780ba2635b85175",
+    "POST /security/user/authenticate": "9bdb160e0ccc551cb0d250c4d8d5a41d7da5c2f63afb33f4766ecc08fc0bd50e",
+    "POST /security/user/authenticate/run_as": "381be88977de339161c441b06aa8a3d1a05825df7ff87456b9199338919b77ef",
+    "POST /security/users": "34ae761b4f2ee1d17d85c3a0f246355279f8593bf6c8efece1f45b7d156a5798",
+    "POST /security/users/{user_id}/roles": "e21984d1d9a68855ba7f67babd1c2bb893369984a64e680b55be97503bfbd1d1",
+    "PUT /active-response": "373522f4db8121b99a1bc546d5f977fa680f468d0ddd9b918d226e8bad0b1c1d",
+    "PUT /agents/group": "e942b8ae3ff129c60783d6ca37c46371605411821186fa4df00428a2402e2e88",
+    "PUT /agents/group/{group_id}/restart": "d011469cbea2f5f2d3fb8d0b740327fab125b91628465768614b91ec848daa27",
+    "PUT /agents/node/{node_id}/restart": "8eb15802af855820174be3b3a9f88203f39d72a347d97b8ac9fd8561d713e9fe",
+    "PUT /agents/reconnect": "3961bf2aa17cb3fc27c3e83da122eb8ff1c2a8a5a50ad4d95c93dee93909de4b",
+    "PUT /agents/restart": "502f17783f2864b4383fe7bdbbe059b159c6125f9d16e3420131e47edd32a778",
+    "PUT /agents/upgrade": "1edba1182502f4abaa395e767526db60fec8917972b61bddaf5c241bbdb75c7a",
+    "PUT /agents/upgrade_custom": "c3997563b08b79ec39752ea4b818279305bda99659f6644856239f6a865ea454",
+    "PUT /agents/{agent_id}/group/{group_id}": "7470586238e76c7289762b9a307c2e719a5704417887cef70157130637708d11",
+    "PUT /agents/{agent_id}/restart": "64538d3b5f9b533e335fd77435c8d39524c3ecae7f8047f90dacc9584094a8e3",
+    "PUT /cluster/analysisd/reload": "fe42df2704c8f1091b7f80506ff69ee17a001f3efe323a5880887722241d664c",
+    "PUT /cluster/restart": "33d35eb19faffeb5a7438da14728769fb52aafece80df42ecd83d5758091a62a",
+    "PUT /cluster/{node_id}/configuration": "46a9dbc3856d4c81f8351e0215c197b0dec9d828f8ee77057aa16c5bd4060f47",
+    "PUT /decoders/files/{filename}": "faa9d500bd3b53803b6a61dbfb7e030e26b8b99e69183b7e9c16bbde7a5d7b1f",
+    "PUT /groups/{group_id}/configuration": "cd7988dcad8c35a3d842e22fdb7cdedba037ba38ff7dd80c2abe34adb5cdb768",
+    "PUT /lists/files/{filename}": "d30b75ab32cc58d6f0648b1493b920c3ca7f12a87f893fb4d35e430a1ac8af86",
+    "PUT /logtest": "936679e7fd8077605fe265d80b33fb9112070f06f7938b5889ecc7d76765c040",
+    "PUT /manager/analysisd/reload": "9382eb81a99f35bba98c968a81a3832ed9002549d12bef4f00eb021611dc2d77",
+    "PUT /manager/configuration": "3b62ff6616b012b32a25d142e6b02657b111c88c038402cb171ff0c98ed3d375",
+    "PUT /manager/restart": "67c79a2f33a9b9a32093d55799f55c9b4cb5bf5e3c0d1dcd46e5aecefaa3c9e1",
+    "PUT /rootcheck": "68eafbe450f4030613b2c1b560f30ad6dd8c569d3ed9c8a6b763a9e5209f4af8",
+    "PUT /rules/files/{filename}": "ffaba2bb7e2d00dea43856646b1cf98aa7035dfe4915c38db75e39cda62c184e",
+    "PUT /security/config": "264cecb0c17924f1119b501a227e4aa54675d554efb84eb51b50e0d6f6fb4cc3",
+    "PUT /security/policies/{policy_id}": "4f0dc3889410411db2b4198fcb8d4c3e5a12174a9e679974c1b5fb8143b7d60a",
+    "PUT /security/roles/{role_id}": "1de546dea99fc1cbbaba8baee55288d09aaadcb2577cd8f53e793c3c8e7159f0",
+    "PUT /security/rules/{rule_id}": "667ec928b137eed9fc204a51e34f67d8e80e6877901208b7911e07c69a543500",
+    "PUT /security/user/revoke": "7d3532840cee8956d64951678acd447f8ce18886d093a7b8165386fb31764f7e",
+    "PUT /security/users/{user_id}": "e3a4812b15a9af039b0826ea390af45b93c8348f1372c56d6d9cad6bd07d8209",
+    "PUT /security/users/{user_id}/run_as": "2e82071325f931a38d6a2b3ba418c2da3d2c8eac968e26a6a9d0ad6bc8f6188c",
+    "PUT /syscheck": "36cc81b01e9f1b0292fa43f59c69b621979d542a4e1613cd771537efcc589820"
+  },
+  "coverage_unit": "unique manager method/path pairs; typed parameter coverage is partial"
+}

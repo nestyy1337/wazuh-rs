@@ -4,7 +4,7 @@ services:
     platform: linux/amd64
     hostname: wazuh.manager
     ulimits:
-      nofile: {soft: 655360, hard: 655360}
+      nofile: {soft: "${MATRIX_MANAGER_NOFILE:-655360}", hard: "${MATRIX_MANAGER_NOFILE:-655360}"}
     ports:
       - "127.0.0.1::55000"
     environment:
@@ -35,7 +35,7 @@ services:
     environment:
       OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
     ulimits:
-      memlock: {soft: -1, hard: -1}
+      memlock: {soft: "${MATRIX_MEMLOCK:--1}", hard: "${MATRIX_MEMLOCK:--1}"}
       nofile: {soft: 65536, hard: 65536}
     ports:
       - "127.0.0.1::9200"

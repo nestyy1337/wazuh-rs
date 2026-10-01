@@ -1,6 +1,11 @@
 {
   "suite_revision": 1,
   "platform": "linux/amd64",
+  "catchup_cases": [
+    "security.restricted_identity_and_lifecycle",
+    "upgrades.same_version_rejection_and_task_reads",
+    "content.configuration_activation_ingestion_and_cdb"
+  ],
   "cases": [
     "agents.read_and_pagination", "agents.registration_and_removal", "groups.lifecycle_and_configuration",
     "agents.active_configuration", "inventory.os_hardware", "inventory.packages", "inventory.processes",

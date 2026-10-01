@@ -10,18 +10,21 @@ The first implementation targets the Wazuh **4.14.x** manager API, using the **4
 
 | Area | Operations |
 | --- | --- |
-| Agent management | List/filter/page agents, inspect status, register, remove, restart, list/create groups, assign/remove membership, inspect group/active configuration and synchronization |
+| Agent management | List/filter/page agents, inspect status, register, remove, restart, list/create groups, delete groups, assign/remove single or explicit bulk membership, inspect group/active configuration and synchronization |
 | Endpoint inventory | OS, hardware, packages, processes, ports, network interfaces/addresses, services, users, Windows hotfixes |
 | Collection health | Endpoint send/buffer counters, logcollector events/drops, manager and per-agent daemon metrics, manager/node status and logs, cluster nodes and synchronization health |
 | File integrity | Query current file records and last scan, request a scan, search indexed change events |
 | Configuration assessment | Policies, scores, checks, failed findings and remediation |
-| Detection | Rules, decoders, logtest with optional session reuse |
+| Detection | Rules, decoders, logtest with optional session reuse; rule/decoder/CDB file list, read, upload and delete |
+| Configuration | Full manager/shared-group configuration reads and replacement, manager validation and active-setting waits |
+| Upgrades and tasks | Explicit-version upgrade submission, latest results, task lists and receipt-bound completion waits |
+| Manager RBAC | Users, roles, policies, mapping rules and explicit association changes |
 | Security searches | Alerts by agent, time, level, rule, MITRE technique or indicator; vulnerability state by agent, CVE, severity or package |
 | Fleet inventory searches | Packages, processes, services, users and browser extensions by agent/name or query DSL; shared sorting, terms/date aggregations and snapshot scrolls |
 | Response | Dispatch an existing configured active-response command to explicit agents and search subsequent candidate evidence |
 | SOC workflows | Bounded endpoint triage and indicator/CVE hunts with evidence grouped by deployment and agent |
 
-`ManagerClient` and `IndexerClient` have independent URLs, credentials, TLS settings and connection limits. `SocClient` composes them. Unknown response fields are retained in `extra` maps, and both clients expose `raw_json` for endpoints without typed methods. Adding coverage does not require redesigning authentication or introducing a second client stack.
+`ManagerClient` and `IndexerClient` have independent URLs, credentials, TLS settings and connection limits. `SocClient` composes them. Unknown response fields are retained in `extra` maps, and both clients expose `raw_json` and bounded raw response readers for endpoints without typed methods. Adding coverage does not require redesigning authentication or introducing a second client stack.
 
 `manager.health()` reads collection health. `agent_stats(&agent)` reports endpoint send/buffer counters; `logcollector_stats(&agent)` includes per-file events and target drops. `agent_daemon_stats(&agent, &[])` reports the manager's processing of that agent's traffic. Manager/node daemon metrics retain nested counters and queues without assuming that all versions expose the same fields. Counters may reset on restart; a connected agent or running daemon does not prove that expected events reached the indexer. Cluster errors and batch failures remain visible. Manager/node log queries cover only Wazuh's last 2000 log entries.
 
@@ -66,13 +69,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For a private CA, construct with `ManagerClient::builder(url, auth).connection(ConnectionOptions::default().root_certificate_pem(pem_bytes)).build()?`. PEM bundles are accepted. Indexer construction uses the same connection options and `IndexerAuth::basic` or `IndexerAuth::bearer`.
 
-`agents().pages(query)` is an async stream of batches. Other manager lists accept `Query::offset` and `Query::limit`; `Batch::has_more(offset)` tells you whether more affected items remain. Offset pagination is not a snapshot if the underlying inventory changes.
+Agent, group, inventory, FIM, SCA, detection-content, task and RBAC lists have typed page streams. Use `bounded_pages` or the corresponding `*_bounded_pages` method to cap page requests. If more results remain, the stream yields `Error::PageLimit` rather than silently truncating. Partial batches are yielded once and stop iteration. `Batch::has_more(offset)` also supports manual pagination. Offset pagination is not a snapshot if the underlying inventory changes.
 
 Indexer searches return a bounded page. Check both `SearchResponse::is_complete()` (no timeout or failed shards) and `is_truncated()` (more hits or an inexact total). For exports, use `scroll_alerts`, `scroll_vulnerabilities` or `scroll_inventory`, then `next_page().await`. Scrolls default to `_doc` order and honor explicit sorting in `SearchOptions`. Exhaustion closes the cursor; call `close().await` when stopping early or after an error. Dropping a cursor cannot perform async cleanup, so its server context remains until its configured lifetime expires, at most five minutes. A failed advance stops the cursor and is never automatically replayed. Missing index patterns and permission errors remain errors.
 
 Fleet searches use `InventoryQuery::new(InventoryKind::Packages).name("openssl")` with `indexer.search_inventory(&query).await`. Defaults select each kind's `wazuh-states-inventory-…-*` indices; `IndexerBuilder::inventory_indices(kind, pattern)` selects a deployment-specific pattern. These are stored state documents. Stock 4.14 mappings have no universal collection timestamp. Package installation, process start and last login times retain their original meaning, and extension fields retain any custom collection metadata.
 
 All three query types accept `.options(SearchOptions::new().sort("FIELD", SortOrder::Desc).aggregate("agents", Aggregation::terms("agent.id", 100)))`. Use a mapped keyword/date/numeric field for sorting or aggregation. `Aggregation::date_histogram("timestamp", "1h")` builds an alert timeline; `Aggregation::Raw` permits nested aggregations and other indexer DSL. Decode named results using `response.aggregation::<TermsAggregation>("agents")`. Check `TermsAggregation::is_exact()` as well as response completeness: top buckets can omit agents or have approximate counts. Bucket counts describe documents, not distinct hosts. `aggregations_only()` requests no hits; aggregations must run separately from scroll exports. `HuntQuery::Inventory(query)` groups bounded inventory evidence by deployment and endpoint.
+
+## Raw requests and management workflows
+
+`with_request_options` creates a scoped clone that shares authentication and connection limits, without changing other clones. `RequestOptions::operation_timeout` covers queueing, login, refresh, retry sleeps and body reads for each request. An absolute `deadline` also bounds multiple requests. `request_timeout` controls individual attempts. Neither can preempt synchronous JSON decoding. `ConnectionOptions::proxy` and `no_proxy` select explicit routing; the default follows the HTTP client's system proxy settings.
+
+```rust,no_run
+use std::time::Duration;
+use wazuh_rs::{ManagerClient, Method, RequestOptions, content::ContentKind};
+
+async fn read_rule(manager: &ManagerClient) -> wazuh_rs::Result<String> {
+    let bounded = manager.with_request_options(
+        RequestOptions::new().operation_timeout(Duration::from_secs(10))
+    );
+    bounded.content(ContentKind::Rules).read("local_rules.xml").await
+}
+
+async fn read_raw(manager: &ManagerClient) -> wazuh_rs::Result<Vec<u8>> {
+    let response = manager.raw(Method::GET, &["rules", "files", "local_rules.xml"],
+        &[("raw".into(), "true".into())], None).await?;
+    response.bytes().await
+}
+```
+
+`raw` exposes headers before reading. `bytes`, `text`, `json` and `bytes_stream` enforce response limits and return errors for unsuccessful HTTP status codes. Consume or drop the response to release its connection permit. `RequestBody::Bytes` supports XML/text uploads with an explicit content type. `raw_json` keeps its previous JSON interface.
+
+Configuration and content uploads submit complete files. Overwrite is explicit for content files; there is no atomic read-modify-write protection or automatic restart. The SDK preserves outgoing bytes, but the server may normalize stored XML. Validate, activate and check ingestion separately. `WaitOutcome::Ready` means an observation met its completion condition, not that an upgrade succeeded. Inspect task status and batch failures. Scan waits require a baseline captured before dispatch; active-configuration waits compare the complete returned object. Neither proves causality. See [management contracts](docs/compatibility.md).
+
+The optional `tracing` feature records methods, attempts, status, timing and body-failure metadata. It does not log URLs, path identifiers, queries, headers, bodies or credentials. Use a caller-owned tracing span for correlation.
 
 ## Runnable examples
 
@@ -121,19 +152,20 @@ It prints the dispatch receipt, then checks for candidate alerts for about 30 se
 - Each client allows at most 16 in-flight HTTP attempts and eight MiB per response by default. Limits are configurable; large investigations should page results. There is no hidden background task or runtime.
 - Wazuh HTTP 200 responses can contain partial or total item failures. Typed batch methods preserve these and callers must inspect `Batch::is_success()` and `failed_items`. Auth/transport errors do not become empty successful results. Indexer timeout and shard-failure metadata remain visible.
 - Mutation target lists must be explicit and nonempty. Endpoint mutations reject manager ID `000`. Scan and response receipts report requests accepted by Wazuh, not completion on the endpoint.
-- Passwords, tokens and registration keys have redacted debug output. Error formatting omits server bodies, and logtest debug output omits data that can repeat the session token. Raw responses, explicit error details and event reports can contain sensitive data; callers control their storage and logging. `SecretString` zeroizes its owned allocation on drop; cached headers and HTTP/JSON buffers are not guaranteed to be zeroized.
+- Passwords, tokens and registration keys have redacted debug output. Error formatting and ordinary decode-error source chains omit server bodies, and logtest debug output omits data that can repeat the session token. Raw responses, explicit error details and event reports can contain sensitive data; callers control their storage and logging. `SecretString` zeroizes its owned allocation on drop; cached headers and HTTP/JSON buffers are not guaranteed to be zeroized.
 
 ## Verification and remaining work
 
 ```sh
 nix develop -c cargo fmt --all -- --check
-nix develop -c cargo clippy --all-targets -- -D warnings
-nix develop -c cargo test --all-targets
+nix develop -c cargo clippy --locked --all-targets --all-features -- -D warnings
+nix develop -c cargo test --locked --all-targets --all-features
 nix develop -c cargo test --doc
 nix develop -c cargo audit
+nix develop -c uv run ci/check-contracts.py --self-test
 ```
 
-Tests run real async HTTP requests against local fixture servers and verify authentication, retries, mutation ambiguity, response limits, path handling, partial batches, pagination, cursor cleanup, nested inventory, evidence provenance and degraded triage. A local TLS server exercises CA trust and hostname verification. Fixtures are synthetic and checked against the [pinned Wazuh specification](https://github.com/wazuh/wazuh/blob/v4.14.8/api/api/spec/spec.yaml); these tests do not establish deployed interoperability.
+Tests run real async HTTP requests against local fixture servers and verify authentication, retries, mutation ambiguity, response limits, path handling, partial batches, pagination, cursor cleanup, nested inventory, evidence provenance and degraded triage. A local TLS server exercises CA trust and hostname verification. Retained JSON contract fixtures are schema-validated against the [pinned Wazuh specification](https://github.com/wazuh/wazuh/blob/v4.14.8/api/api/spec/spec.yaml); these tests do not establish deployed interoperability.
 
 With a disposable Wazuh deployment configured through the variables above, select a known agent and run the opt-in read-only smoke test:
 
@@ -143,6 +175,6 @@ WAZUH_TEST_AGENT=001 nix develop -c cargo test --test live -- --ignored
 
 The container matrix exercises enrollment, group changes, SCA results, FIM scan results and ingestion, endpoint command execution, seeded searches and SOC workflows. Its observations apply to the pinned Linux environments and stated assertions. Windows/macOS inventory, production RBAC and mappings, cluster behavior, CTI vulnerability detection, automatic agent reloads and large datasets still need validation. The standalone examples compile but are not executed by the matrix.
 
-Next coverage should build on that validation: configuration writes, agent upgrades/task tracking, more inventory sources, rootcheck, MITRE metadata, manager/cluster health and detection-content management. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
+Remaining typed coverage includes rootcheck, MITRE metadata, additional inventory sources and the rest of the manager administration API. The [contract inventory](ci/contracts.json) declares 88 of 182 manager operations, not complete Wazuh or Elastic parity. Version-changing upgrades and other platforms still need deployed validation. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
 
 See [compatibility notes](docs/compatibility.md) for contract decisions. The earlier [endpoint-agent feasibility study](docs/feasibility.md) is retained as historical research; it describes a different implementation from this API client.

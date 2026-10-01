@@ -6,7 +6,7 @@ Maintain one async crate with Rust API versioning independent of Wazuh versions.
 
 The original 27 local tests cover transport and workflow behavior: coordinated JWT refresh, partial failures, mutation retry restrictions, pagination, response limits, TLS trust/hostname verification, scroll handling and degraded SOC reports. They use real HTTP sockets, but the responses are synthetic. Client code and fixtures can agree on an incorrect upstream contract. They cannot establish compatibility with any deployed version.
 
-The current local suite adds eight health and inventory-search tests, for 35 tests plus one doctest. The two external-environment tests remain ignored by default and are invoked separately.
+The local suite also covers health, inventory searches, raw readers, bounded error bodies, redacted decode source chains, queue/login/refresh/body deadlines, explicit proxies, tracing redaction, file/configuration writes, task identity, completion waits, bounded pages and RBAC request bodies. External-environment tests remain ignored by default and are invoked separately.
 
 The original ignored live test is a read-only smoke test. It depends on external credentials and inventory, and accepts empty search results. It establishes reachability and some parsing, not the correctness of searches, scan completion or command execution. It remains available for an operator's existing deployment; it is not the matrix suite.
 
@@ -23,6 +23,27 @@ The fixture disables automatic agent reloads and waits for the shared command de
 Registration/removal runs last because changing `client.keys` can reset a manager's cached agent cipher on older Wazuh versions. A [recorded run](https://github.com/nestyy1337/wazuh-rs/actions/runs/36239482603) reproduced authentication warnings and control-request timeouts on 4.10.5 and 4.12.0. Wazuh fixed the cipher preservation bug in 4.14.8. Separating these mutations gives repeatable endpoint observations; a historical passing row does not establish reliability when enrollment changes overlap endpoint operations. [Upstream fix and reproduction](https://github.com/wazuh/wazuh/pull/37524).
 
 The expanded suite also observed a 4.11.2 active-response failure after its agent logged an unavailable response queue during startup. The queue's later existence did not repair agentd's failed initial connection. The SDK dispatch contract remains acceptance only, and the historical failure is retained in the [recorded matrix](compatibility-matrix.md). This startup observation is separate from the automatic reload and cipher-reload defects above; it is not hidden by retries or a refreshed passing baseline.
+
+## Contract tracking and management validation
+
+`ci/contracts.json` pins the 4.14.8 specification by URL and SHA256. It inventories all 182 published manager method/path pairs and declares 88 as typed, with source and test file references. This is a maintained coverage declaration, not automatic Rust analysis or proof of every parameter combination. Raw requests do not count as typed coverage, and indexer operations are tracked separately by their tests.
+
+```sh
+nix develop -c uv run ci/check-contracts.py --self-test
+nix develop -c uv run ci/check-contracts.py --spec /path/to/spec.yaml
+nix develop -c uv run ci/check-contracts.py --list-missing
+nix develop -c uv run ci/check-contracts.py --compare /path/to/candidate-spec.yaml
+```
+
+The checker resolves local references and fingerprints parameters, defaults, enums, nullability, request/response schemas and authentication definitions. Documentation, examples and vendor extensions are excluded. The default check verifies the exact pin; `--compare` reports added, removed and changed operations without changing it. Updating the pin requires explicit review and fingerprint regeneration. Its drift self-tests exercise referenced schema and authentication changes.
+
+Four retained JSON fixtures are shared with Rust wire tests. OpenAPI 3.0 read/write validation checks six request/response bodies and four upgrade query fields. Other synthetic fixtures are not all automatically schema-validated. Published task payload schemas are permissive, so identity/status tests and deployed observations remain necessary. XML/CDB uploads use content-type/controller contracts and deployed tests, not a fabricated JSON schema. The shared-group upload schema's temporary-file representation is not the actual client XML body.
+
+The 4.14.8 container row also runs three management workflows after the original 28 cases. They exercise a restricted manager identity and RBAC lifecycle, unforced same-version upgrade rejection/task reads, and custom decoder/rule/CDB plus manager/group configuration lifecycle. The content workflow validates stored configuration, waits for a shared-file checksum match rather than cached synchronization status, explicitly restarts once, waits for a changed analysisd startup timestamp, verifies endpoint logcollector settings, checks CDB suppression with logtest and observes a real custom-rule alert in the ordinary index. Stored-file acceptance alone is not a passing ingestion result.
+
+The fixture accounts for explicit restart/reconnect observations rather than replaying mutations. Fresh restricted credentials are acquired after a short delay following RBAC grant/revocation changes, because same-second tokens can still be rejected. The SDK retains its single explicit-401 refresh policy. These tests do not prove a successful version-changing upgrade, arbitrary production RBAC, automatic reload reliability or multi-node configuration propagation.
+
+Management results are retained in `catchup-result.json` and merged into the current-target report. Missing, incomplete or failed management results cannot pass the current-target gate. Historical reports keep the original 28-case scope.
 
 ## Pinned environments
 
@@ -46,7 +67,7 @@ nix develop -c bash ci/run-matrix.sh 4.14.8 "$results/matrix-4.14.8"
 nix develop -c bash ci/report-matrix.sh "$results"
 ```
 
-The fixture needs `vm.max_map_count` of at least 262144; CI sets it on its disposable runner. Local users should set it through their normal host configuration. No production service is required. The harness uses test-only credentials, runs mutations solely against its newly created environment, and removes that environment on exit. It never runs a global Docker prune. Logs and JSON results are copied outside the temporary environment before cleanup. Do not run this ignored integration test manually against an existing deployment.
+The fixture needs `vm.max_map_count` of at least 262144; CI sets it on its disposable runner. Rootless Docker uses the available file-descriptor limit and disables fixture memory locking, recording that distinction in the environment. The harness does not change host limits or daemon settings. Local users should set it through their normal host configuration. No production service is required. The harness uses test-only credentials, runs mutations solely against its newly created environment, and removes that environment on exit. It never runs a global Docker prune. Logs and JSON results are copied outside the temporary environment before cleanup. Do not run this ignored integration test manually against an existing deployment.
 
 Each report records the crate commit/version, suite revision, timestamp, CI run, exact image/package tuple, observed versions and each case's result. A running test saves its progress atomically. A timeout or setup failure cannot become a successful empty test run.
 
