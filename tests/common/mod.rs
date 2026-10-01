@@ -20,23 +20,29 @@ pub struct Recorded {
     pub query: BTreeMap<String, String>,
     pub authorization: String,
     pub body: Value,
+    pub bytes: Vec<u8>,
+    pub headers: BTreeMap<String, String>,
 }
 
 pub struct Reply {
     status: u16,
-    body: String,
+    body: Vec<u8>,
     headers: Vec<(String, String)>,
     delay: Duration,
     chunked: bool,
+    interrupted: bool,
+    body_delay: Duration,
 }
 impl Reply {
     pub fn json(status: u16, body: Value) -> Self {
         Self {
             status,
-            body: body.to_string(),
+            body: body.to_string().into_bytes(),
             headers: Vec::new(),
             delay: Duration::ZERO,
             chunked: false,
+            interrupted: false,
+            body_delay: Duration::ZERO,
         }
     }
     pub fn header(mut self, key: &str, value: &str) -> Self {
@@ -48,6 +54,23 @@ impl Reply {
         self
     }
     pub fn chunked(mut self) -> Self {
+        self.chunked = true;
+        self
+    }
+    pub fn text(status: u16, body: &str) -> Self {
+        Self::bytes(status, body.as_bytes())
+    }
+    pub fn bytes(status: u16, body: &[u8]) -> Self {
+        let mut reply = Self::json(status, Value::Null);
+        reply.body = body.to_vec();
+        reply
+    }
+    pub fn interrupted(mut self) -> Self {
+        self.interrupted = true;
+        self
+    }
+    pub fn body_delay(mut self, delay: Duration) -> Self {
+        self.body_delay = delay;
         self.chunked = true;
         self
     }
@@ -86,6 +109,12 @@ async fn handle(State(state): State<Arc<ServerState>>, request: Request) -> Resp
             .unwrap_or_default()
             .into(),
         body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        bytes: bytes.to_vec(),
+        headers: parts
+            .headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap_or_default().into()))
+            .collect(),
     };
     state.requests.lock().unwrap().push(request.clone());
     let reply = (state.handler)(&request);
@@ -96,10 +125,20 @@ async fn handle(State(state): State<Arc<ServerState>>, request: Request) -> Resp
     for (key, value) in reply.headers {
         response = response.header(key, value);
     }
-    let body = if reply.chunked {
+    let body = if reply.interrupted {
+        Body::from_stream(async_stream::stream! {
+            yield Ok::<_, std::io::Error>(reply.body);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            yield Err(std::io::Error::other("fixture interrupted"));
+        })
+    } else if !reply.body_delay.is_zero() {
+        Body::from_stream(async_stream::stream! {
+            tokio::time::sleep(reply.body_delay).await;
+            yield Ok::<_, std::io::Error>(reply.body);
+        })
+    } else if reply.chunked {
         let chunks: Vec<_> = reply
             .body
-            .as_bytes()
             .chunks(32)
             .map(|part| Ok::<_, std::convert::Infallible>(part.to_vec()))
             .collect();

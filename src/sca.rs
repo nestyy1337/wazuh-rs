@@ -1,4 +1,5 @@
 use crate::{AgentId, Batch, ManagerClient, Query, Result, types::segment};
+use futures_core::Stream;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +47,59 @@ pub struct Check {
 
 pub struct Sca<'a>(pub(crate) &'a ManagerClient);
 impl Sca<'_> {
+    pub fn policies_pages(
+        &self,
+        agent: &AgentId,
+        query: Query,
+    ) -> impl Stream<Item = Result<Batch<Policy>>> + Send + 'static {
+        self.0.pages(vec!["sca".into(), agent.to_string()], query)
+    }
+
+    pub fn policies_bounded_pages(
+        &self,
+        agent: &AgentId,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<Policy>>> + Send + 'static {
+        self.0
+            .bounded_pages(vec!["sca".into(), agent.to_string()], query, max_pages)
+    }
+
+    pub fn checks_pages(
+        &self,
+        agent: &AgentId,
+        policy: &str,
+        query: Query,
+    ) -> impl Stream<Item = Result<Batch<Check>>> + Send + 'static {
+        self.0.pages(
+            vec![
+                "sca".into(),
+                agent.to_string(),
+                "checks".into(),
+                policy.into(),
+            ],
+            query,
+        )
+    }
+
+    pub fn checks_bounded_pages(
+        &self,
+        agent: &AgentId,
+        policy: &str,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<Check>>> + Send + 'static {
+        self.0.bounded_pages(
+            vec![
+                "sca".into(),
+                agent.to_string(),
+                "checks".into(),
+                policy.into(),
+            ],
+            query,
+            max_pages,
+        )
+    }
     pub async fn policies(&self, agent: &AgentId, query: &Query) -> Result<Batch<Policy>> {
         self.0
             .batch(

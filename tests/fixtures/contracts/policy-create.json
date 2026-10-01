@@ -1,0 +1,7 @@
+{
+  "method": "POST",
+  "path": "/security/policies",
+  "status": 200,
+  "request": {"name": "fixture-policy", "policy": {"actions": ["agent:read"], "resources": ["agent:id:001"], "effect": "allow"}},
+  "response": {"error": 0, "data": {"affected_items": [{"id": 100, "name": "fixture-policy", "policy": {"actions": ["agent:read"], "resources": ["agent:id:001"], "effect": "allow"}, "roles": []}], "total_affected_items": 1, "failed_items": [], "total_failed_items": 0}}
+}

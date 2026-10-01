@@ -1,0 +1,490 @@
+mod common;
+
+use common::{Reply, Server, batch, options};
+use futures_util::{StreamExt, pin_mut};
+use serde_json::json;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use wazuh_rs::{
+    Error, ManagerAuth, ManagerClient, Method, Query, RequestBody, RequestOptions, error::Delivery,
+};
+
+#[tokio::test]
+async fn oversized_401_refreshes_without_reading_the_rejected_body() {
+    let logins = Arc::new(AtomicUsize::new(0));
+    let counter = logins.clone();
+    let server = Server::start(move |request| {
+        if request.path == "/security/user/authenticate" {
+            let login = counter.fetch_add(1, Ordering::SeqCst);
+            Reply::json(
+                200,
+                json!({"data":{"token":format!("token-{login}")},"error":0}),
+            )
+        } else if request.authorization == "Bearer token-0" {
+            Reply::text(401, &"x".repeat(4096))
+        } else {
+            Reply::json(200, batch(json!([]), 0))
+        }
+    })
+    .await;
+    let client = ManagerClient::builder(&server.url, ManagerAuth::credentials("user", "password"))
+        .connection(options().max_response_bytes(256).max_in_flight(1))
+        .build()
+        .unwrap();
+    assert!(
+        client
+            .agents()
+            .list(&Query::new())
+            .await
+            .unwrap()
+            .is_success()
+    );
+    assert_eq!(logins.load(Ordering::SeqCst), 2);
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn errors_keep_headers_bounded_excerpts_and_decode_context() {
+    let server = Server::start(|_| {
+        Reply::text(429, &"ERROR_SENTINEL".repeat(100))
+            .header("retry-after", "120")
+            .header("x-evidence", "header-secret")
+    })
+    .await;
+    let client = ManagerClient::builder(&server.url, ManagerAuth::bearer("token"))
+        .connection(options().max_response_bytes(64))
+        .build()
+        .unwrap();
+    let error = client.agents().list(&Query::new()).await.unwrap_err();
+    assert_eq!(error.status().unwrap().as_u16(), 429);
+    assert_eq!(error.retry_after(), Some(Duration::from_secs(120)));
+    assert_eq!(error.headers().unwrap()["x-evidence"], "header-secret");
+    assert!(
+        matches!(&error, Error::Http { body_truncated: true, body, .. } if body.as_str().unwrap().len() == 64)
+    );
+    assert!(!format!("{error:?}").contains("SENTINEL"));
+
+    let server = Server::start(|_| {
+        Reply::json(200, batch(json!([{"id":100,"level":"DECODE_SENTINEL"}]), 1))
+            .header("x-evidence", "header-secret")
+    })
+    .await;
+    let error = server
+        .manager()
+        .detection()
+        .rules(&Query::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.status().unwrap().as_u16(), 200);
+    assert_eq!(error.headers().unwrap()["x-evidence"], "header-secret");
+    let mut source: &dyn std::error::Error = &error;
+    loop {
+        assert!(!format!("{source} {source:?}").contains("SENTINEL"));
+        match source.source() {
+            Some(next) => source = next,
+            None => break,
+        }
+    }
+    assert!(
+        matches!(&error, Error::Decode(source) if source.details().to_string().contains("DECODE_SENTINEL"))
+    );
+}
+
+#[tokio::test]
+async fn body_failures_keep_success_or_error_evidence() {
+    for status in [200, 403] {
+        let server = Server::start(move |_| {
+            Reply::text(status, "partial-body")
+                .header("x-evidence", "present")
+                .interrupted()
+        })
+        .await;
+        let error = server
+            .manager()
+            .raw(Method::GET, &["probe"], &[], None)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap_err();
+        assert_eq!(error.status().unwrap().as_u16(), status);
+        assert_eq!(error.headers().unwrap()["x-evidence"], "present");
+        if status == 200 {
+            assert!(matches!(error, Error::Body { received: 12, .. }));
+        } else {
+            assert!(
+                matches!(error, Error::Http { body_incomplete: true, body, .. } if body == "partial-body")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn raw_content_and_streams_keep_limits_and_response_metadata() {
+    let server = Server::start(|request| {
+        assert_eq!(request.bytes, b"<xml><!-- preserved --></xml>");
+        assert_eq!(request.headers["content-type"], "application/xml");
+        Reply::text(200, "<result/>")
+            .header("x-evidence", "present")
+            .chunked()
+    })
+    .await;
+    let response = server
+        .manager()
+        .raw(
+            Method::PUT,
+            &["probe"],
+            &[],
+            Some(RequestBody::Bytes {
+                bytes: b"<xml><!-- preserved --></xml>",
+                content_type: "application/xml",
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers()["x-evidence"], "present");
+    assert_eq!(response.text().await.unwrap(), "<result/>");
+
+    let server = Server::start(|_| Reply::text(200, &"x".repeat(128)).chunked()).await;
+    let client = ManagerClient::builder(&server.url, ManagerAuth::bearer("token"))
+        .connection(options().max_response_bytes(64))
+        .build()
+        .unwrap();
+    let response = client
+        .raw(Method::GET, &["probe"], &[], None)
+        .await
+        .unwrap();
+    let stream = response.bytes_stream();
+    pin_mut!(stream);
+    let mut count = 0;
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(chunk) => count += chunk.len(),
+            Err(error) => {
+                assert_eq!(error.status().unwrap().as_u16(), 200);
+                assert!(matches!(error, Error::ResponseTooLarge { .. }));
+                break;
+            }
+        }
+    }
+    assert_eq!(count, 64);
+
+    let server = Server::start(|_| Reply::text(204, "")).await;
+    assert!(
+        server
+            .manager()
+            .raw(Method::DELETE, &["probe"], &[], None)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn operation_deadline_bounds_queueing_retries_and_body_reads() {
+    let server = Server::start(|_| Reply::text(200, "held")).await;
+    let client = ManagerClient::builder(&server.url, ManagerAuth::bearer("token"))
+        .connection(options().max_in_flight(1))
+        .build()
+        .unwrap();
+    let held = client
+        .raw(Method::GET, &["probe"], &[], None)
+        .await
+        .unwrap();
+    let bounded = client
+        .with_request_options(RequestOptions::new().operation_timeout(Duration::from_millis(40)));
+    let error = bounded
+        .raw(Method::GET, &["probe"], &[], None)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Deadline {
+            delivery: Delivery::NotSent,
+            ..
+        }
+    ));
+    assert_eq!(server.requests().len(), 1);
+    drop(held);
+    client
+        .raw(Method::GET, &["probe"], &[], None)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+
+    let server = Server::start(|_| Reply::json(503, json!({})).header("retry-after", "1")).await;
+    let client = server
+        .manager()
+        .with_request_options(RequestOptions::new().operation_timeout(Duration::from_millis(40)));
+    assert!(matches!(
+        client.agents().list(&Query::new()).await,
+        Err(Error::Deadline { .. })
+    ));
+    assert_eq!(server.requests().len(), 1);
+
+    let server =
+        Server::start(|_| Reply::text(200, "late").body_delay(Duration::from_secs(1))).await;
+    let client = server
+        .manager()
+        .with_request_options(RequestOptions::new().operation_timeout(Duration::from_millis(40)));
+    let error = client
+        .raw(Method::GET, &["probe"], &[], None)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        &error,
+        Error::Deadline {
+            delivery: Delivery::Unknown,
+            ..
+        }
+    ));
+    assert_eq!(error.status().unwrap().as_u16(), 200);
+}
+
+#[tokio::test]
+async fn local_validation_and_zero_budgets_send_no_login() {
+    let server = Server::start(|_| panic!("invalid request reached the server")).await;
+    let client = server.manager_auth(ManagerAuth::credentials("user", "password"));
+    assert!(matches!(
+        client.raw_json(Method::GET, &[".."], &[], None).await,
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(matches!(
+        client
+            .raw(
+                Method::PUT,
+                &["probe"],
+                &[],
+                Some(RequestBody::Bytes {
+                    bytes: b"x",
+                    content_type: "invalid\r\nheader"
+                })
+            )
+            .await,
+        Err(Error::InvalidInput(_))
+    ));
+    let client =
+        client.with_request_options(RequestOptions::new().operation_timeout(Duration::ZERO));
+    assert!(matches!(
+        client.raw_json(Method::GET, &["probe"], &[], None).await,
+        Err(Error::Deadline {
+            delivery: Delivery::NotSent,
+            ..
+        })
+    ));
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn scoped_headers_do_not_modify_other_clones_or_authentication() {
+    let server = Server::start(|_| Reply::text(200, "ok")).await;
+    let client = server.manager();
+    let scoped = client.with_request_options(
+        RequestOptions::new()
+            .header("x-opaque-id", "correlation")
+            .unwrap(),
+    );
+    scoped
+        .raw(Method::GET, &["probe"], &[], None)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    client
+        .raw(Method::GET, &["probe"], &[], None)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let requests = server.requests();
+    assert_eq!(requests[0].headers["x-opaque-id"], "correlation");
+    assert!(!requests[1].headers.contains_key("x-opaque-id"));
+    assert_eq!(requests[0].authorization, "Bearer manager-secret");
+    for header in ["authorization", "host", "content-length", "content-type"] {
+        assert!(RequestOptions::new().header(header, "override").is_err());
+    }
+}
+
+#[tokio::test]
+async fn explicit_proxy_routes_requests_without_exchanging_credentials() {
+    let proxy = Server::start(|request| {
+        assert_eq!(
+            request.headers["proxy-authorization"],
+            "Basic cHJveHktdXNlcjpQUk9YWV9TRU5USU5FTA=="
+        );
+        assert_eq!(request.authorization, "Bearer manager-secret");
+        Reply::text(200, "proxied")
+    })
+    .await;
+    let proxy_url = proxy
+        .url
+        .replacen("http://", "http://proxy-user:PROXY_SENTINEL@", 1);
+    let connection = options().proxy(&proxy_url);
+    assert!(!format!("{connection:?}").contains("PROXY_SENTINEL"));
+    let client = ManagerClient::builder(
+        "http://unreachable.invalid",
+        ManagerAuth::bearer("manager-secret"),
+    )
+    .connection(connection)
+    .build()
+    .unwrap();
+    assert_eq!(
+        client
+            .raw(Method::GET, &["probe"], &[], None)
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "proxied"
+    );
+    assert_eq!(proxy.requests().len(), 1);
+
+    let direct = Server::start(|request| {
+        assert!(!request.headers.contains_key("proxy-authorization"));
+        Reply::text(200, "direct")
+    })
+    .await;
+    let client = ManagerClient::builder(&direct.url, ManagerAuth::bearer("token"))
+        .connection(options().proxy(&proxy_url).no_proxy())
+        .build()
+        .unwrap();
+    assert_eq!(
+        client
+            .raw(Method::GET, &["probe"], &[], None)
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "direct"
+    );
+    assert_eq!(proxy.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn deadlines_include_auth_lock_login_and_refresh() {
+    let server = Server::start(|request| {
+        assert_eq!(request.path, "/security/user/authenticate");
+        Reply::json(200, json!({"error":0,"data":{"token":"late"}}))
+            .body_delay(Duration::from_secs(1))
+    })
+    .await;
+    let client = server.manager_auth(ManagerAuth::credentials("user", "password"));
+    let first = client
+        .with_request_options(RequestOptions::new().operation_timeout(Duration::from_millis(250)));
+    let pending = tokio::spawn(async move { first.info().await });
+    while server.requests().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    let second = client
+        .with_request_options(RequestOptions::new().operation_timeout(Duration::from_millis(30)));
+    assert!(matches!(
+        second.info().await,
+        Err(Error::Deadline {
+            delivery: Delivery::NotSent,
+            ..
+        })
+    ));
+    assert_eq!(server.requests().len(), 1);
+    assert!(matches!(
+        pending.await.unwrap(),
+        Err(Error::Deadline { .. })
+    ));
+
+    let logins = Arc::new(AtomicUsize::new(0));
+    let counter = logins.clone();
+    let server = Server::start(move |request| {
+        if request.path != "/security/user/authenticate" {
+            return Reply::text(401, "denied");
+        }
+        let response = Reply::json(200, json!({"error":0,"data":{"token":"cached"}}));
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            response
+        } else {
+            response.body_delay(Duration::from_secs(1))
+        }
+    })
+    .await;
+    let client = server
+        .manager_auth(ManagerAuth::credentials("user", "password"))
+        .with_request_options(RequestOptions::new().operation_timeout(Duration::from_millis(60)));
+    assert!(matches!(
+        client.raw_json(Method::PUT, &["mutation"], &[], None).await,
+        Err(Error::Deadline { .. })
+    ));
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.path == "/mutation")
+            .count(),
+        1
+    );
+    assert_eq!(logins.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn per_attempt_limits_and_indexer_raw_readers_preserve_transport_rules() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/slow" => Reply::text(200, "late").delay(Duration::from_millis(500)),
+        "/bytes" => {
+            assert_eq!(request.headers["x-opaque-id"], "indexer-correlation");
+            assert_eq!(
+                request.authorization,
+                "Basic aW5kZXhlcjppbmRleGVyLXNlY3JldA=="
+            );
+            Reply::bytes(200, &[0xff]).header("x-evidence", "present")
+        }
+        _ => panic!("unexpected request"),
+    })
+    .await;
+    let manager = server
+        .manager()
+        .with_request_options(RequestOptions::new().request_timeout(Duration::from_millis(30)));
+    assert!(
+        matches!(manager.raw(Method::PUT, &["slow"], &[], None).await, Err(Error::Transport {delivery:Delivery::Unknown,source}) if source.is_timeout())
+    );
+    assert_eq!(server.requests().len(), 1);
+
+    let indexer = server.indexer().with_request_options(
+        RequestOptions::new()
+            .header("x-opaque-id", "indexer-correlation")
+            .unwrap(),
+    );
+    let error = indexer
+        .raw(Method::GET, &["bytes"], &[], None)
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Text { .. }));
+    assert_eq!(error.status().unwrap().as_u16(), 200);
+    assert_eq!(error.headers().unwrap()["x-evidence"], "present");
+    assert_eq!(
+        indexer
+            .raw(Method::GET, &["bytes"], &[], None)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap(),
+        [0xff]
+    );
+}

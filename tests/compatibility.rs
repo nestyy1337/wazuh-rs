@@ -64,7 +64,7 @@ impl Report {
                     if unavailable { "unavailable" } else { "failed" },
                     Some(match error.downcast_ref::<Error>() {
                         Some(Error::Decode(source)) => format!("invalid response JSON: {source}"),
-                        Some(Error::Http { status, body }) => format!("HTTP {status}: {body}"),
+                        Some(Error::Http { status, body, .. }) => format!("HTTP {status}: {body}"),
                         Some(Error::Api { code, details }) => {
                             format!("API error {code}: {details}")
                         }

@@ -73,6 +73,15 @@ impl Agents<'_> {
     pub fn pages(&self, query: Query) -> impl Stream<Item = Result<Batch<Agent>>> + Send + 'static {
         self.0.pages(vec!["agents".into()], query)
     }
+
+    pub fn bounded_pages(
+        &self,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<Agent>>> + Send + 'static {
+        self.0
+            .bounded_pages(vec!["agents".into()], query, max_pages)
+    }
     pub async fn get(&self, id: &AgentId) -> Result<Batch<Agent>> {
         self.list(&Query::new().filter("agents_list", id.as_str()))
             .await
@@ -111,6 +120,22 @@ impl Agents<'_> {
             .batch(Method::GET, &["groups"], &query.params()?, None)
             .await
     }
+
+    pub fn groups_pages(
+        &self,
+        query: Query,
+    ) -> impl Stream<Item = Result<Batch<Group>>> + Send + 'static {
+        self.0.pages(vec!["groups".into()], query)
+    }
+
+    pub fn groups_bounded_pages(
+        &self,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<Group>>> + Send + 'static {
+        self.0
+            .bounded_pages(vec!["groups".into()], query, max_pages)
+    }
     pub async fn create_group(&self, group: &str) -> Result<Value> {
         segment(group)?;
         self.0
@@ -120,6 +145,52 @@ impl Agents<'_> {
                 &[],
                 Some(&json!({"group_id": group})),
             )
+            .await
+    }
+
+    pub async fn delete_group(&self, group: &str) -> Result<Batch<String>> {
+        segment(group)?;
+        if group == "default" || group.contains(',') {
+            return Err(Error::InvalidInput(
+                "delete_group requires one non-default group",
+            ));
+        }
+        self.0
+            .batch(
+                Method::DELETE,
+                &["groups"],
+                &[("groups_list".into(), group.into())],
+                None,
+            )
+            .await
+    }
+
+    pub async fn assign_group_many(
+        &self,
+        targets: &AgentTargets,
+        group: &str,
+    ) -> Result<Batch<AgentId>> {
+        segment(group)?;
+        let mut query = targets.query()?;
+        query.extend([
+            ("group_id".into(), group.into()),
+            ("force_single_group".into(), "false".into()),
+        ]);
+        self.0
+            .batch(Method::PUT, &["agents", "group"], &query, None)
+            .await
+    }
+
+    pub async fn remove_from_group_many(
+        &self,
+        targets: &AgentTargets,
+        group: &str,
+    ) -> Result<Batch<AgentId>> {
+        segment(group)?;
+        let mut query = targets.query()?;
+        query.push(("group_id".into(), group.into()));
+        self.0
+            .batch(Method::DELETE, &["agents", "group"], &query, None)
             .await
     }
     pub async fn assign_group(&self, agent: &AgentId, group: &str) -> Result<Batch<AgentId>> {

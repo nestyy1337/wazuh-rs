@@ -1,6 +1,9 @@
 use crate::{
-    Batch, ConnectionOptions, Error, Query, Result, SecretString,
-    transport::{Transport, basic, bearer},
+    Batch, ConnectionOptions, Error, HttpResponse, Query, RequestBody, RequestOptions, Result,
+    SecretString,
+    error::Delivery,
+    http::Operation,
+    transport::{JsonResponse, Transport, basic, bearer},
 };
 use base64::Engine;
 use futures_core::Stream;
@@ -32,7 +35,7 @@ impl ManagerAuth {
 }
 
 #[derive(Clone)]
-pub struct ManagerClient(Arc<Inner>);
+pub struct ManagerClient(Arc<Inner>, RequestOptions);
 
 struct Inner {
     transport: Transport,
@@ -66,11 +69,14 @@ impl ManagerBuilder {
                 bearer(secret.expose_secret())?;
             }
         }
-        Ok(ManagerClient(Arc::new(Inner {
-            transport: Transport::new(&self.base, self.connection)?,
-            auth: self.auth,
-            token: Mutex::new(None),
-        })))
+        Ok(ManagerClient(
+            Arc::new(Inner {
+                transport: Transport::new(&self.base, self.connection)?,
+                auth: self.auth,
+                token: Mutex::new(None),
+            }),
+            RequestOptions::default(),
+        ))
     }
 }
 
@@ -93,6 +99,16 @@ impl ManagerClient {
     }
     pub fn new(base: impl Into<String>, auth: ManagerAuth) -> Result<Self> {
         Self::builder(base, auth).build()
+    }
+
+    /// Shares credentials, JWT cache and connection limits, without changing
+    /// request options on this client or any other clone.
+    pub fn with_request_options(&self, options: RequestOptions) -> Self {
+        Self(self.0.clone(), options)
+    }
+
+    pub(crate) fn with_deadline(&self, deadline: tokio::time::Instant) -> Self {
+        Self(self.0.clone(), self.1.clone().deadline(deadline))
     }
 
     /// Reads the actual server identity without declaring version support.
@@ -135,7 +151,30 @@ impl ManagerClient {
         crate::health::Health(self)
     }
 
-    async fn token(&self, rejected: Option<u64>) -> Result<(HeaderValue, u64)> {
+    pub fn configuration(&self) -> crate::configuration::Configuration<'_> {
+        crate::configuration::Configuration(self)
+    }
+
+    pub fn content(&self, kind: crate::content::ContentKind) -> crate::content::ContentFiles<'_> {
+        crate::content::ContentFiles::new(self, kind)
+    }
+
+    pub fn upgrades(&self) -> crate::tasks::Upgrades<'_> {
+        crate::tasks::Upgrades(self)
+    }
+    pub fn tasks(&self) -> crate::tasks::Tasks<'_> {
+        crate::tasks::Tasks(self)
+    }
+
+    pub fn security(&self) -> crate::security::Security<'_> {
+        crate::security::Security(self)
+    }
+
+    async fn token(
+        &self,
+        rejected: Option<u64>,
+        operation: Operation,
+    ) -> Result<(HeaderValue, u64)> {
         if let ManagerAuth::Bearer(secret) = &self.0.auth {
             return Ok((bearer(secret.expose_secret())?, 0));
         }
@@ -162,9 +201,12 @@ impl ManagerClient {
                 None,
                 &auth,
                 false,
+                &self.1,
+                operation,
             )
             .await?
-            .json()?;
+            .json::<Value>()
+            .await?;
         api_code(&body)?;
         let secret = body
             .pointer("/data/token")
@@ -202,25 +244,74 @@ impl ManagerClient {
         query: &[(String, String)],
         body: Option<&Value>,
     ) -> Result<Value> {
-        let (header, generation) = self.token(None).await?;
+        self.raw(method, path, query, body.map(RequestBody::Json))
+            .await?
+            .json()
+            .await
+    }
+
+    /// Same-origin raw content. Headers are available before reading the body;
+    /// non-success responses become errors when a body reader is called.
+    pub async fn raw(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<RequestBody<'_>>,
+    ) -> Result<HttpResponse> {
+        self.0.transport.validate(path, query, body)?;
+        let operation = self.1.operation()?;
+        let (header, generation) = operation
+            .run(self.token(None, operation), Delivery::NotSent)
+            .await?;
         let replay_safe = method == Method::GET || method == Method::HEAD;
         let response = self
             .0
             .transport
-            .send(method.clone(), path, query, body, &header, replay_safe)
+            .send(
+                method.clone(),
+                path,
+                query,
+                body,
+                &header,
+                replay_safe,
+                &self.1,
+                operation,
+            )
             .await?;
-        if response.status == StatusCode::UNAUTHORIZED
+        if response.status() == StatusCode::UNAUTHORIZED
             && matches!(self.0.auth, ManagerAuth::Credentials { .. })
         {
-            let (header, _) = self.token(Some(generation)).await?;
+            drop(response);
+            let (header, _) = operation
+                .run(self.token(Some(generation), operation), Delivery::NotSent)
+                .await?;
             return self
                 .0
                 .transport
-                .send(method, path, query, body, &header, replay_safe)
-                .await?
-                .json();
+                .send(
+                    method,
+                    path,
+                    query,
+                    body,
+                    &header,
+                    replay_safe,
+                    &self.1,
+                    operation,
+                )
+                .await;
         }
-        response.json()
+        Ok(response)
+    }
+
+    async fn response_json(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<RequestBody<'_>>,
+    ) -> Result<JsonResponse> {
+        JsonResponse::read(self.raw(method, path, query, body).await?).await
     }
 
     pub(crate) async fn data<T: DeserializeOwned>(
@@ -230,14 +321,18 @@ impl ManagerClient {
         query: &[(String, String)],
         body: Option<&Value>,
     ) -> Result<T> {
-        let response = self.raw_json(method, path, query, body).await?;
-        api_code(&response)?;
-        Ok(serde_json::from_value(
+        let response = self
+            .response_json(method, path, query, body.map(RequestBody::Json))
+            .await?;
+        api_code(&response.value)?;
+        serde_json::from_value(
             response
+                .value
                 .get("data")
                 .cloned()
                 .ok_or(Error::Protocol("missing response data"))?,
-        )?)
+        )
+        .map_err(|error| Error::decode(error, response.metadata))
     }
 
     pub(crate) async fn batch<T: DeserializeOwned>(
@@ -247,7 +342,20 @@ impl ManagerClient {
         query: &[(String, String)],
         body: Option<&Value>,
     ) -> Result<Batch<T>> {
-        let response = self.raw_json(method, path, query, body).await?;
+        self.batch_body(method, path, query, body.map(RequestBody::Json))
+            .await
+    }
+
+    pub(crate) async fn batch_body<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<RequestBody<'_>>,
+    ) -> Result<Batch<T>> {
+        let response = self.response_json(method, path, query, body).await?;
+        let metadata = response.metadata;
+        let response = response.value;
         let code = response
             .get("error")
             .and_then(Value::as_u64)
@@ -263,7 +371,8 @@ impl ManagerClient {
                 .get("data")
                 .cloned()
                 .ok_or(Error::Protocol("missing batch data"))?,
-        )?;
+        )
+        .map_err(|error| Error::decode(error, metadata))?;
         batch.error = code;
         batch.message = response
             .get("message")
@@ -283,19 +392,49 @@ impl ManagerClient {
     pub fn pages<T: DeserializeOwned + Send + 'static>(
         &self,
         path: Vec<String>,
+        query: Query,
+    ) -> impl Stream<Item = Result<Batch<T>>> + Send + 'static {
+        self.page_stream(path, query, None)
+    }
+
+    /// Yields PageLimit after the last allowed page if more items remain.
+    /// A zero bound sends nothing. Partial batches remain intact and terminate.
+    pub fn bounded_pages<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: Vec<String>,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<T>>> + Send + 'static {
+        self.page_stream(path, query, Some(max_pages))
+    }
+
+    fn page_stream<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: Vec<String>,
         mut query: Query,
+        max_pages: Option<usize>,
     ) -> impl Stream<Item = Result<Batch<T>>> + Send + 'static {
         let client = self.clone();
         async_stream::try_stream! {
+            let mut pages = 0usize;
             loop {
+                if max_pages.is_some_and(|max| pages >= max) {
+                    Err(Error::PageLimit { pages })?;
+                }
+
                 let parts: Vec<_> = path.iter().map(String::as_str).collect();
                 let batch = client.batch::<T>(Method::GET, &parts, &query.params()?, None).await?;
                 let count = batch.affected_items.len();
                 let more = batch.is_success() && batch.has_more(query.offset);
-                if more && count == 0 { Err(Error::Protocol("pagination made no progress"))?; }
+                if more && count == 0 {
+                    Err(Error::Protocol("pagination made no progress"))?;
+                }
                 query.offset = query.offset.checked_add(count).ok_or(Error::Protocol("pagination offset overflow"))?;
+                pages += 1;
                 yield batch;
-                if !more { break; }
+                if !more {
+                    break;
+                }
             }
         }
     }
@@ -307,7 +446,18 @@ impl ManagerClient {
         query: &[(String, String)],
         body: Option<&Value>,
     ) -> Result<Value> {
-        let response = self.raw_json(method, path, query, body).await?;
+        self.acknowledged_body(method, path, query, body.map(RequestBody::Json))
+            .await
+    }
+
+    pub(crate) async fn acknowledged_body(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<RequestBody<'_>>,
+    ) -> Result<Value> {
+        let response = self.raw(method, path, query, body).await?.json().await?;
         api_code(&response)?;
         Ok(response)
     }

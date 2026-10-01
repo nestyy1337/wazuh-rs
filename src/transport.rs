@@ -1,15 +1,20 @@
-use crate::{Error, Result, types::segment};
+use crate::{
+    Error, Result, SecretString,
+    error::{Delivery, retry_after},
+    http::{HttpResponse, Operation, RequestBody, RequestOptions},
+    types::segment,
+};
 use reqwest::{
-    Client, Method, StatusCode,
-    header::{AUTHORIZATION, HeaderValue, RETRY_AFTER},
+    Client, Method,
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, RETRY_AFTER},
 };
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use url::Url;
 
-/// Bounded async HTTP connections. HTTPS and certificate verification are on by
-/// default. HTTP must be explicitly enabled for an isolated local test server.
+/// Bounded async connections. HTTPS and certificate verification are enabled
+/// unless HTTP is explicitly allowed for an isolated local test server.
 #[derive(Debug, Clone)]
 pub struct ConnectionOptions {
     timeout: Duration,
@@ -19,6 +24,15 @@ pub struct ConnectionOptions {
     read_retries: usize,
     allow_http: bool,
     roots: Vec<Vec<u8>>,
+    proxy: Proxy,
+}
+
+#[derive(Debug, Clone, Default)]
+enum Proxy {
+    #[default]
+    System,
+    Disabled,
+    Explicit(SecretString),
 }
 
 impl Default for ConnectionOptions {
@@ -31,6 +45,7 @@ impl Default for ConnectionOptions {
             read_retries: 2,
             allow_http: false,
             roots: Vec::new(),
+            proxy: Proxy::System,
         }
     }
 }
@@ -64,6 +79,15 @@ impl ConnectionOptions {
         self.roots.push(pem.into());
         self
     }
+
+    pub fn proxy(mut self, url: impl Into<String>) -> Self {
+        self.proxy = Proxy::Explicit(SecretString::new(url));
+        self
+    }
+    pub fn no_proxy(mut self) -> Self {
+        self.proxy = Proxy::Disabled;
+        self
+    }
 }
 
 #[derive(Clone)]
@@ -72,26 +96,6 @@ pub(crate) struct Transport {
     base: Url,
     options: ConnectionOptions,
     permits: Arc<Semaphore>,
-}
-
-pub(crate) struct Response {
-    pub status: StatusCode,
-    pub bytes: Vec<u8>,
-}
-
-impl Response {
-    pub fn json(self) -> Result<Value> {
-        if !self.status.is_success() {
-            let body = serde_json::from_slice(&self.bytes).unwrap_or_else(|_| {
-                Value::String(String::from_utf8_lossy(&self.bytes).into_owned())
-            });
-            return Err(Error::Http {
-                status: self.status.as_u16(),
-                body,
-            });
-        }
-        Ok(serde_json::from_slice(&self.bytes)?)
-    }
 }
 
 impl Transport {
@@ -134,6 +138,26 @@ impl Transport {
             .retry(reqwest::retry::never())
             .https_only(!options.allow_http)
             .user_agent(concat!("wazuh-rs/", env!("CARGO_PKG_VERSION")));
+        match &options.proxy {
+            Proxy::System => {}
+            Proxy::Disabled => {
+                builder = builder.no_proxy();
+            }
+            Proxy::Explicit(secret) => {
+                let proxy = Url::parse(secret.expose_secret())
+                    .map_err(|_| Error::InvalidInput("invalid proxy URL"))?;
+                if !matches!(proxy.scheme(), "http" | "https")
+                    || proxy.host_str().is_none()
+                    || proxy.query().is_some()
+                    || proxy.fragment().is_some()
+                {
+                    return Err(Error::InvalidInput("invalid proxy URL"));
+                }
+                builder = builder
+                    .no_proxy()
+                    .proxy(reqwest::Proxy::all(proxy).map_err(Error::transport)?);
+            }
+        }
         for pem in &options.roots {
             let certificates =
                 reqwest::Certificate::from_pem_bundle(pem).map_err(Error::transport)?;
@@ -168,21 +192,38 @@ impl Transport {
         }
         if !query.is_empty() {
             url.query_pairs_mut()
-                .extend_pairs(query.iter().map(|(k, v)| (k, v)));
+                .extend_pairs(query.iter().map(|(key, value)| (key, value)));
         }
         Ok(url)
     }
 
+    pub(crate) fn validate(
+        &self,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<RequestBody<'_>>,
+    ) -> Result<()> {
+        self.url(path, query)?;
+        if let Some(body) = body {
+            body.validate()?;
+        }
+        Ok(())
+    }
+
     /// Only callers that know an operation is replay-safe may enable retries.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send(
         &self,
         method: Method,
         path: &[&str],
         query: &[(String, String)],
-        body: Option<&Value>,
+        body: Option<RequestBody<'_>>,
         auth: &HeaderValue,
         replay_safe: bool,
-    ) -> Result<Response> {
+        request_options: &RequestOptions,
+        operation: Operation,
+    ) -> Result<HttpResponse> {
+        self.validate(path, query, body)?;
         let url = self.url(path, query)?;
         let retries = if replay_safe {
             self.options.read_retries
@@ -190,70 +231,101 @@ impl Transport {
             0
         };
         for attempt in 0..=retries {
-            let permit = self
-                .permits
-                .acquire()
-                .await
-                .map_err(|_| Error::Protocol("connection pool closed"))?;
+            let delivery = if attempt == 0 {
+                Delivery::NotSent
+            } else {
+                Delivery::Unknown
+            };
+            let permit = operation
+                .run(
+                    async {
+                        self.permits
+                            .clone()
+                            .acquire_owned()
+                            .await
+                            .map_err(|_| Error::Protocol("connection pool closed"))
+                    },
+                    delivery,
+                )
+                .await?;
+
             let mut request = self
                 .client
                 .request(method.clone(), url.clone())
+                .headers(request_options.headers.clone())
                 .header(AUTHORIZATION, auth.clone());
-            if let Some(body) = body {
-                request = request.json(body);
+            if let Some(timeout) = request_options.request_timeout {
+                request = request.timeout(timeout);
             }
-            let mut response = match request.send().await {
+            if let Some(body) = body {
+                request = match body {
+                    RequestBody::Json(value) => request.json(value),
+                    RequestBody::Bytes {
+                        bytes,
+                        content_type,
+                    } => request
+                        .header(CONTENT_TYPE, content_type)
+                        .body(bytes.to_vec()),
+                };
+            }
+            #[cfg(feature = "tracing")]
+            let started = std::time::Instant::now();
+            let response = operation
+                .run(
+                    async { request.send().await.map_err(Error::transport) },
+                    Delivery::Unknown,
+                )
+                .await;
+            #[cfg(feature = "tracing")]
+            tracing::debug!(target: "wazuh_rs", method = method.as_str(), attempt, status = response.as_ref().ok().map(|r| r.status().as_u16()), elapsed_ms = started.elapsed().as_millis() as u64, failed = response.is_err(), "HTTP attempt");
+            let response = match response {
                 Ok(response) => response,
-                Err(error) if attempt < retries && (error.is_connect() || error.is_timeout()) => {
+                Err(Error::Transport { source, .. })
+                    if attempt < retries && (source.is_connect() || source.is_timeout()) =>
+                {
                     drop(permit);
-                    tokio::time::sleep(Duration::from_millis(100 * (1 << attempt))).await;
+                    operation
+                        .run(
+                            async {
+                                tokio::time::sleep(Duration::from_millis(100 * (1 << attempt)))
+                                    .await;
+                                Ok(())
+                            },
+                            Delivery::Unknown,
+                        )
+                        .await?;
                     continue;
                 }
-                Err(error) => return Err(Error::transport(error)),
+                Err(error) => return Err(error),
             };
-            let status = response.status();
-            let retry_delay = match response.headers().get(RETRY_AFTER) {
-                None => Duration::from_millis(100 * (1 << attempt)),
-                Some(value) => value
-                    .to_str()
-                    .ok()
-                    .and_then(|value| {
-                        value
-                            .parse::<u64>()
-                            .ok()
-                            .map(Duration::from_secs)
-                            .or_else(|| {
-                                httpdate::parse_http_date(value).ok().map(|date| {
-                                    date.duration_since(std::time::SystemTime::now())
-                                        .unwrap_or_default()
-                                })
-                            })
-                    })
-                    .unwrap_or(Duration::MAX),
+            let delay = if response.headers().contains_key(RETRY_AFTER) {
+                retry_after(response.headers()).unwrap_or(Duration::MAX)
+            } else {
+                Duration::from_millis(100 * (1 << attempt))
             };
             if attempt < retries
-                && matches!(status.as_u16(), 429 | 502 | 503 | 504)
-                && retry_delay <= Duration::from_secs(5)
+                && matches!(response.status().as_u16(), 429 | 502 | 503 | 504)
+                && delay <= Duration::from_secs(5)
             {
                 drop(response);
                 drop(permit);
-                tokio::time::sleep(retry_delay).await;
+                operation
+                    .run(
+                        async {
+                            tokio::time::sleep(delay).await;
+                            Ok(())
+                        },
+                        Delivery::Unknown,
+                    )
+                    .await?;
                 continue;
             }
-            if response
-                .content_length()
-                .is_some_and(|n| n > self.options.max_response_bytes as u64)
-            {
-                return Err(Error::ResponseTooLarge);
-            }
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(Error::transport)? {
-                if chunk.len() > self.options.max_response_bytes.saturating_sub(bytes.len()) {
-                    return Err(Error::ResponseTooLarge);
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            return Ok(Response { status, bytes });
+            return Ok(HttpResponse {
+                inner: response,
+                _permit: permit,
+                limit: self.options.max_response_bytes,
+                operation,
+            });
         }
         unreachable!("the final attempt always returns")
     }
@@ -280,4 +352,21 @@ pub(crate) fn basic(username: &str, password: &str) -> Result<HeaderValue> {
         .map_err(|_| Error::InvalidInput("invalid basic credentials"))?;
     value.set_sensitive(true);
     Ok(value)
+}
+
+pub(crate) struct JsonResponse {
+    pub value: Value,
+    pub metadata: crate::error::ResponseMetadata,
+}
+
+impl JsonResponse {
+    pub async fn read(response: HttpResponse) -> Result<Self> {
+        let metadata = response.metadata();
+        let value = response.json().await?;
+        Ok(Self { value, metadata })
+    }
+
+    pub fn decode<T: serde::de::DeserializeOwned>(self) -> Result<T> {
+        serde_json::from_value(self.value).map_err(|error| Error::decode(error, self.metadata))
+    }
 }

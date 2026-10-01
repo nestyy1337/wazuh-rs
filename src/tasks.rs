@@ -1,0 +1,284 @@
+//! Agent upgrades and task observations. Acceptance and completion are separate.
+
+use crate::{
+    AgentId, AgentTargets, Batch, Error, ManagerClient, Method, Query, Result,
+    poll::{self, Observation, WaitOptions, WaitOutcome},
+};
+use futures_core::Stream;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u64", into = "u64")]
+pub struct TaskId(u64);
+
+impl TaskId {
+    pub fn new(value: u64) -> Result<Self> {
+        if value == 0 {
+            return Err(Error::InvalidInput("task ID must be positive"));
+        }
+        Ok(Self(value))
+    }
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+impl TryFrom<u64> for TaskId {
+    type Error = Error;
+    fn try_from(value: u64) -> Result<Self> {
+        Self::new(value)
+    }
+}
+impl From<TaskId> for u64 {
+    fn from(value: TaskId) -> Self {
+        value.0
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpgradeTask {
+    #[serde(deserialize_with = "deserialize_agent")]
+    pub agent: AgentId,
+    pub task_id: TaskId,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Task {
+    pub task_id: TaskId,
+    #[serde(
+        default,
+        alias = "agent",
+        deserialize_with = "deserialize_optional_agent"
+    )]
+    pub agent_id: Option<AgentId>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub module: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub error_message: Option<String>,
+    #[serde(default)]
+    pub create_time: Option<String>,
+    #[serde(default, alias = "update_time")]
+    pub last_update_time: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageType {
+    Deb,
+    Rpm,
+}
+
+/// The typed subset requires an explicit stable target version. Custom WPK
+/// sources and development versions remain available through raw requests.
+#[derive(Debug, Clone)]
+pub struct UpgradeOptions {
+    version: String,
+    force: bool,
+    package_type: Option<PackageType>,
+}
+
+impl UpgradeOptions {
+    pub fn new(version: &str) -> Result<Self> {
+        let parts: Vec<_> = version
+            .strip_prefix('v')
+            .unwrap_or(version)
+            .split('.')
+            .collect();
+        if parts.len() != 3
+            || parts
+                .iter()
+                .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return Err(Error::InvalidInput(
+                "upgrade version must be a stable major.minor.patch",
+            ));
+        }
+        Ok(Self {
+            version: version.into(),
+            force: false,
+            package_type: None,
+        })
+    }
+    pub fn force(mut self, force: bool) -> Self {
+        self.force = force;
+        self
+    }
+    pub fn package_type(mut self, package_type: PackageType) -> Self {
+        self.package_type = Some(package_type);
+        self
+    }
+}
+
+pub struct Upgrades<'a>(pub(crate) &'a ManagerClient);
+
+impl Upgrades<'_> {
+    /// No automatic replay after uncertain delivery. Returned tasks are receipts,
+    /// not proof that agents upgraded. Inspect failed_items as well.
+    pub async fn submit(
+        &self,
+        targets: &AgentTargets,
+        options: &UpgradeOptions,
+    ) -> Result<Batch<UpgradeTask>> {
+        let mut query = targets.query()?;
+        query.extend([
+            ("upgrade_version".into(), options.version.clone()),
+            ("force".into(), options.force.to_string()),
+            ("use_http".into(), "false".into()),
+        ]);
+        if let Some(package) = options.package_type {
+            query.push((
+                "package_type".into(),
+                match package {
+                    PackageType::Deb => "deb",
+                    PackageType::Rpm => "rpm",
+                }
+                .into(),
+            ));
+        }
+        self.0
+            .batch(Method::PUT, &["agents", "upgrade"], &query, None)
+            .await
+    }
+
+    /// Latest upgrade results for the explicit agents, not a specific receipt.
+    pub async fn results(&self, targets: &AgentTargets) -> Result<Batch<Task>> {
+        self.0
+            .batch(
+                Method::GET,
+                &["agents", "upgrade_result"],
+                &targets.query()?,
+                None,
+            )
+            .await
+    }
+}
+
+pub struct Tasks<'a>(pub(crate) &'a ManagerClient);
+
+impl Tasks<'_> {
+    pub async fn list(&self, query: &Query) -> Result<Batch<Task>> {
+        self.0
+            .batch(Method::GET, &["tasks", "status"], &query.params()?, None)
+            .await
+    }
+
+    pub fn pages(&self, query: Query) -> impl Stream<Item = Result<Batch<Task>>> + Send + 'static {
+        self.0.pages(vec!["tasks".into(), "status".into()], query)
+    }
+
+    pub fn bounded_pages(
+        &self,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<Task>>> + Send + 'static {
+        self.0
+            .bounded_pages(vec!["tasks".into(), "status".into()], query, max_pages)
+    }
+
+    /// Binds both task and endpoint identity. Unknown statuses and partial
+    /// batches stop for inspection. Ready can include a failed/cancelled task.
+    pub async fn wait_for_upgrade(
+        &self,
+        receipt: &UpgradeTask,
+        options: WaitOptions,
+    ) -> Result<WaitOutcome<Batch<Task>>> {
+        receipt.agent.require_endpoint()?;
+        let query = Query::new()
+            .limit(2)
+            .filter("tasks_list", receipt.task_id.get().to_string())
+            .filter("agents_list", receipt.agent.as_str());
+        poll::poll(
+            options,
+            |deadline| {
+                let client = self.0.with_deadline(deadline);
+                let query = query.clone();
+                async move {
+                    let batch = client.tasks().list(&query).await?;
+                    if batch.affected_items.iter().any(|task| {
+                        task.task_id != receipt.task_id
+                            || task
+                                .agent_id
+                                .as_ref()
+                                .is_some_and(|agent| agent != &receipt.agent)
+                    }) {
+                        return Err(Error::Protocol(
+                            "task lookup returned another task or endpoint",
+                        ));
+                    }
+                    if batch.is_success()
+                        && batch.total_affected_items == 0
+                        && batch.affected_items.is_empty()
+                    {
+                        Ok(None)
+                    } else {
+                        Ok(Some(batch))
+                    }
+                }
+            },
+            |batch| {
+                if !batch.is_success()
+                    || batch.total_affected_items != 1
+                    || batch.affected_items.len() != 1
+                    || batch.affected_items[0].agent_id.is_none()
+                {
+                    return Observation::Stop;
+                }
+                match batch.affected_items[0].status.as_deref() {
+                    Some("Pending" | "In progress" | "In queue" | "Updating") => {
+                        Observation::Pending
+                    }
+                    Some(
+                        "Done"
+                        | "Failed"
+                        | "Cancelled"
+                        | "Timeout"
+                        | "Updated"
+                        | "Error"
+                        | "Task cancelled since the manager was restarted",
+                    ) => Observation::Ready,
+                    _ => Observation::Stop,
+                }
+            },
+        )
+        .await
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireAgent {
+    String(String),
+    Number(u64),
+}
+
+fn deserialize_agent<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<AgentId, D::Error> {
+    wire_agent(WireAgent::deserialize(deserializer)?)
+}
+
+fn deserialize_optional_agent<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<AgentId>, D::Error> {
+    Option::<WireAgent>::deserialize(deserializer)?
+        .map(wire_agent)
+        .transpose()
+}
+
+fn wire_agent<E: serde::de::Error>(value: WireAgent) -> std::result::Result<AgentId, E> {
+    let value = match value {
+        WireAgent::String(value) => value,
+        WireAgent::Number(value) => format!("{value:03}"),
+    };
+    AgentId::new(value).map_err(E::custom)
+}

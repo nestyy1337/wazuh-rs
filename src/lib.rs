@@ -6,22 +6,29 @@
 #![doc = include_str!("../README.md")]
 
 pub mod agents;
+pub mod configuration;
+pub mod content;
 pub mod detection;
 pub mod error;
 pub mod fim;
 pub mod health;
+pub mod http;
 pub mod indexer;
 pub mod inventory;
 pub mod inventory_search;
 pub mod manager;
+pub mod poll;
 pub mod response;
 pub mod sca;
 pub mod search;
+pub mod security;
 pub mod soc;
+pub mod tasks;
 mod transport;
 pub mod types;
 
 pub use error::{Error, Result};
+pub use http::{HttpResponse, RequestBody, RequestOptions};
 pub use indexer::{IndexerAuth, IndexerClient};
 pub use manager::{ManagerAuth, ManagerClient};
 pub use reqwest::Method;

@@ -1,4 +1,5 @@
 use crate::{Batch, Error, ManagerClient, Query, Result, SecretString, inventory::NumericId};
+use futures_core::Stream;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -59,10 +60,41 @@ impl Detection<'_> {
             .batch(Method::GET, &["rules"], &query.params()?, None)
             .await
     }
+
+    pub fn rules_pages(
+        &self,
+        query: Query,
+    ) -> impl Stream<Item = Result<Batch<Rule>>> + Send + 'static {
+        self.0.pages(vec!["rules".into()], query)
+    }
+
+    pub fn rules_bounded_pages(
+        &self,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<Rule>>> + Send + 'static {
+        self.0.bounded_pages(vec!["rules".into()], query, max_pages)
+    }
     pub async fn decoders(&self, query: &Query) -> Result<Batch<Decoder>> {
         self.0
             .batch(Method::GET, &["decoders"], &query.params()?, None)
             .await
+    }
+
+    pub fn decoders_pages(
+        &self,
+        query: Query,
+    ) -> impl Stream<Item = Result<Batch<Decoder>>> + Send + 'static {
+        self.0.pages(vec!["decoders".into()], query)
+    }
+
+    pub fn decoders_bounded_pages(
+        &self,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<Decoder>>> + Send + 'static {
+        self.0
+            .bounded_pages(vec!["decoders".into()], query, max_pages)
     }
     /// Optional session tokens allow testing stateful detection rules.
     pub async fn logtest(

@@ -1,0 +1,202 @@
+mod common;
+
+use common::{Reply, Server, batch};
+use serde_json::json;
+use wazuh_rs::{
+    Error, Query, SecretString,
+    security::{Effect, PolicyDefinition, SecurityId},
+};
+
+fn id(value: u64) -> SecurityId {
+    SecurityId::new(value).unwrap()
+}
+fn policy() -> PolicyDefinition {
+    PolicyDefinition::new(Effect::Allow, ["agent:read"], ["agent:id:001"]).unwrap()
+}
+
+#[tokio::test]
+async fn users_roles_policies_and_mapping_rules_follow_native_contracts() {
+    let server=Server::start(|request| {
+        let route=request.path.split('/').nth(2).unwrap();
+        match route {
+            "users" => {
+                match request.method.as_str() {
+                    "POST" => { assert_eq!(request.body,json!({"username":"fixture-user","password":"PASSWORD_SENTINEL"})); }
+                    "PUT" => { assert_eq!(request.path,"/security/users/100"); assert_eq!(request.body,json!({"password":"PASSWORD_SENTINEL"})); }
+                    "DELETE" => { assert_eq!(request.query["user_ids"],"100"); }
+                    "GET" => { assert_eq!(request.query["limit"],"500"); }
+                    _ => panic!("unexpected request"),
+                }
+                Reply::json(200,batch(json!([{"id":100,"username":"fixture-user","roles":[],"unknown":"PASSWORD_SENTINEL"}]),1))
+            }
+            "roles" => {
+                match request.method.as_str() {
+                    "POST" => assert_eq!(request.body,json!({"name":"fixture-role"})),
+                    "PUT" => { assert_eq!(request.path,"/security/roles/101"); assert_eq!(request.body,json!({"name":"renamed-role"})); }
+                    "DELETE" => assert_eq!(request.query["role_ids"],"101"),
+                    "GET" => {},
+                    _ => panic!("unexpected request"),
+                }
+                Reply::json(200,batch(json!([{"id":101,"name":"fixture-role","policies":[],"users":[],"rules":[],"unknown":true}]),1))
+            }
+            "policies" => {
+                match request.method.as_str() {
+                    "POST"|"PUT" => {
+                        assert_eq!(request.body,json!({"name":"fixture-policy","policy":{"actions":["agent:read"],"resources":["agent:id:001"],"effect":"allow"}}));
+                        if request.method=="PUT" { assert_eq!(request.path,"/security/policies/102"); }
+                    }
+                    "DELETE" => assert_eq!(request.query["policy_ids"],"102"),
+                    "GET" => {},
+                    _ => panic!("unexpected request"),
+                }
+                Reply::json(200,batch(json!([{"id":102,"name":"fixture-policy","policy":{"actions":["agent:read"],"resources":["agent:id:001"],"effect":"allow"},"roles":[],"unknown":true}]),1))
+            }
+            "rules" => {
+                match request.method.as_str() {
+                    "POST"|"PUT" => {
+                        assert_eq!(request.body,json!({"name":"fixture-mapping","rule":{"MATCH":{"username":"fixture-user"}}}));
+                        if request.method=="PUT" { assert_eq!(request.path,"/security/rules/103"); }
+                    }
+                    "DELETE" => assert_eq!(request.query["rule_ids"],"103"),
+                    "GET" => {},
+                    _ => panic!("unexpected request"),
+                }
+                Reply::json(200,batch(json!([{"id":103,"name":"fixture-mapping","rule":{"MATCH":{"username":"fixture-user"}},"roles":[],"unknown":true}]),1))
+            }
+            _ => panic!("unexpected route"),
+        }
+    }).await;
+    let client = server.manager();
+    let security = client.security();
+    let password = SecretString::new("PASSWORD_SENTINEL");
+    let created = security
+        .create_user("fixture-user", &password)
+        .await
+        .unwrap();
+    assert!(!format!("{:?}", created.affected_items[0]).contains("PASSWORD_SENTINEL"));
+    assert_eq!(
+        created.affected_items[0].extra["unknown"],
+        "PASSWORD_SENTINEL"
+    );
+    security.users(&Query::new()).await.unwrap();
+    security.change_password(id(100), &password).await.unwrap();
+    security.delete_users(&[id(100)]).await.unwrap();
+    security.create_role("fixture-role").await.unwrap();
+    security.roles(&Query::new()).await.unwrap();
+    security.rename_role(id(101), "renamed-role").await.unwrap();
+    security.delete_roles(&[id(101)]).await.unwrap();
+    security
+        .create_policy("fixture-policy", &policy())
+        .await
+        .unwrap();
+    security.policies(&Query::new()).await.unwrap();
+    security
+        .replace_policy(id(102), "fixture-policy", &policy())
+        .await
+        .unwrap();
+    security.delete_policies(&[id(102)]).await.unwrap();
+    let rule = json!({"MATCH":{"username":"fixture-user"}});
+    security
+        .create_mapping_rule("fixture-mapping", &rule)
+        .await
+        .unwrap();
+    security.mapping_rules(&Query::new()).await.unwrap();
+    security
+        .replace_mapping_rule(id(103), "fixture-mapping", &rule)
+        .await
+        .unwrap();
+    security.delete_mapping_rules(&[id(103)]).await.unwrap();
+    assert_eq!(server.requests().len(), 16);
+}
+
+#[tokio::test]
+async fn assignments_have_explicit_nonempty_ids_and_no_response_metadata_in_bodies() {
+    let server = Server::start(|request| {
+        assert!(request.bytes.is_empty());
+        assert!(matches!(request.method.as_str(), "POST" | "DELETE"));
+        match request.path.as_str() {
+            "/security/users/100/roles" => {
+                assert_eq!(request.query["role_ids"], "101,102");
+                Reply::json(
+                    200,
+                    batch(
+                        json!([{"id":100,"username":"fixture-user","roles":[101,102]}]),
+                        1,
+                    ),
+                )
+            }
+            "/security/roles/101/policies" => {
+                assert_eq!(request.query["policy_ids"], "103");
+                Reply::json(
+                    200,
+                    batch(
+                        json!([{"id":101,"name":"fixture-role","policies":[103]}]),
+                        1,
+                    ),
+                )
+            }
+            "/security/roles/101/rules" => {
+                assert_eq!(request.query["rule_ids"], "104");
+                Reply::json(
+                    200,
+                    batch(json!([{"id":101,"name":"fixture-role","rules":[104]}]), 1),
+                )
+            }
+            _ => panic!("unexpected route"),
+        }
+    })
+    .await;
+    let client = server.manager();
+    let security = client.security();
+    security
+        .assign_roles(id(100), &[id(101), id(102)])
+        .await
+        .unwrap();
+    security
+        .remove_roles(id(100), &[id(101), id(102)])
+        .await
+        .unwrap();
+    security.assign_policies(id(101), &[id(103)]).await.unwrap();
+    security.remove_policies(id(101), &[id(103)]).await.unwrap();
+    security
+        .assign_mapping_rules(id(101), &[id(104)])
+        .await
+        .unwrap();
+    security
+        .remove_mapping_rules(id(101), &[id(104)])
+        .await
+        .unwrap();
+    assert!(security.assign_roles(id(100), &[]).await.is_err());
+    assert!(security.delete_roles(&[]).await.is_err());
+    assert!(security.delete_users(&[]).await.is_err());
+    assert!(security.delete_policies(&[]).await.is_err());
+    assert!(security.delete_mapping_rules(&[]).await.is_err());
+    assert!(
+        security
+            .create_mapping_rule("fixture-mapping", &json!([]))
+            .await
+            .is_err()
+    );
+    assert!(
+        security
+            .create_user("", &SecretString::new("password"))
+            .await
+            .is_err()
+    );
+    assert!(PolicyDefinition::new(Effect::Deny, Vec::<String>::new(), ["agent:id:001"]).is_err());
+    assert_eq!(server.requests().len(), 6);
+}
+
+#[tokio::test]
+async fn denied_administration_remains_an_error() {
+    let server = Server::start(|_| Reply::json(403, json!({"detail":"forbidden"}))).await;
+    assert!(matches!(
+        server
+            .manager()
+            .security()
+            .create_role("fixture-role")
+            .await,
+        Err(Error::Http { status: 403, .. })
+    ));
+    assert_eq!(server.requests().len(), 1);
+}

@@ -1,0 +1,7 @@
+{
+  "method": "PUT",
+  "path": "/agents/upgrade",
+  "status": 200,
+  "query": {"agents_list": "001", "upgrade_version": "4.14.8", "force": "false", "use_http": "false"},
+  "response": {"error": 0, "data": {"affected_items": [{"agent": "001", "task_id": 1}], "total_affected_items": 1, "failed_items": [], "total_failed_items": 0}}
+}

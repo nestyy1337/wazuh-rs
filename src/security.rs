@@ -1,0 +1,477 @@
+//! Manager RBAC administration. Indexer permissions are a separate contract.
+
+use crate::{Batch, Error, ManagerClient, Method, Query, Result, SecretString};
+use futures_core::Stream;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fmt};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u64", into = "u64")]
+pub struct SecurityId(u64);
+
+impl SecurityId {
+    pub fn new(value: u64) -> Result<Self> {
+        if value == 0 {
+            return Err(Error::InvalidInput("security ID must be positive"));
+        }
+        Ok(Self(value))
+    }
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+impl TryFrom<u64> for SecurityId {
+    type Error = Error;
+    fn try_from(value: u64) -> Result<Self> {
+        Self::new(value)
+    }
+}
+impl From<SecurityId> for u64 {
+    fn from(value: SecurityId) -> Self {
+        value.0
+    }
+}
+
+#[derive(Clone, Deserialize)]
+pub struct User {
+    pub id: SecurityId,
+    pub username: String,
+    #[serde(default)]
+    pub roles: Vec<SecurityId>,
+    #[serde(default)]
+    pub allow_run_as: Option<bool>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl fmt::Debug for User {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("User")
+            .field("id", &self.id)
+            .field("username", &self.username)
+            .field("roles", &self.roles)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Role {
+    pub id: SecurityId,
+    pub name: String,
+    #[serde(default)]
+    pub policies: Vec<SecurityId>,
+    #[serde(default)]
+    pub users: Vec<SecurityId>,
+    #[serde(default)]
+    pub rules: Vec<SecurityId>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Policy {
+    pub id: SecurityId,
+    pub name: String,
+    /// Reads preserve policies outside the typed writable subset.
+    pub policy: Value,
+    #[serde(default)]
+    pub roles: Vec<SecurityId>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MappingRule {
+    pub id: SecurityId,
+    pub name: String,
+    pub rule: Value,
+    #[serde(default)]
+    pub roles: Vec<SecurityId>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effect {
+    Allow,
+    Deny,
+}
+
+/// Writable policy fields only. No retrieved identity or association is resubmitted.
+#[derive(Debug, Clone, Serialize)]
+pub struct PolicyDefinition {
+    actions: Vec<String>,
+    resources: Vec<String>,
+    effect: Effect,
+}
+
+impl PolicyDefinition {
+    pub fn new(
+        effect: Effect,
+        actions: impl IntoIterator<Item = impl Into<String>>,
+        resources: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Result<Self> {
+        let definition = Self {
+            actions: actions.into_iter().map(Into::into).collect(),
+            resources: resources.into_iter().map(Into::into).collect(),
+            effect,
+        };
+        if definition.actions.is_empty()
+            || definition.resources.is_empty()
+            || definition
+                .actions
+                .iter()
+                .chain(&definition.resources)
+                .any(|value| value.is_empty() || value.chars().any(char::is_control))
+        {
+            return Err(Error::InvalidInput(
+                "policy needs nonempty actions and resources",
+            ));
+        }
+        Ok(definition)
+    }
+}
+
+pub struct Security<'a>(pub(crate) &'a ManagerClient);
+
+macro_rules! list {
+    ($method:ident, $model:ty, $route:literal, $pages:ident, $bounded:ident) => {
+        pub async fn $method(&self, query: &Query) -> Result<Batch<$model>> {
+            self.0
+                .batch(Method::GET, &["security", $route], &query.params()?, None)
+                .await
+        }
+        pub fn $pages(
+            &self,
+            query: Query,
+        ) -> impl Stream<Item = Result<Batch<$model>>> + Send + 'static {
+            self.0.pages(vec!["security".into(), $route.into()], query)
+        }
+        pub fn $bounded(
+            &self,
+            query: Query,
+            max_pages: usize,
+        ) -> impl Stream<Item = Result<Batch<$model>>> + Send + 'static {
+            self.0
+                .bounded_pages(vec!["security".into(), $route.into()], query, max_pages)
+        }
+    };
+}
+
+impl Security<'_> {
+    list!(users, User, "users", users_pages, users_bounded_pages);
+    list!(roles, Role, "roles", roles_pages, roles_bounded_pages);
+    list!(
+        policies,
+        Policy,
+        "policies",
+        policies_pages,
+        policies_bounded_pages
+    );
+    list!(
+        mapping_rules,
+        MappingRule,
+        "rules",
+        mapping_rules_pages,
+        mapping_rules_bounded_pages
+    );
+
+    pub async fn create_user(
+        &self,
+        username: &str,
+        password: &SecretString,
+    ) -> Result<Batch<User>> {
+        name(username)?;
+        password_nonempty(password)?;
+        self.0
+            .batch(
+                Method::POST,
+                &["security", "users"],
+                &[],
+                Some(&json!({"username":username,"password":password.expose_secret()})),
+            )
+            .await
+    }
+
+    pub async fn change_password(
+        &self,
+        user: SecurityId,
+        password: &SecretString,
+    ) -> Result<Batch<User>> {
+        password_nonempty(password)?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["security", "users", &user.get().to_string()],
+                &[],
+                Some(&json!({"password":password.expose_secret()})),
+            )
+            .await
+    }
+
+    pub async fn delete_users(&self, users: &[SecurityId]) -> Result<Batch<User>> {
+        self.0
+            .batch(
+                Method::DELETE,
+                &["security", "users"],
+                &ids("user_ids", users)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn create_role(&self, role_name: &str) -> Result<Batch<Role>> {
+        name(role_name)?;
+        self.0
+            .batch(
+                Method::POST,
+                &["security", "roles"],
+                &[],
+                Some(&json!({"name":role_name})),
+            )
+            .await
+    }
+
+    pub async fn rename_role(&self, role: SecurityId, role_name: &str) -> Result<Batch<Role>> {
+        name(role_name)?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["security", "roles", &role.get().to_string()],
+                &[],
+                Some(&json!({"name":role_name})),
+            )
+            .await
+    }
+
+    pub async fn delete_roles(&self, roles: &[SecurityId]) -> Result<Batch<Role>> {
+        self.0
+            .batch(
+                Method::DELETE,
+                &["security", "roles"],
+                &ids("role_ids", roles)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn create_policy(
+        &self,
+        policy_name: &str,
+        definition: &PolicyDefinition,
+    ) -> Result<Batch<Policy>> {
+        name(policy_name)?;
+        self.0
+            .batch(
+                Method::POST,
+                &["security", "policies"],
+                &[],
+                Some(&json!({"name":policy_name,"policy":definition})),
+            )
+            .await
+    }
+
+    /// Full replacement of the submitted name and policy, with no atomic
+    /// concurrency token. Association edits use separate methods.
+    pub async fn replace_policy(
+        &self,
+        policy: SecurityId,
+        policy_name: &str,
+        definition: &PolicyDefinition,
+    ) -> Result<Batch<Policy>> {
+        name(policy_name)?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["security", "policies", &policy.get().to_string()],
+                &[],
+                Some(&json!({"name":policy_name,"policy":definition})),
+            )
+            .await
+    }
+
+    pub async fn delete_policies(&self, policies: &[SecurityId]) -> Result<Batch<Policy>> {
+        self.0
+            .batch(
+                Method::DELETE,
+                &["security", "policies"],
+                &ids("policy_ids", policies)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn create_mapping_rule(
+        &self,
+        rule_name: &str,
+        rule: &Value,
+    ) -> Result<Batch<MappingRule>> {
+        name(rule_name)?;
+        mapping(rule)?;
+        self.0
+            .batch(
+                Method::POST,
+                &["security", "rules"],
+                &[],
+                Some(&json!({"name":rule_name,"rule":rule})),
+            )
+            .await
+    }
+
+    pub async fn replace_mapping_rule(
+        &self,
+        id: SecurityId,
+        rule_name: &str,
+        rule: &Value,
+    ) -> Result<Batch<MappingRule>> {
+        name(rule_name)?;
+        mapping(rule)?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["security", "rules", &id.get().to_string()],
+                &[],
+                Some(&json!({"name":rule_name,"rule":rule})),
+            )
+            .await
+    }
+
+    pub async fn delete_mapping_rules(&self, rules: &[SecurityId]) -> Result<Batch<MappingRule>> {
+        self.0
+            .batch(
+                Method::DELETE,
+                &["security", "rules"],
+                &ids("rule_ids", rules)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn assign_roles(
+        &self,
+        user: SecurityId,
+        roles: &[SecurityId],
+    ) -> Result<Batch<User>> {
+        self.0
+            .batch(
+                Method::POST,
+                &["security", "users", &user.get().to_string(), "roles"],
+                &ids("role_ids", roles)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn remove_roles(
+        &self,
+        user: SecurityId,
+        roles: &[SecurityId],
+    ) -> Result<Batch<User>> {
+        self.0
+            .batch(
+                Method::DELETE,
+                &["security", "users", &user.get().to_string(), "roles"],
+                &ids("role_ids", roles)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn assign_policies(
+        &self,
+        role: SecurityId,
+        policies: &[SecurityId],
+    ) -> Result<Batch<Role>> {
+        self.0
+            .batch(
+                Method::POST,
+                &["security", "roles", &role.get().to_string(), "policies"],
+                &ids("policy_ids", policies)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn remove_policies(
+        &self,
+        role: SecurityId,
+        policies: &[SecurityId],
+    ) -> Result<Batch<Role>> {
+        self.0
+            .batch(
+                Method::DELETE,
+                &["security", "roles", &role.get().to_string(), "policies"],
+                &ids("policy_ids", policies)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn assign_mapping_rules(
+        &self,
+        role: SecurityId,
+        rules: &[SecurityId],
+    ) -> Result<Batch<Role>> {
+        self.0
+            .batch(
+                Method::POST,
+                &["security", "roles", &role.get().to_string(), "rules"],
+                &ids("rule_ids", rules)?,
+                None,
+            )
+            .await
+    }
+
+    pub async fn remove_mapping_rules(
+        &self,
+        role: SecurityId,
+        rules: &[SecurityId],
+    ) -> Result<Batch<Role>> {
+        self.0
+            .batch(
+                Method::DELETE,
+                &["security", "roles", &role.get().to_string(), "rules"],
+                &ids("rule_ids", rules)?,
+                None,
+            )
+            .await
+    }
+}
+
+fn name(value: &str) -> Result<()> {
+    if value.is_empty() || value.len() > 64 || value.chars().any(char::is_control) {
+        return Err(Error::InvalidInput("invalid security resource name"));
+    }
+    Ok(())
+}
+
+fn password_nonempty(value: &SecretString) -> Result<()> {
+    if value.expose_secret().is_empty() {
+        return Err(Error::InvalidInput("password cannot be empty"));
+    }
+    Ok(())
+}
+
+fn mapping(value: &Value) -> Result<()> {
+    if !value.as_object().is_some_and(|object| !object.is_empty()) {
+        return Err(Error::InvalidInput(
+            "mapping rule must be a nonempty object",
+        ));
+    }
+    Ok(())
+}
+
+fn ids(parameter: &str, ids: &[SecurityId]) -> Result<Vec<(String, String)>> {
+    if ids.is_empty() {
+        return Err(Error::InvalidInput("security target list cannot be empty"));
+    }
+    Ok(vec![(
+        parameter.into(),
+        ids.iter()
+            .map(|id| id.get().to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+    )])
+}

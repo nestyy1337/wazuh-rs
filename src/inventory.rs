@@ -1,4 +1,5 @@
 use crate::{AgentId, Batch, ManagerClient, Query, Result};
+use futures_core::Stream;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -177,7 +178,7 @@ pub struct SocketAddress {
 pub struct Inventory<'a>(pub(crate) &'a ManagerClient);
 
 macro_rules! inventory_method {
-    ($method:ident, $model:ty) => {
+    ($method:ident, $model:ty, $pages:ident, $bounded:ident) => {
         pub async fn $method(&self, agent: &AgentId, query: &Query) -> Result<Batch<$model>> {
             self.0
                 .batch(
@@ -188,18 +189,60 @@ macro_rules! inventory_method {
                 )
                 .await
         }
+
+        pub fn $pages(
+            &self,
+            agent: &AgentId,
+            query: Query,
+        ) -> impl Stream<Item = Result<Batch<$model>>> + Send + 'static {
+            self.0.pages(
+                vec![
+                    "syscollector".into(),
+                    agent.to_string(),
+                    stringify!($method).into(),
+                ],
+                query,
+            )
+        }
+
+        pub fn $bounded(
+            &self,
+            agent: &AgentId,
+            query: Query,
+            max_pages: usize,
+        ) -> impl Stream<Item = Result<Batch<$model>>> + Send + 'static {
+            self.0.bounded_pages(
+                vec![
+                    "syscollector".into(),
+                    agent.to_string(),
+                    stringify!($method).into(),
+                ],
+                query,
+                max_pages,
+            )
+        }
     };
 }
 
 impl Inventory<'_> {
-    inventory_method!(packages, Package);
-    inventory_method!(processes, Process);
-    inventory_method!(ports, Port);
-    inventory_method!(netiface, NetworkInterface);
-    inventory_method!(netaddr, NetworkAddress);
-    inventory_method!(services, Service);
-    inventory_method!(users, User);
-    inventory_method!(hotfixes, Hotfix);
+    inventory_method!(packages, Package, packages_pages, packages_bounded_pages);
+    inventory_method!(processes, Process, processes_pages, processes_bounded_pages);
+    inventory_method!(ports, Port, ports_pages, ports_bounded_pages);
+    inventory_method!(
+        netiface,
+        NetworkInterface,
+        netiface_pages,
+        netiface_bounded_pages
+    );
+    inventory_method!(
+        netaddr,
+        NetworkAddress,
+        netaddr_pages,
+        netaddr_bounded_pages
+    );
+    inventory_method!(services, Service, services_pages, services_bounded_pages);
+    inventory_method!(users, User, users_pages, users_bounded_pages);
+    inventory_method!(hotfixes, Hotfix, hotfixes_pages, hotfixes_bounded_pages);
     pub async fn os(&self, agent: &AgentId) -> Result<Batch<OsInventory>> {
         self.0
             .batch(

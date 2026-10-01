@@ -1,0 +1,79 @@
+#![cfg(feature = "tracing")]
+
+mod common;
+
+use common::{Reply, Server};
+use std::sync::Arc;
+use wazuh_rs::{Error, ManagerAuth, Method, RequestBody, RequestOptions};
+
+#[cfg(feature = "tracing")]
+#[tokio::test]
+async fn tracing_records_failure_metadata_without_request_or_response_secrets() {
+    use std::{
+        io::{self, Write},
+        sync::Mutex,
+    };
+
+    #[derive(Clone)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let capture = Capture(Arc::new(Mutex::new(Vec::new())));
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .without_time()
+        .with_writer(move || writer.clone())
+        .finish();
+    let server = Server::start(|_| {
+        Reply::text(403, "BODY_SENTINEL")
+            .header("x-secret", "HEADER_SENTINEL")
+            .interrupted()
+    })
+    .await;
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+    async {
+        let client = server
+            .manager_auth(ManagerAuth::bearer("AUTH_SENTINEL"))
+            .with_request_options(
+                RequestOptions::new()
+                    .header("x-opaque-id", "CORRELATION_SENTINEL")
+                    .unwrap(),
+            );
+        let response = client
+            .raw(
+                Method::PUT,
+                &["PATH_SENTINEL"],
+                &[("query".into(), "QUERY_SENTINEL".into())],
+                Some(RequestBody::Bytes {
+                    bytes: b"REQUEST_SENTINEL",
+                    content_type: "application/xml",
+                }),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            response.text().await,
+            Err(Error::Http {
+                status: 403,
+                body_incomplete: true,
+                ..
+            })
+        ));
+    }
+    .await;
+    let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("HTTP attempt"), "{log}");
+    assert!(log.contains("response body interrupted"), "{log}");
+    assert!(log.contains("HTTP error response"), "{log}");
+    assert!(log.contains("status=403"), "{log}");
+    assert!(!log.contains("SENTINEL"), "{log}");
+}

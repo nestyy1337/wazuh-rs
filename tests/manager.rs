@@ -327,7 +327,7 @@ async fn bounded_responses_include_chunked_bodies() {
             .unwrap();
         assert!(matches!(
             client.agents().list(&Query::new()).await,
-            Err(Error::ResponseTooLarge)
+            Err(Error::ResponseTooLarge { .. })
         ));
     }
 }

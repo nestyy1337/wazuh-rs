@@ -6,8 +6,9 @@ pub use crate::search::{
 };
 
 use crate::{
-    AgentId, ConnectionOptions, Error, Result, SecretString,
-    transport::{Transport, basic, bearer},
+    AgentId, ConnectionOptions, Error, HttpResponse, RequestBody, RequestOptions, Result,
+    SecretString,
+    transport::{JsonResponse, Transport, basic, bearer},
     types::segment,
 };
 use chrono::{DateTime, Utc};
@@ -38,7 +39,7 @@ impl IndexerAuth {
 }
 
 #[derive(Clone)]
-pub struct IndexerClient(Arc<Inner>);
+pub struct IndexerClient(Arc<Inner>, RequestOptions);
 struct Inner {
     transport: Transport,
     auth: HeaderValue,
@@ -85,13 +86,16 @@ impl IndexerBuilder {
             }
             IndexerAuth::Bearer(token) => bearer(token.expose_secret())?,
         };
-        Ok(IndexerClient(Arc::new(Inner {
-            transport: Transport::new(&self.base, self.connection)?,
-            auth,
-            alerts: self.alerts,
-            vulnerabilities: self.vulnerabilities,
-            inventory: self.inventory,
-        })))
+        Ok(IndexerClient(
+            Arc::new(Inner {
+                transport: Transport::new(&self.base, self.connection)?,
+                auth,
+                alerts: self.alerts,
+                vulnerabilities: self.vulnerabilities,
+                inventory: self.inventory,
+            }),
+            RequestOptions::default(),
+        ))
     }
 }
 
@@ -520,6 +524,10 @@ impl IndexerClient {
         Self::builder(base, auth).build()
     }
 
+    pub fn with_request_options(&self, options: RequestOptions) -> Self {
+        Self(self.0.clone(), options)
+    }
+
     /// Raw same-origin JSON request. Only GET/HEAD retry transient HTTP errors.
     pub async fn raw_json(
         &self,
@@ -529,7 +537,30 @@ impl IndexerClient {
         body: Option<&Value>,
     ) -> Result<Value> {
         let safe = method == Method::GET || method == Method::HEAD;
-        self.request(method, path, query, body, safe).await
+        Ok(self.request(method, path, query, body, safe).await?.value)
+    }
+
+    pub async fn raw(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(String, String)],
+        body: Option<RequestBody<'_>>,
+    ) -> Result<HttpResponse> {
+        let safe = method == Method::GET || method == Method::HEAD;
+        self.0
+            .transport
+            .send(
+                method,
+                path,
+                query,
+                body,
+                &self.0.auth,
+                safe,
+                &self.1,
+                self.1.operation()?,
+            )
+            .await
     }
     async fn request(
         &self,
@@ -538,12 +569,22 @@ impl IndexerClient {
         query: &[(String, String)],
         body: Option<&Value>,
         replay_safe: bool,
-    ) -> Result<Value> {
-        self.0
+    ) -> Result<JsonResponse> {
+        let response = self
+            .0
             .transport
-            .send(method, path, query, body, &self.0.auth, replay_safe)
-            .await?
-            .json()
+            .send(
+                method,
+                path,
+                query,
+                body.map(RequestBody::Json),
+                &self.0.auth,
+                replay_safe,
+                &self.1,
+                self.1.operation()?,
+            )
+            .await?;
+        JsonResponse::read(response).await
     }
     pub async fn search_alerts(&self, query: &AlertQuery) -> Result<SearchResponse<Alert>> {
         self.search(&self.0.alerts, query.body()?).await
@@ -600,7 +641,7 @@ impl IndexerClient {
                 true,
             )
             .await?;
-        Ok(serde_json::from_value(response)?)
+        response.decode()
     }
     pub async fn scroll_alerts(
         &self,
@@ -658,16 +699,17 @@ impl IndexerClient {
             )
             .await?;
         let id = response
+            .value
             .get("_scroll_id")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map(SecretString::new)
             .ok_or(Error::Protocol("missing scroll identifier"))?;
-        let first: SearchResponse<T> = match serde_json::from_value(response) {
+        let first: SearchResponse<T> = match response.decode() {
             Ok(first) => first,
             Err(error) => {
                 let _ = self.clear_scroll(&id).await;
-                return Err(error.into());
+                return Err(error);
             }
         };
         Ok(Scroll {
@@ -689,7 +731,7 @@ impl IndexerClient {
                 false,
             )
             .await?;
-        if response.get("succeeded").and_then(Value::as_bool) != Some(true) {
+        if response.value.get("succeeded").and_then(Value::as_bool) != Some(true) {
             return Err(Error::Protocol("indexer did not confirm scroll cleanup"));
         }
         Ok(())
@@ -732,13 +774,14 @@ impl<T: DeserializeOwned> Scroll<T> {
                 )
                 .await?;
             if let Some(id) = response
+                .value
                 .get("_scroll_id")
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
             {
                 self.id = Some(SecretString::new(id));
             }
-            let page: SearchResponse<T> = serde_json::from_value(response)?;
+            let page: SearchResponse<T> = response.decode()?;
             self.finished = false;
             page
         };

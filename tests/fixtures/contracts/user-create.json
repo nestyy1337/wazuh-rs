@@ -1,0 +1,7 @@
+{
+  "method": "POST",
+  "path": "/security/users",
+  "status": 200,
+  "request": {"username": "fixture-user", "password": "Fixture!1234"},
+  "response": {"error": 0, "data": {"affected_items": [{"id": 100, "username": "fixture-user", "allow_run_as": false, "roles": []}], "total_affected_items": 1, "failed_items": [], "total_failed_items": 0}}
+}

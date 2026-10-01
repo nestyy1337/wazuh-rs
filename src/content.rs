@@ -1,0 +1,164 @@
+//! File-based detection content. Upload acceptance does not activate a ruleset.
+
+use crate::{Batch, Error, ManagerClient, Method, Query, RequestBody, Result, types::segment};
+use futures_core::Stream;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentKind {
+    Rules,
+    Decoders,
+    Lists,
+}
+
+impl ContentKind {
+    fn route(self) -> &'static str {
+        match self {
+            Self::Rules => "rules",
+            Self::Decoders => "decoders",
+            Self::Lists => "lists",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContentFile {
+    #[serde(alias = "filename")]
+    pub file: String,
+    #[serde(default)]
+    pub relative_dirname: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+pub struct ContentFiles<'a> {
+    client: &'a ManagerClient,
+    kind: ContentKind,
+    directory: Option<String>,
+}
+
+impl<'a> ContentFiles<'a> {
+    pub(crate) fn new(client: &'a ManagerClient, kind: ContentKind) -> Self {
+        Self {
+            client,
+            kind,
+            directory: None,
+        }
+    }
+
+    /// Selects the rule/decoder directory for individual-file operations.
+    /// Listing filters use Query. CDB file routes do not accept a directory.
+    pub fn directory(mut self, directory: &str) -> Result<Self> {
+        if self.kind == ContentKind::Lists || directory.starts_with('/') {
+            return Err(Error::InvalidInput("invalid content directory"));
+        }
+        for part in directory.split('/') {
+            segment(part)?;
+        }
+        self.directory = Some(directory.into());
+        Ok(self)
+    }
+
+    fn file_query(&self, filename: &str) -> Result<Vec<(String, String)>> {
+        segment(filename)?;
+        if self.kind != ContentKind::Lists && !filename.ends_with(".xml") {
+            return Err(Error::InvalidInput(
+                "rule and decoder filenames must end in .xml",
+            ));
+        }
+        Ok(self
+            .directory
+            .as_ref()
+            .map(|directory| vec![("relative_dirname".into(), directory.clone())])
+            .unwrap_or_default())
+    }
+
+    pub async fn list(&self, query: &Query) -> Result<Batch<ContentFile>> {
+        self.client
+            .batch(
+                Method::GET,
+                &[self.kind.route(), "files"],
+                &query.params()?,
+                None,
+            )
+            .await
+    }
+
+    pub fn pages(
+        &self,
+        query: Query,
+    ) -> impl Stream<Item = Result<Batch<ContentFile>>> + Send + 'static {
+        self.client
+            .pages(vec![self.kind.route().into(), "files".into()], query)
+    }
+
+    pub fn bounded_pages(
+        &self,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Batch<ContentFile>>> + Send + 'static {
+        self.client.bounded_pages(
+            vec![self.kind.route().into(), "files".into()],
+            query,
+            max_pages,
+        )
+    }
+
+    /// Raw XML or CDB text, with response-size limits still enforced.
+    pub async fn read(&self, filename: &str) -> Result<String> {
+        let mut query = self.file_query(filename)?;
+        query.push(("raw".into(), "true".into()));
+        self.client
+            .raw(
+                Method::GET,
+                &[self.kind.route(), "files", filename],
+                &query,
+                None,
+            )
+            .await?
+            .text()
+            .await
+    }
+
+    /// Replaces the whole file only when overwrite is explicitly enabled.
+    /// Does not restart/reload the manager and supplies no concurrency guarantee.
+    pub async fn put(
+        &self,
+        filename: &str,
+        content: &str,
+        overwrite: bool,
+    ) -> Result<Batch<String>> {
+        let mut query = self.file_query(filename)?;
+        if content.is_empty() {
+            return Err(Error::InvalidInput("content cannot be empty"));
+        }
+        query.push(("overwrite".into(), overwrite.to_string()));
+        self.client
+            .batch_body(
+                Method::PUT,
+                &[self.kind.route(), "files", filename],
+                &query,
+                Some(RequestBody::Bytes {
+                    bytes: content.as_bytes(),
+                    content_type: "application/octet-stream",
+                }),
+            )
+            .await
+    }
+
+    pub async fn delete(&self, filename: &str) -> Result<Batch<String>> {
+        let query = self.file_query(filename)?;
+        self.client
+            .batch(
+                Method::DELETE,
+                &[self.kind.route(), "files", filename],
+                &query,
+                None,
+            )
+            .await
+    }
+}
