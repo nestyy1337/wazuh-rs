@@ -176,6 +176,10 @@ impl SocClient {
     /// Collects bounded sections concurrently. Retrieval time is not collection
     /// time: inspect each source's scan/event timestamps before treating it as fresh.
     pub async fn triage(&self, agent: &AgentId, options: &TriageOptions) -> Result<TriageReport> {
+        Box::pin(self.triage_inner(agent, options)).await
+    }
+
+    async fn triage_inner(&self, agent: &AgentId, options: &TriageOptions) -> Result<TriageReport> {
         if options.max_policies == 0
             || options.max_policies > 100
             || options.minimum_alert_level > 16

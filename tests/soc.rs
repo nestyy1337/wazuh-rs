@@ -174,3 +174,20 @@ async fn agent_management_and_detection_workflows_match_the_contract() {
     assert_eq!(logtest.alert, Some(false));
     assert!(!format!("{logtest:?}").contains("logtest-secret"));
 }
+
+#[test]
+fn composed_investigation_futures_remain_small_enough_for_normal_stacks() {
+    use wazuh_rs::{
+        AgentId, IndexerAuth, IndexerClient, ManagerAuth, ManagerClient,
+        soc::{SocClient, TriageOptions},
+    };
+
+    let manager = ManagerClient::new("https://localhost", ManagerAuth::bearer("token")).unwrap();
+    let indexer = IndexerClient::new("https://localhost", IndexerAuth::bearer("token")).unwrap();
+    let client = SocClient::new("fixture", manager, indexer).unwrap();
+    let agent = AgentId::new("001").unwrap();
+    let options = TriageOptions::new(common::interval());
+    let future = client.triage(&agent, &options);
+    let bytes = std::mem::size_of_val(&future);
+    assert!(bytes < 32 * 1024, "triage future occupies {bytes} bytes");
+}
