@@ -199,7 +199,7 @@ impl Fixture {
                 Ok(batch) if batch.is_success() && !batch.affected_items.is_empty() => {
                     return Err("removed grant still exposes the agent".into());
                 }
-                Ok(batch) if batch.affected_items.is_empty() => {}
+                Ok(batch) if batch.is_success() && batch.affected_items.is_empty() => {}
                 Err(Error::Http { status: 403, .. } | Error::Api { code: 4000, .. }) => {}
                 result => return Err(format!("unexpected revocation result: {result:?}").into()),
             }
@@ -463,14 +463,34 @@ impl Fixture {
     }
 
     async fn upgrade_rejection(&self) -> Result<()> {
+        eventually(async || {
+            Ok(
+                successful(self.manager.agents().get(&self.agent).await?)?.affected_items[0]
+                    .status
+                    .as_deref()
+                    == Some("active"),
+            )
+        })
+        .await?;
         let targets = AgentTargets::one(self.agent.clone());
         let rejected = self
             .manager
             .upgrades()
             .submit(&targets, &UpgradeOptions::new("4.14.8")?)
             .await?;
-        if rejected.is_success() || rejected.failed_items.is_empty() {
-            return Err("unforced same-version upgrade was not rejected".into());
+        if rejected.is_success()
+            || !rejected.affected_items.is_empty()
+            || rejected.failed_items.is_empty()
+            || rejected
+                .failed_items
+                .iter()
+                .any(|item| item.error.code != 1822)
+        {
+            return Err(format!(
+                "same-version upgrade did not return version rejection 1822: {:?}",
+                rejected.failed_items
+            )
+            .into());
         }
         successful(self.manager.tasks().list(&Query::new()).await?)?;
         let _results = self.manager.upgrades().results(&targets).await?;
