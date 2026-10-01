@@ -11,6 +11,8 @@ use std::{
 };
 use wazuh_rs::{
     AgentId, AgentTargets, Error, ManagerAuth, ManagerClient, Method, Query,
+    agents::GroupAssignment,
+    poll::{WaitOptions, WaitOutcome},
     response::ResponseCommand,
 };
 
@@ -422,4 +424,253 @@ fn invalid_configuration_and_empty_targets_fail_without_io() {
         !format!("{:?}", ManagerAuth::credentials("soc", "password-secret"))
             .contains("password-secret")
     );
+}
+
+#[tokio::test]
+async fn inventory_routes_preserve_queries_and_decode_the_selected_source() {
+    let expected = std::sync::Mutex::new(std::collections::VecDeque::from([
+        "/syscollector/001/packages",
+        "/syscollector/001/processes",
+        "/syscollector/001/ports",
+        "/syscollector/001/netiface",
+        "/syscollector/001/netaddr",
+        "/syscollector/001/hotfixes",
+    ]));
+    let server = Server::start(move |request| {
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.path, expected.lock().unwrap().pop_front().unwrap());
+        assert_eq!(request.query["limit"], "10");
+        assert_eq!(request.query["offset"], "2");
+        Reply::json(200, batch(json!([{"wire_route":request.path}]), 3))
+    })
+    .await;
+    let client = server.manager();
+    let agent = AgentId::new("001").unwrap();
+    let query = Query::new().limit(10).offset(2);
+    assert_eq!(
+        client
+            .inventory()
+            .packages(&agent, &query)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .extra["wire_route"],
+        "/syscollector/001/packages"
+    );
+    assert_eq!(
+        client
+            .inventory()
+            .processes(&agent, &query)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .extra["wire_route"],
+        "/syscollector/001/processes"
+    );
+    assert_eq!(
+        client
+            .inventory()
+            .ports(&agent, &query)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .extra["wire_route"],
+        "/syscollector/001/ports"
+    );
+    assert_eq!(
+        client
+            .inventory()
+            .netiface(&agent, &query)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .extra["wire_route"],
+        "/syscollector/001/netiface"
+    );
+    assert_eq!(
+        client
+            .inventory()
+            .netaddr(&agent, &query)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .extra["wire_route"],
+        "/syscollector/001/netaddr"
+    );
+    assert_eq!(
+        client
+            .inventory()
+            .hotfixes(&agent, &query)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .extra["wire_route"],
+        "/syscollector/001/hotfixes"
+    );
+    assert_eq!(server.requests().len(), 6);
+}
+
+#[tokio::test]
+async fn assessment_and_fim_reads_use_the_named_routes_and_filters() {
+    let server = Server::start(|request| {
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.query["limit"], "10");
+        let item = match request.path.as_str() {
+            "/sca/001" => json!({"policy_id":"policy","description":"retained"}),
+            "/sca/001/checks/policy" => {
+                assert_eq!(request.query["result"], "failed");
+                json!({"id":1001,"result":"failed"})
+            }
+            "/syscheck/001" => {
+                assert_eq!(request.query["file"], "/tmp/fixture");
+                json!({"file":"/tmp/fixture","sha256":"known"})
+            }
+            _ => panic!("unexpected route {}", request.path),
+        };
+        Reply::json(200, batch(json!([item]), 1))
+    })
+    .await;
+    let client = server.manager();
+    let agent = AgentId::new("001").unwrap();
+    let query = Query::new().limit(10);
+    assert_eq!(
+        client
+            .sca()
+            .policies(&agent, &query)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .policy_id,
+        "policy"
+    );
+    assert_eq!(
+        client
+            .sca()
+            .checks(&agent, "policy", &query.clone().filter("result", "failed"))
+            .await
+            .unwrap()
+            .affected_items[0]
+            .result
+            .as_deref(),
+        Some("failed")
+    );
+    assert_eq!(
+        client
+            .fim()
+            .files(&agent, &query.filter("file", "/tmp/fixture"))
+            .await
+            .unwrap()
+            .affected_items[0]
+            .sha256
+            .as_deref(),
+        Some("known")
+    );
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn group_assignment_modes_preserve_defaults_and_observe_synchronization() {
+    let expected = std::sync::Mutex::new(std::collections::VecDeque::from([
+        ("/agents/001/group/first", false),
+        ("/agents/001/group/second", false),
+        ("/agents/001/group/second", true),
+        ("/agents/group", false),
+        ("/agents/group", false),
+        ("/agents/group", true),
+    ]));
+    let synchronization = AtomicUsize::new(0);
+    let server = Server::start(move |request| {
+        if request.path == "/agents/001/group/is_sync" {
+            assert_eq!(request.method, "GET");
+            assert!(expected.lock().unwrap().is_empty());
+            let synced = synchronization.fetch_add(1, Ordering::SeqCst) > 0;
+            return Reply::json(200, batch(json!([{"id":"001","synced":synced}]), 1));
+        }
+        assert_eq!(request.method, "PUT");
+        let (path, replace) = expected.lock().unwrap().pop_front().unwrap();
+        assert_eq!(request.path, path);
+        assert_eq!(request.query["force_single_group"], replace.to_string());
+        if path == "/agents/group" {
+            assert_eq!(request.query["agents_list"], "001,002");
+            assert_eq!(request.query["group_id"], "second");
+            return Reply::json(200, json!({"error":2,"data":{
+                "affected_items":["001"],"total_affected_items":1,
+                "failed_items":[{"id":["002"],"error":{"code":1701,"message":"missing"}}],"total_failed_items":1
+            }}));
+        }
+        Reply::json(200, batch(json!(["001"]), 1))
+    }).await;
+    let client = server.manager();
+    let agent = AgentId::new("001").unwrap();
+    let targets = AgentTargets::selected([agent.clone(), AgentId::new("002").unwrap()]).unwrap();
+    client.agents().assign_group(&agent, "first").await.unwrap();
+    client
+        .agents()
+        .assign_group_with_mode(&agent, "second", GroupAssignment::Add)
+        .await
+        .unwrap();
+    client
+        .agents()
+        .assign_group_with_mode(&agent, "second", GroupAssignment::ReplaceAll)
+        .await
+        .unwrap();
+    assert!(
+        !client
+            .agents()
+            .assign_group_many(&targets, "second")
+            .await
+            .unwrap()
+            .is_success()
+    );
+    for mode in [GroupAssignment::Add, GroupAssignment::ReplaceAll] {
+        let batch = client
+            .agents()
+            .assign_group_many_with_mode(&targets, "second", mode)
+            .await
+            .unwrap();
+        assert_eq!(
+            batch.affected_items.as_slice(),
+            std::slice::from_ref(&agent)
+        );
+        assert_eq!(batch.failed_items[0].id, [json!("002")]);
+    }
+    assert_eq!(server.requests().len(), 6);
+    let synchronized = client
+        .configuration()
+        .wait_for_synchronization(
+            &agent,
+            WaitOptions::new(Duration::from_secs(1)).interval(Duration::from_millis(1)),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(synchronized, WaitOutcome::Ready(batch) if batch.affected_items[0].synced));
+    assert_eq!(server.requests().len(), 8);
+
+    let manager = AgentId::new("000").unwrap();
+    assert!(
+        client
+            .agents()
+            .assign_group_with_mode(&manager, "second", GroupAssignment::ReplaceAll)
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .agents()
+            .assign_group_many_with_mode(
+                &AgentTargets::one(manager),
+                "second",
+                GroupAssignment::ReplaceAll
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .agents()
+            .assign_group_with_mode(&agent, "../invalid", GroupAssignment::ReplaceAll)
+            .await
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), 8);
 }

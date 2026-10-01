@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["PyYAML==6.0.3", "openapi-schema-validator==0.6.3"]
+# dependencies = ["PyYAML==6.0.3", "openapi-schema-validator==0.6.3", "tree-sitter==0.25.2", "tree-sitter-rust==0.24.0"]
 # ///
 """Check pinned Wazuh contracts, declared typed coverage and shared JSON fixtures."""
 
@@ -9,15 +9,22 @@ import copy
 import hashlib
 import json
 import subprocess
+import sys
+import unittest
 from pathlib import Path
 
 import yaml
 from openapi_schema_validator import OAS30ReadValidator, OAS30WriteValidator
+sys.dont_write_bytecode = True
+
+from api_coverage import validate as validate_coverage
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "ci/contracts.json"
 METHODS = {"get", "put", "post", "delete", "patch", "head", "options"}
 NOTES = {"description", "summary", "example", "examples", "externalDocs", "tags"}
+MAPS = {"properties", "patternProperties", "definitions", "$defs", "responses", "headers", "content", "encoding", "securitySchemes", "links", "callbacks"}
+LITERALS = {"default", "enum", "const", "value", "scopes", "mapping"}
 
 
 def load_spec(location):
@@ -40,22 +47,29 @@ def resolve(spec, reference):
     return value
 
 
-def contract(spec, value, seen=frozenset()):
+def contract(spec, value, seen=frozenset(), context="object"):
+    """Strip annotations on OpenAPI objects, preserving map names and literal data."""
+    if context == "literal":
+        return value
     if isinstance(value, list):
-        return [contract(spec, item, seen) for item in value]
+        return [contract(spec, item, seen, context) for item in value]
     if not isinstance(value, dict):
         return value
+    if context == "map":
+        return {key: contract(spec, item, seen) for key, item in value.items()}
     if "$ref" in value:
         reference = value["$ref"]
         if reference in seen:
             return {"$ref": reference}
-        value = resolve(spec, reference) | {k: v for k, v in value.items() if k != "$ref"}
-        seen = seen | {reference}
-    return {
-        key: contract(spec, item, seen)
-        for key, item in value.items()
-        if key not in NOTES and not key.startswith("x-")
-    }
+        target = resolve(spec, reference) | {k: v for k, v in value.items() if k != "$ref"}
+        return contract(spec, target, seen | {reference})
+    normalized = {}
+    for key, item in value.items():
+        if key in NOTES or key.startswith("x-"):
+            continue
+        child_context = "literal" if key in LITERALS else "map" if key in MAPS or key == "security" else "object"
+        normalized[key] = contract(spec, item, seen, child_context)
+    return normalized
 
 
 def fingerprints(spec):
@@ -71,6 +85,18 @@ def fingerprints(spec):
             encoded = json.dumps(contract(spec, effective), sort_keys=True, separators=(",", ":"), default=str)
             result[f"{method.upper()} {path}"] = hashlib.sha256(encoded.encode()).hexdigest()
     return dict(sorted(result.items()))
+
+
+def operations(spec):
+    result = {}
+    for path, item in spec["paths"].items():
+        for method, operation in item.items():
+            if method in METHODS:
+                parameters = item.get("parameters", []) + operation.get("parameters", [])
+                result[f"{method.upper()} {path}"] = operation | {"parameters": [
+                    resolve(spec, p["$ref"]) if "$ref" in p else p for p in parameters
+                ]}
+    return result
 
 
 def validate_fixtures(spec, manifest):
@@ -118,6 +144,9 @@ def query_value(schema, value):
 
 
 def self_test():
+    tests = unittest.defaultTestLoader.discover(str(ROOT / "ci"), pattern="test_*.py")
+    if not unittest.TextTestRunner(verbosity=1).run(tests).wasSuccessful():
+        raise ValueError("contract checker regression tests failed")
     schema = {"type": "string", "default": "first", "enum": ["first", "second"], "nullable": False}
     spec = {"components": {"schemas": {"Value": schema}}, "paths": {"/fixture": {"get": {"responses": {"200": {"schema": {"$ref": "#/components/schemas/Value"}}}}}}}
     baseline = fingerprints(spec)
@@ -155,16 +184,11 @@ def main():
         manifest["operations"] = actual
     elif actual != manifest["operations"]:
         raise ValueError("contract inventory differs; review before regenerating")
-    for key, evidence in manifest["typed"].items():
-        if key not in actual:
-            raise ValueError(f"typed operation absent from pinned specification: {key}")
-        for field in ["source", "test"]:
-            if not (ROOT / evidence[field]).is_file():
-                raise ValueError(f"missing {field} evidence for {key}")
+    validate_coverage(ROOT, operations(spec), manifest)
     fixtures = validate_fixtures(spec, manifest)
     if args.update:
         MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f'{len(manifest["typed"])}/{len(actual)} manager operations declared typed; {fixtures} fixture bodies/query fields validated')
+    print(f'{len(manifest["typed"])}/{len(actual)} manager operations mapped to Rust methods and offline tests; {fixtures} fixture bodies/query fields validated')
     if args.list_missing:
         for key in sorted(actual.keys() - manifest["typed"].keys()):
             print(key)

@@ -103,6 +103,8 @@ async fn read_raw(manager: &ManagerClient) -> wazuh_rs::Result<Vec<u8>> {
 
 Configuration and content uploads submit complete files. Overwrite is explicit for content files; there is no atomic read-modify-write protection or automatic restart. The SDK preserves outgoing bytes, but the server may normalize stored XML. Validate, activate and check ingestion separately. `WaitOutcome::Ready` means an observation met its completion condition, not that an upgrade succeeded. Inspect task status and batch failures. Scan waits require a baseline captured before dispatch; active-configuration waits compare the complete returned object. Neither proves causality. See [management contracts](docs/compatibility.md).
 
+`assign_group` and `assign_group_many` retain existing memberships. Their `*_with_mode` variants accept `agents::GroupAssignment::Add` or `ReplaceAll`. Replacement removes every previous group, including `default`. Inspect batch failures, then call `configuration().wait_for_synchronization` to observe delivery of the new shared configuration. Assignment does not wait or restart the endpoint.
+
 The optional `tracing` feature records methods, attempts, status, timing and body-failure metadata. It does not log URLs, path identifiers, queries, headers, bodies or credentials. Use a caller-owned tracing span for correlation.
 
 ## Runnable examples
@@ -175,6 +177,6 @@ WAZUH_TEST_AGENT=001 nix develop -c cargo test --test live -- --ignored
 
 The container matrix exercises enrollment, group changes, SCA results, FIM scan results and ingestion, endpoint command execution, seeded searches and SOC workflows. Its observations apply to the pinned Linux environments and stated assertions. Windows/macOS inventory, production RBAC and mappings, cluster behavior, CTI vulnerability detection, automatic agent reloads and large datasets still need validation. The standalone examples compile but are not executed by the matrix.
 
-Remaining typed coverage includes rootcheck, MITRE metadata, additional inventory sources and the rest of the manager administration API. The [contract inventory](ci/contracts.json) declares 88 of 182 manager operations, not complete Wazuh or Elastic parity. Version-changing upgrades and other platforms still need deployed validation. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
+Remaining typed coverage includes rootcheck, MITRE metadata, additional inventory sources and the rest of the manager administration API. The [contract inventory](ci/contracts.json) maps 88 of 182 manager operations to Rust methods and named offline tests. The checker verifies routes and test calls; this measures endpoint breadth, not complete contracts. Version-changing upgrades and other platforms still need deployed validation. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
 
 See [compatibility notes](docs/compatibility.md) for contract decisions. The earlier [endpoint-agent feasibility study](docs/feasibility.md) is retained as historical research; it describes a different implementation from this API client.

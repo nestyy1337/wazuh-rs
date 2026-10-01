@@ -62,6 +62,21 @@ pub struct Registration {
     pub key: SecretString,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GroupAssignment {
+    /// Retain existing memberships and add the selected group.
+    #[default]
+    Add,
+    /// Remove every previous membership, including default, and select one group.
+    ReplaceAll,
+}
+
+impl GroupAssignment {
+    fn force_single_group(self) -> bool {
+        self == Self::ReplaceAll
+    }
+}
+
 pub struct Agents<'a>(pub(crate) &'a ManagerClient);
 
 impl Agents<'_> {
@@ -170,11 +185,26 @@ impl Agents<'_> {
         targets: &AgentTargets,
         group: &str,
     ) -> Result<Batch<AgentId>> {
+        self.assign_group_many_with_mode(targets, group, GroupAssignment::Add)
+            .await
+    }
+
+    /// Changes membership for explicit targets. Inspect batch failures and wait
+    /// for configuration synchronization separately.
+    pub async fn assign_group_many_with_mode(
+        &self,
+        targets: &AgentTargets,
+        group: &str,
+        mode: GroupAssignment,
+    ) -> Result<Batch<AgentId>> {
         segment(group)?;
         let mut query = targets.query()?;
         query.extend([
             ("group_id".into(), group.into()),
-            ("force_single_group".into(), "false".into()),
+            (
+                "force_single_group".into(),
+                mode.force_single_group().to_string(),
+            ),
         ]);
         self.0
             .batch(Method::PUT, &["agents", "group"], &query, None)
@@ -194,13 +224,27 @@ impl Agents<'_> {
             .await
     }
     pub async fn assign_group(&self, agent: &AgentId, group: &str) -> Result<Batch<AgentId>> {
+        self.assign_group_with_mode(agent, group, GroupAssignment::Add)
+            .await
+    }
+
+    /// Changes one endpoint's membership without waiting for synchronization.
+    pub async fn assign_group_with_mode(
+        &self,
+        agent: &AgentId,
+        group: &str,
+        mode: GroupAssignment,
+    ) -> Result<Batch<AgentId>> {
         agent.require_endpoint()?;
         segment(group)?;
         self.0
             .batch(
                 Method::PUT,
                 &["agents", agent.as_str(), "group", group],
-                &[("force_single_group".into(), "false".into())],
+                &[(
+                    "force_single_group".into(),
+                    mode.force_single_group().to_string(),
+                )],
                 None,
             )
             .await

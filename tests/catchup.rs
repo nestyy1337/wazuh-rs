@@ -5,6 +5,7 @@ use tokio::time::{Duration, sleep};
 use wazuh_rs::{
     AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
     ManagerAuth, ManagerClient, Method, Query, SecretString,
+    agents::GroupAssignment,
     content::ContentKind,
     health::Daemon,
     indexer::{AlertQuery, TimeRange},
@@ -101,6 +102,94 @@ impl Fixture {
             options,
             manager_url,
         })
+    }
+
+    async fn groups_synchronized(&self, expected: &[String]) -> Result<()> {
+        eventually(async || {
+            let agents = successful(self.manager.agents().get(&self.agent).await?)?;
+            let mut actual = agents.affected_items[0].group.clone();
+            let mut expected = expected.to_vec();
+            actual.sort();
+            expected.sort();
+            Ok(actual == expected)
+        })
+        .await?;
+        match self
+            .manager
+            .configuration()
+            .wait_for_synchronization(&self.agent, WaitOptions::new(Duration::from_secs(80)))
+            .await?
+        {
+            WaitOutcome::Ready(batch) => {
+                successful(batch)?;
+                Ok(())
+            }
+            outcome => Err(format!("group configuration did not synchronize: {outcome:?}").into()),
+        }
+    }
+
+    async fn group_reassignment(&self) -> Result<()> {
+        let original = successful(self.manager.agents().get(&self.agent).await?)?
+            .affected_items
+            .remove(0)
+            .group;
+        let first_original = original
+            .first()
+            .ok_or("fixture agent has no original groups")?;
+        let first = "catchup-first";
+        let second = "catchup-second";
+        let targets = AgentTargets::one(self.agent.clone());
+        let agents = self.manager.agents();
+        agents.create_group(first).await?;
+        agents.create_group(second).await?;
+        let result = async {
+            for group in [first, second] {
+                let path = format!("/fixtures/{group}.log");
+                tokio::fs::write(self.files.join(format!("{group}.log")), "").await?;
+                self.manager.configuration().replace_group(group, &format!(
+                    "<agent_config><localfile><location>{path}</location><log_format>syslog</log_format></localfile></agent_config>"
+                )).await?;
+            }
+            successful(agents.assign_group(&self.agent, first).await?)?;
+            let mut expected = original.clone();
+            expected.push(first.into());
+            self.groups_synchronized(&expected).await?;
+
+            successful(agents.assign_group_many(&targets, second).await?)?;
+            expected.push(second.into());
+            self.groups_synchronized(&expected).await?;
+
+            successful(agents.assign_group_with_mode(&self.agent, first, GroupAssignment::ReplaceAll).await?)?;
+            self.groups_synchronized(&[first.into()]).await?;
+
+            successful(agents.assign_group_many_with_mode(&targets, second, GroupAssignment::Add).await?)?;
+            self.groups_synchronized(&[first.into(), second.into()]).await?;
+
+            successful(agents.assign_group_many_with_mode(&targets, second, GroupAssignment::ReplaceAll).await?)?;
+            self.groups_synchronized(&[second.into()]).await?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        }.await;
+        let cleanup = async {
+            successful(
+                agents
+                    .assign_group_with_mode(
+                        &self.agent,
+                        first_original,
+                        GroupAssignment::ReplaceAll,
+                    )
+                    .await?,
+            )?;
+            for group in original.iter().skip(1) {
+                successful(agents.assign_group(&self.agent, group).await?)?;
+            }
+            self.groups_synchronized(&original).await?;
+            successful(agents.delete_group(first).await?)?;
+            successful(agents.delete_group(second).await?)?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        }
+        .await;
+        result?;
+        cleanup
     }
 
     async fn security(&self) -> Result<()> {
@@ -515,6 +604,10 @@ async fn native_configuration_content_rbac_and_upgrade_contracts() -> Result<()>
             cases.push(json!({"name":$name,"passed":result.is_ok(),"detail":detail}));
         }};
     }
+    case!(
+        "groups.add_replace_and_checksum_synchronization",
+        fixture.group_reassignment()
+    );
     case!(
         "security.restricted_identity_and_lifecycle",
         fixture.security()
