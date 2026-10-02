@@ -10,14 +10,14 @@ The first implementation targets the Wazuh **4.14.x** manager API, using the **4
 
 | Area | Operations |
 | --- | --- |
-| Agent management | List/filter/page agents, inspect status, register, remove, restart, list/create groups, delete groups, assign/remove single or explicit bulk membership, inspect group/active configuration and synchronization |
-| Endpoint inventory | OS, hardware, packages, processes, ports, network interfaces/addresses, services, users, Windows hotfixes |
+| Agent management | List/filter/page agents, inspect status, register, retrieve enrollment keys, remove, restart, list/create groups, delete groups, add or replace memberships, inspect group/active configuration and synchronization |
+| Endpoint inventory | OS, hardware, packages, processes, ports, network interfaces/addresses/protocols, services, users, groups, browser extensions, Windows hotfixes |
 | Collection health | Endpoint send/buffer counters, logcollector events/drops, manager and per-agent daemon metrics, manager/node status and logs, cluster nodes and synchronization health |
 | File integrity | Query current file records and last scan, request a scan, search indexed change events |
 | Configuration assessment | Policies, scores, checks, failed findings and remediation |
-| Detection | Rules, decoders, logtest with optional session reuse; rule/decoder/CDB file list, read, upload and delete |
-| Configuration | Full manager/shared-group configuration reads and replacement, manager validation and active-setting waits |
-| Upgrades and tasks | Explicit-version upgrade submission, latest results, task lists and receipt-bound completion waits |
+| Detection | Rules, decoders, logtest session reuse and closure; rule/decoder/CDB file list, raw or parsed reads, upload and delete |
+| Configuration | Full manager/shared-group configuration reads and replacement, manager validation, explicit analysisd reload, cluster ruleset synchronization and active-setting waits |
+| Upgrades and tasks | Explicit-version upgrades, custom repositories and manager-local WPK sources, latest results, task lists and receipt-bound completion waits |
 | Manager RBAC | Users, roles, policies, mapping rules, current identity and privilege discovery |
 | Indexer security | Native users, roles, index privileges and role mappings |
 | Rootcheck and ATT&CK | Findings, scan receipts, timestamps and typed MITRE catalog reads |

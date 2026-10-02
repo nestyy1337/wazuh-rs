@@ -29,7 +29,6 @@ async fn tracing_records_failure_metadata_without_request_or_response_secrets() 
     let writer = capture.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::DEBUG)
-        .with_ansi(false)
         .without_time()
         .with_writer(move || writer.clone())
         .finish();

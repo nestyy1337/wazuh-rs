@@ -11,26 +11,26 @@ default = []
 tracing = ["dep:tracing"]
 
 [dependencies]
-async-stream = "0.3"
+async-stream = "0.3.6"
 base64 = "0.22"
 chrono = { version = "0.4.20", default-features = false, features = ["clock", "serde"] }
-futures-core = "0.3"
-futures-util = "0.3"
+futures-core = "0.3.31"
+futures-util = "0.3.31"
 httpdate = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "stream"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror = "2"
-tokio = { version = "1", features = ["sync", "time"] }
-tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
-url = "2"
-zeroize = "1"
+serde = { version = "1.0.103", features = ["derive"] }
+serde_json = "1.0.37"
+thiserror = "2.0.3"
+tokio = { version = "1.28.1", features = ["sync", "time"] }
+tracing = { version = "0.1.37", default-features = false, features = ["std"], optional = true }
+url = "2.4"
+zeroize = "1.7"
 
 [dev-dependencies]
 axum = "0.8"
 rcgen = "0.14"
 tokio-rustls = "0.26"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "fs", "io-util", "test-util"] }
+tokio = { version = "1.28.1", features = ["macros", "rt-multi-thread", "net", "fs", "io-util", "test-util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 [lints.rust]

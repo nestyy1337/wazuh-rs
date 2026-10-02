@@ -574,10 +574,18 @@ impl Fixture {
                                 .is_some_and(|vulnerability| {
                                     vulnerability.id.as_deref() == Some("CVE-2099-0001")
                                         && vulnerability.severity.as_deref() == Some("Critical")
-                                        && vulnerability
-                                            .extra
-                                            .get("scanner")
-                                            .is_some_and(|scanner| scanner["vendor"] == "Wazuh")
+                                        && vulnerability.score.as_ref().is_some_and(|score| {
+                                            score["base"] == 9.8 && score["version"] == "3.1"
+                                        })
+                                        && vulnerability.extra.get("under_evaluation")
+                                            == Some(&json!(false))
+                                        && vulnerability.extra.get("scanner").is_some_and(
+                                            |scanner| {
+                                                scanner["vendor"] == "Wazuh"
+                                                    && scanner["source"]
+                                                        == "Canonical Security Tracker"
+                                            },
+                                        )
                                 })
                     })),
                 Err(Error::Http {
