@@ -8,7 +8,7 @@ use wazuh_rs::{
     agents::GroupAssignment,
     content::ContentKind,
     health::Daemon,
-    indexer::{AlertQuery, InventoryKind, InventoryQuery, TimeRange, VulnerabilityQuery},
+    indexer::{AlertQuery, CveId, InventoryKind, InventoryQuery, TimeRange, VulnerabilityQuery},
     indexer_security::{IndexPermission, RoleDefinition, RoleMappingDefinition, UserDefinition},
     poll::{WaitOptions, WaitOutcome},
     security::{Effect, PolicyDefinition},
@@ -384,6 +384,7 @@ impl Fixture {
                 &self.indexer_url,
                 IndexerAuth::basic(user, password.expose_secret()),
             )
+            .vulnerability_indices("wazuh-rs-fixture-vulnerabilities")
             .connection(self.options.clone())
             .build()?;
             eventually(async || {
@@ -414,7 +415,7 @@ impl Fixture {
                     .await,
                 Err(Error::Http { status: 403, .. })
             ) {
-                return Err("alert-only indexer identity can read vulnerabilities".into());
+                return Err("existing vulnerability fixture index was not denied".into());
             }
             if !matches!(
                 restricted.security().users().await,
@@ -504,6 +505,101 @@ impl Fixture {
             "native dpkg inventory: agent={}, version={expected}",
             self.agent
         );
+        Ok(())
+    }
+
+    async fn native_vulnerability_feed(&self) -> Result<()> {
+        for (name, version) in [("wazuh-rs-vulnerable", "1.0.0"), ("wazuh-rs-safe", "3.0.0")] {
+            let collected = successful(
+                self.manager
+                    .inventory()
+                    .packages(&self.agent, &Query::new().filter("name", name))
+                    .await?,
+            )?;
+            if collected.affected_items.len() != 1
+                || collected.affected_items[0].version.as_deref() != Some(version)
+            {
+                return Err(
+                    format!("native scanner package was not collected: {name}/{version}").into(),
+                );
+            }
+            let state = self
+                .indexer
+                .search_inventory(
+                    &InventoryQuery::new(InventoryKind::Packages)
+                        .agent(&self.agent)
+                        .name(name),
+                )
+                .await?;
+            if !state.is_complete()
+                || !state.hits.hits.iter().any(|hit| {
+                    hit.source
+                        .package
+                        .as_ref()
+                        .and_then(|package| package.version.as_deref())
+                        == Some(version)
+                })
+            {
+                return Err(
+                    format!("native scanner package was not indexed: {name}/{version}").into(),
+                );
+            }
+        }
+        let cve = CveId::new("CVE-2099-0001")?;
+        let positive = VulnerabilityQuery::new()
+            .agent(&self.agent)
+            .cve(&cve)
+            .package("wazuh-rs-vulnerable");
+        eventually(
+            async || match self.indexer.search_vulnerabilities(&positive).await {
+                Ok(response) => Ok(response.is_complete()
+                    && response.hits.hits.iter().any(|hit| {
+                        hit.index.starts_with("wazuh-states-vulnerabilities-")
+                            && hit
+                                .source
+                                .agent
+                                .as_ref()
+                                .and_then(|agent| agent.id.as_ref())
+                                == Some(&self.agent)
+                            && hit
+                                .source
+                                .package
+                                .as_ref()
+                                .and_then(|package| package.version.as_deref())
+                                == Some("1.0.0")
+                            && hit
+                                .source
+                                .vulnerability
+                                .as_ref()
+                                .is_some_and(|vulnerability| {
+                                    vulnerability.id.as_deref() == Some("CVE-2099-0001")
+                                        && vulnerability.severity.as_deref() == Some("Critical")
+                                        && vulnerability
+                                            .extra
+                                            .get("scanner")
+                                            .is_some_and(|scanner| scanner["vendor"] == "Wazuh")
+                                })
+                    })),
+                Err(Error::Http {
+                    status: 404, body, ..
+                }) if body["error"]["type"] == "index_not_found_exception" => Ok(false),
+                Err(error) => Err(error.into()),
+            },
+        )
+        .await?;
+        let negative = self
+            .indexer
+            .search_vulnerabilities(
+                &VulnerabilityQuery::new()
+                    .agent(&self.agent)
+                    .cve(&cve)
+                    .package("wazuh-rs-safe"),
+            )
+            .await?;
+        if !negative.is_complete() || negative.hits.total.value() != 0 {
+            return Err("safe version produced a native vulnerability".into());
+        }
+        println!("native synthetic vulnerability feed: CVE-2099-0001, affected 1.0.0, safe 3.0.0");
         Ok(())
     }
 
@@ -688,6 +784,35 @@ impl Fixture {
         if allowed.alert != Some(false) {
             return Err(format!("CDB allowlist did not suppress: {:?}", allowed.output).into());
         }
+        let cdb = successful(
+            self.manager
+                .content(ContentKind::Lists)
+                .read_cdb("wazuh-rs-catchup")
+                .await?,
+        )?;
+        if cdb
+            .affected_items
+            .first()
+            .and_then(|entries| entries.get("allowed"))
+            .map(String::as_str)
+            != Some("")
+        {
+            return Err("parsed CDB allowlist mismatch".into());
+        }
+        for result in [&blocked, &allowed] {
+            let token = result
+                .token
+                .as_ref()
+                .ok_or("logtest session token missing")?;
+            let closed = self
+                .manager
+                .detection()
+                .close_logtest_session(token)
+                .await?;
+            if closed.codemsg != 0 {
+                return Err("logtest session close failed".into());
+            }
+        }
         let start = Utc::now();
         tokio::fs::write(self.files.join("catchup.log"), "wazuh-rs-catchup blocked\n").await?;
         eventually(async || {
@@ -795,6 +920,10 @@ async fn native_configuration_content_rbac_and_upgrade_contracts() -> Result<()>
     case!(
         "ingestion.native_indexed_inventory",
         fixture.native_inventory()
+    );
+    case!(
+        "ingestion.native_indexed_vulnerability_feed",
+        fixture.native_vulnerability_feed()
     );
     case!(
         "upgrades.same_version_rejection_and_task_reads",

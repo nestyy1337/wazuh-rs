@@ -1,7 +1,7 @@
 use crate::{
     Error, Result, SecretString,
     error::{Delivery, retry_after},
-    http::{HttpResponse, Operation, RequestBody, RequestOptions},
+    http::{HttpResponse, Operation, RequestBody, RequestOptions, ResponseEvent, next_id},
     types::segment,
 };
 use reqwest::{
@@ -225,6 +225,7 @@ impl Transport {
     ) -> Result<HttpResponse> {
         self.validate(path, query, body)?;
         let url = self.url(path, query)?;
+        let operation_name = operation_name(path);
         let retries = if replay_safe {
             self.options.read_retries
         } else {
@@ -270,6 +271,7 @@ impl Transport {
             }
             #[cfg(feature = "tracing")]
             let started = std::time::Instant::now();
+            let request_id = next_id();
             let response = operation
                 .run(
                     async { request.send().await.map_err(Error::transport) },
@@ -277,7 +279,7 @@ impl Transport {
                 )
                 .await;
             #[cfg(feature = "tracing")]
-            tracing::debug!(target: "wazuh_rs", method = method.as_str(), attempt, status = response.as_ref().ok().map(|r| r.status().as_u16()), elapsed_ms = started.elapsed().as_millis() as u64, failed = response.is_err(), "HTTP attempt");
+            tracing::debug!(target: "wazuh_rs", operation = operation_name, operation_id = operation.id, request_id, method = method.as_str(), attempt, status = response.as_ref().ok().map(|r| r.status().as_u16()), elapsed_ms = started.elapsed().as_millis() as u64, failed = response.is_err(), "HTTP attempt");
             let response = match response {
                 Ok(response) => response,
                 Err(Error::Transport { source, .. })
@@ -303,6 +305,19 @@ impl Transport {
             } else {
                 Duration::from_millis(100 * (1 << attempt))
             };
+            if let Some(observer) = &request_options.response_observer {
+                observer(ResponseEvent {
+                    operation_id: operation.id,
+                    request_id,
+                    operation: operation_name,
+                    method: method.clone(),
+                    attempt,
+                    response: crate::error::ResponseMetadata {
+                        status: response.status(),
+                        headers: response.headers().clone(),
+                    },
+                });
+            }
             if attempt < retries
                 && matches!(response.status().as_u16(), 429 | 502 | 503 | 504)
                 && delay <= Duration::from_secs(5)
@@ -325,6 +340,8 @@ impl Transport {
                 _permit: permit,
                 limit: self.options.max_response_bytes,
                 operation,
+                request_id,
+                operation_name,
             });
         }
         unreachable!("the final attempt always returns")
@@ -368,5 +385,179 @@ impl JsonResponse {
 
     pub fn decode<T: serde::de::DeserializeOwned>(self) -> Result<T> {
         serde_json::from_value(self.value).map_err(|error| Error::decode(error, self.metadata))
+    }
+}
+
+fn operation_name(path: &[&str]) -> &'static str {
+    match path {
+        ["_plugins", "_security", "api", "account"] => "/_plugins/_security/api/account",
+        ["_plugins", "_security", "api", "internalusers"] => {
+            "/_plugins/_security/api/internalusers"
+        }
+        ["_plugins", "_security", "api", "internalusers", _] => {
+            "/_plugins/_security/api/internalusers/{name}"
+        }
+        ["_plugins", "_security", "api", "roles"] => "/_plugins/_security/api/roles",
+        ["_plugins", "_security", "api", "roles", _] => "/_plugins/_security/api/roles/{name}",
+        ["_plugins", "_security", "api", "rolesmapping"] => "/_plugins/_security/api/rolesmapping",
+        ["_plugins", "_security", "api", "rolesmapping", _] => {
+            "/_plugins/_security/api/rolesmapping/{name}"
+        }
+        ["security", "user", "authenticate", "run_as"] => "/security/user/authenticate/run_as",
+        ["security", "users", "me", "policies"] => "/security/users/me/policies",
+        ["agents", "group", _, "restart"] => "/agents/group/{group_id}/restart",
+        ["agents", "insert", "quick"] => "/agents/insert/quick",
+        ["agents", "node", _, "restart"] => "/agents/node/{node_id}/restart",
+        ["agents", "stats", "distinct"] => "/agents/stats/distinct",
+        ["agents", "summary", "os"] => "/agents/summary/os",
+        ["agents", "summary", "status"] => "/agents/summary/status",
+        ["agents", _, "daemons", "stats"] => "/agents/{agent_id}/daemons/stats",
+        ["agents", _, "group", "is_sync"] => "/agents/{agent_id}/group/is_sync",
+        ["cluster", "analysisd", "reload"] => "/cluster/analysisd/reload",
+        ["cluster", "api", "config"] => "/cluster/api/config",
+        ["cluster", "configuration", "validation"] => "/cluster/configuration/validation",
+        ["cluster", "local", "config"] => "/cluster/local/config",
+        ["cluster", "local", "info"] => "/cluster/local/info",
+        ["cluster", "ruleset", "synchronization"] => "/cluster/ruleset/synchronization",
+        ["cluster", _, "daemons", "stats"] => "/cluster/{node_id}/daemons/stats",
+        ["cluster", _, "logs", "summary"] => "/cluster/{node_id}/logs/summary",
+        ["cluster", _, "stats", "analysisd"] => "/cluster/{node_id}/stats/analysisd",
+        ["cluster", _, "stats", "hourly"] => "/cluster/{node_id}/stats/hourly",
+        ["cluster", _, "stats", "remoted"] => "/cluster/{node_id}/stats/remoted",
+        ["cluster", _, "stats", "weekly"] => "/cluster/{node_id}/stats/weekly",
+        ["experimental", "ciscat", "results"] => "/experimental/ciscat/results",
+        ["experimental", "syscollector", "hardware"] => "/experimental/syscollector/hardware",
+        ["experimental", "syscollector", "hotfixes"] => "/experimental/syscollector/hotfixes",
+        ["experimental", "syscollector", "netaddr"] => "/experimental/syscollector/netaddr",
+        ["experimental", "syscollector", "netiface"] => "/experimental/syscollector/netiface",
+        ["experimental", "syscollector", "netproto"] => "/experimental/syscollector/netproto",
+        ["experimental", "syscollector", "os"] => "/experimental/syscollector/os",
+        ["experimental", "syscollector", "packages"] => "/experimental/syscollector/packages",
+        ["experimental", "syscollector", "ports"] => "/experimental/syscollector/ports",
+        ["experimental", "syscollector", "processes"] => "/experimental/syscollector/processes",
+        ["manager", "analysisd", "reload"] => "/manager/analysisd/reload",
+        ["manager", "api", "config"] => "/manager/api/config",
+        ["manager", "configuration", "validation"] => "/manager/configuration/validation",
+        ["manager", "daemons", "stats"] => "/manager/daemons/stats",
+        ["manager", "logs", "summary"] => "/manager/logs/summary",
+        ["manager", "stats", "analysisd"] => "/manager/stats/analysisd",
+        ["manager", "stats", "hourly"] => "/manager/stats/hourly",
+        ["manager", "stats", "remoted"] => "/manager/stats/remoted",
+        ["manager", "stats", "weekly"] => "/manager/stats/weekly",
+        ["manager", "version", "check"] => "/manager/version/check",
+        ["security", "roles", _, "policies"] => "/security/roles/{role_id}/policies",
+        ["security", "roles", _, "rules"] => "/security/roles/{role_id}/rules",
+        ["security", "user", "authenticate"] => "/security/user/authenticate",
+        ["security", "user", "revoke"] => "/security/user/revoke",
+        ["security", "users", "me"] => "/security/users/me",
+        ["security", "users", _, "roles"] => "/security/users/{user_id}/roles",
+        ["security", "users", _, "run_as"] => "/security/users/{user_id}/run_as",
+        ["_search", "scroll"] => "/_search/scroll",
+        ["agents", "group"] => "/agents/group",
+        ["agents", "insert"] => "/agents/insert",
+        ["agents", "no_group"] => "/agents/no_group",
+        ["agents", "outdated"] => "/agents/outdated",
+        ["agents", "reconnect"] => "/agents/reconnect",
+        ["agents", "restart"] => "/agents/restart",
+        ["agents", "summary"] => "/agents/summary",
+        ["agents", "uninstall"] => "/agents/uninstall",
+        ["agents", "upgrade"] => "/agents/upgrade",
+        ["agents", "upgrade_custom"] => "/agents/upgrade_custom",
+        ["agents", "upgrade_result"] => "/agents/upgrade_result",
+        ["agents", _, "config", _, _] => "/agents/{agent_id}/config/{component}/{configuration}",
+        ["agents", _, "group"] => "/agents/{agent_id}/group",
+        ["agents", _, "group", _] => "/agents/{agent_id}/group/{group_id}",
+        ["agents", _, "key"] => "/agents/{agent_id}/key",
+        ["agents", _, "restart"] => "/agents/{agent_id}/restart",
+        ["agents", _, "stats", _] => "/agents/{agent_id}/stats/{component}",
+        ["ciscat", _, "results"] => "/ciscat/{agent_id}/results",
+        ["cluster", "healthcheck"] => "/cluster/healthcheck",
+        ["cluster", "nodes"] => "/cluster/nodes",
+        ["cluster", "restart"] => "/cluster/restart",
+        ["cluster", "status"] => "/cluster/status",
+        ["cluster", _, "configuration"] => "/cluster/{node_id}/configuration",
+        ["cluster", _, "configuration", _, _] => {
+            "/cluster/{node_id}/configuration/{component}/{configuration}"
+        }
+        ["cluster", _, "info"] => "/cluster/{node_id}/info",
+        ["cluster", _, "logs"] => "/cluster/{node_id}/logs",
+        ["cluster", _, "stats"] => "/cluster/{node_id}/stats",
+        ["cluster", _, "status"] => "/cluster/{node_id}/status",
+        ["decoders", "files"] => "/decoders/files",
+        ["decoders", "files", _] => "/decoders/files/{filename}",
+        ["decoders", "parents"] => "/decoders/parents",
+        ["experimental", "rootcheck"] => "/experimental/rootcheck",
+        ["experimental", "syscheck"] => "/experimental/syscheck",
+        ["groups", _, "agents"] => "/groups/{group_id}/agents",
+        ["groups", _, "configuration"] => "/groups/{group_id}/configuration",
+        ["groups", _, "files"] => "/groups/{group_id}/files",
+        ["groups", _, "files", _] => "/groups/{group_id}/files/{file_name}",
+        ["lists", "files"] => "/lists/files",
+        ["lists", "files", _] => "/lists/files/{filename}",
+        ["logtest", "sessions", _] => "/logtest/sessions/{token}",
+        ["manager", "configuration"] => "/manager/configuration",
+        ["manager", "configuration", _, _] => "/manager/configuration/{component}/{configuration}",
+        ["manager", "info"] => "/manager/info",
+        ["manager", "logs"] => "/manager/logs",
+        ["manager", "restart"] => "/manager/restart",
+        ["manager", "stats"] => "/manager/stats",
+        ["manager", "status"] => "/manager/status",
+        ["mitre", "groups"] => "/mitre/groups",
+        ["mitre", "metadata"] => "/mitre/metadata",
+        ["mitre", "mitigations"] => "/mitre/mitigations",
+        ["mitre", "references"] => "/mitre/references",
+        ["mitre", "software"] => "/mitre/software",
+        ["mitre", "tactics"] => "/mitre/tactics",
+        ["mitre", "techniques"] => "/mitre/techniques",
+        ["overview", "agents"] => "/overview/agents",
+        ["rootcheck", _, "last_scan"] => "/rootcheck/{agent_id}/last_scan",
+        ["rules", "files"] => "/rules/files",
+        ["rules", "files", _] => "/rules/files/{filename}",
+        ["rules", "groups"] => "/rules/groups",
+        ["rules", "requirement", _] => "/rules/requirement/{requirement}",
+        ["sca", _, "checks", _] => "/sca/{agent_id}/checks/{policy_id}",
+        ["security", "actions"] => "/security/actions",
+        ["security", "config"] => "/security/config",
+        ["security", "policies"] => "/security/policies",
+        ["security", "policies", _] => "/security/policies/{policy_id}",
+        ["security", "resources"] => "/security/resources",
+        ["security", "roles"] => "/security/roles",
+        ["security", "roles", _] => "/security/roles/{role_id}",
+        ["security", "rules"] => "/security/rules",
+        ["security", "rules", _] => "/security/rules/{rule_id}",
+        ["security", "users"] => "/security/users",
+        ["security", "users", _] => "/security/users/{user_id}",
+        ["syscheck", _, "last_scan"] => "/syscheck/{agent_id}/last_scan",
+        ["syscollector", _, "browser_extensions"] => "/syscollector/{agent_id}/browser_extensions",
+        ["syscollector", _, "groups"] => "/syscollector/{agent_id}/groups",
+        ["syscollector", _, "hardware"] => "/syscollector/{agent_id}/hardware",
+        ["syscollector", _, "hotfixes"] => "/syscollector/{agent_id}/hotfixes",
+        ["syscollector", _, "netaddr"] => "/syscollector/{agent_id}/netaddr",
+        ["syscollector", _, "netiface"] => "/syscollector/{agent_id}/netiface",
+        ["syscollector", _, "netproto"] => "/syscollector/{agent_id}/netproto",
+        ["syscollector", _, "os"] => "/syscollector/{agent_id}/os",
+        ["syscollector", _, "packages"] => "/syscollector/{agent_id}/packages",
+        ["syscollector", _, "ports"] => "/syscollector/{agent_id}/ports",
+        ["syscollector", _, "processes"] => "/syscollector/{agent_id}/processes",
+        ["syscollector", _, "services"] => "/syscollector/{agent_id}/services",
+        ["syscollector", _, "users"] => "/syscollector/{agent_id}/users",
+        ["tasks", "status"] => "/tasks/status",
+        [_, "_search", "scroll"] => "/{index}/_search/scroll",
+        [] => "/",
+        ["active-response"] => "/active-response",
+        ["agents"] => "/agents",
+        ["decoders"] => "/decoders",
+        ["events"] => "/events",
+        ["groups"] => "/groups",
+        ["lists"] => "/lists",
+        ["logtest"] => "/logtest",
+        ["rootcheck"] => "/rootcheck",
+        ["rootcheck", _] => "/rootcheck/{agent_id}",
+        ["rules"] => "/rules",
+        ["sca", _] => "/sca/{agent_id}",
+        ["syscheck"] => "/syscheck",
+        ["syscheck", _] => "/syscheck/{agent_id}",
+        [_, "_search"] => "/{index}/_search",
+        _ => "raw",
     }
 }

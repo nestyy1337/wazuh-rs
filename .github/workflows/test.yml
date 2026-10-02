@@ -5,6 +5,8 @@ on:
     paths: ['src/**', 'tests/**', 'ci/**', '!ci/baseline.json', 'Cargo.*', 'flake.*', '.github/workflows/**']
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
 permissions:
   contents: read
 concurrency:
@@ -39,7 +41,41 @@ jobs:
       - name: Verify declared Rust minimum
         run: |
           rustup toolchain install 1.88.0 --profile minimal
-          nix develop -c rustup run 1.88.0 cargo test --locked --all-targets
+          nix develop -c rustup run 1.88.0 cargo test --locked --all-targets --all-features
+  dependencies:
+    name: Dependencies (${{ matrix.resolution }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        resolution: [updated, direct-minimal]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - name: Resolve dependencies
+        env:
+          RESOLUTION: ${{ matrix.resolution }}
+        run: |
+          if [[ "$RESOLUTION" == direct-minimal ]]; then
+            rustup toolchain install nightly --profile minimal
+            nix develop -c rustup run nightly cargo update -Z direct-minimal-versions
+          else
+            nix develop -c cargo update
+          fi
+      - run: nix develop -c cargo test --locked --all-targets --all-features
+  client-platforms:
+    name: Client (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-2022]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked --all-targets --all-features
   compatibility:
     name: Wazuh ${{ matrix.version }} (${{ matrix.policy }})
     needs: matrix
@@ -68,7 +104,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
   report:
-    needs: [checks, compatibility]
+    needs: [checks, dependencies, client-platforms, compatibility]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

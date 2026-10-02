@@ -75,6 +75,12 @@ CI retains local HTTP/TLS tests and adds formatting, Clippy, dependency audit, s
 
 ## Result and regression policy
 
+The current required fixture enables native indexer collection and imports the checked-in synthetic vulnerability feed. Two harmless dpkg package records exercise affected version 1.0.0 and safe version 3.0.0 for `CVE-2099-0001`, an artificial identifier used only by this fixture. Native cases compare manager-collected package versions with default inventory-index queries, then inspect the scanner-produced vulnerability document and absence of the safe version. These tests do not write the asserted native documents directly and do not validate the public CTI service. Feed SHA256 is pinned in `ci/matrix.json` and retained in every environment report. Its global maps follow the [pinned upstream reduced feed](https://github.com/wazuh/wazuh/blob/v4.14.8/src/wazuh_modules/vulnerability_scanner/testtool/scanner/vd_reduced_feed.json); the CVE record is synthetic.
+
+The native security workflow uses a real ingested alert for the allowed read and an existing fixture vulnerability index for the denied read. A missing wildcard index cannot establish denial. Content activation uses typed analysisd reload and checks unchanged daemon startup time, CDB-dependent logtest behavior and ingested alerts. Cluster-disabled synchronization remains an error; per-node partial cluster responses are covered offline. This single-node fixture does not validate worker synchronization or activation.
+
+Cleanup removes and then checks project containers, volumes and networks. Cleanup failure changes the fixture exit status and the JSON report; the report gate rejects it. CI additionally runs weekly, tests updated and direct-minimal dependency resolution, exercises all features on the declared MSRV, and runs native client tests on macOS and Windows. Those platform tests cover the client transport and models, not Wazuh agents on those systems.
+
 - `passed`: the case's assertions ran successfully.
 - `failed`: an operation or assertion failed after setup.
 - `unavailable`: a specifically declared historical endpoint returned HTTP 404. This capability is not counted as working.

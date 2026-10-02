@@ -80,6 +80,13 @@ impl GroupAssignment {
 pub struct Agents<'a>(pub(crate) &'a ManagerClient);
 
 impl Agents<'_> {
+    /// Retrieves the existing enrollment secret. Debug output redacts the key.
+    pub async fn enrollment_key(&self, agent: &AgentId) -> Result<Batch<Registration>> {
+        agent.require_endpoint()?;
+        self.0
+            .batch(Method::GET, &["agents", agent.as_str(), "key"], &[], None)
+            .await
+    }
     pub async fn list(&self, query: &Query) -> Result<Batch<Agent>> {
         self.0
             .batch(Method::GET, &["agents"], &query.params()?, None)

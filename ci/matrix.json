@@ -1,5 +1,5 @@
 {
-  "suite_revision": 1,
+  "suite_revision": 2,
   "platform": "linux/amd64",
   "catchup_cases": [
     "groups.add_replace_and_checksum_synchronization",
@@ -7,28 +7,51 @@
     "security.indexer_restricted_identity_and_lifecycle",
     "ingestion.native_indexed_inventory",
     "upgrades.same_version_rejection_and_task_reads",
-    "content.configuration_activation_ingestion_and_cdb"
+    "content.configuration_activation_ingestion_and_cdb",
+    "ingestion.native_indexed_vulnerability_feed"
   ],
   "cases": [
-    "agents.read_and_pagination", "agents.registration_and_removal", "groups.lifecycle_and_configuration",
-    "agents.active_configuration", "inventory.os_hardware", "inventory.packages", "inventory.processes",
-    "inventory.network", "inventory.users", "inventory.services", "sca.known_pass_and_failure",
-    "fim.scan_and_changed_hash", "detection.rules_decoders_logtest", "response.dispatch_and_execution",
-    "indexer.seeded_alert_queries_and_scroll", "indexer.seeded_vulnerability_queries", "soc.triage_and_hunt",
-    "ingestion.fim_alert", "agents.restart_dispatch",
-    "health.agent_collection", "health.manager", "health.cluster_status",
-    "indexer.inventory_packages", "indexer.inventory_processes", "indexer.inventory_services",
-    "indexer.inventory_users", "indexer.inventory_browser_extensions", "indexer.aggregations_and_timeline"
+    "agents.read_and_pagination",
+    "agents.registration_and_removal",
+    "groups.lifecycle_and_configuration",
+    "agents.active_configuration",
+    "inventory.os_hardware",
+    "inventory.packages",
+    "inventory.processes",
+    "inventory.network",
+    "inventory.users",
+    "inventory.services",
+    "sca.known_pass_and_failure",
+    "fim.scan_and_changed_hash",
+    "detection.rules_decoders_logtest",
+    "response.dispatch_and_execution",
+    "indexer.seeded_alert_queries_and_scroll",
+    "indexer.seeded_vulnerability_queries",
+    "soc.triage_and_hunt",
+    "ingestion.fim_alert",
+    "agents.restart_dispatch",
+    "health.agent_collection",
+    "health.manager",
+    "health.cluster_status",
+    "indexer.inventory_packages",
+    "indexer.inventory_processes",
+    "indexer.inventory_services",
+    "indexer.inventory_users",
+    "indexer.inventory_browser_extensions",
+    "indexer.aggregations_and_timeline"
   ],
   "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
   "fixture_dependencies": {
     "ubuntu_snapshot": "20260901T000000Z",
     "ca_package": "https://snapshot.ubuntu.com/ubuntu/20260901T000000Z/pool/main/c/ca-certificates/ca-certificates_20260601~22.04.1_all.deb",
-    "ca_sha256": "6e8cdcc8c86103acd4fc14649eac62ff2037108389074a7b167567af33c32245"
+    "ca_sha256": "6e8cdcc8c86103acd4fc14649eac62ff2037108389074a7b167567af33c32245",
+    "vulnerability_feed_sha256": "7431622798ab2937aefd7209d2595658f34e53833e300049a5be8e14c16fb5cf"
   },
   "include": [
     {
-      "version": "4.10.5", "policy": "observe", "extended_inventory": false,
+      "version": "4.10.5",
+      "policy": "observe",
+      "extended_inventory": false,
       "manager": "wazuh/wazuh-manager:4.10.5@sha256:cbcd285690c9105148bed5f888f615dda1a7c3f5bb1752d97e8f70de51c9a702",
       "indexer": "wazuh/wazuh-indexer:4.10.5@sha256:dc8961822b6b0f64b22c62cb5541532353325662043e83c531fc45134b6c5868",
       "docker_source": "af384c9461cb2f3ab1aae3d5bfa2e9275d66554c",
@@ -36,7 +59,9 @@
       "agent_sha256": "47e418c505280da0aaf9c67be6d1c775e63ad64744e7eea96575f7c76e1dcfe5"
     },
     {
-      "version": "4.11.2", "policy": "observe", "extended_inventory": false,
+      "version": "4.11.2",
+      "policy": "observe",
+      "extended_inventory": false,
       "manager": "wazuh/wazuh-manager:4.11.2@sha256:d4becaac12c791703a8dd99463aa1b484222d01f4f9dc58dfdac1040c0f69845",
       "indexer": "wazuh/wazuh-indexer:4.11.2@sha256:f2ab22b5330eec80e8cdfc6402384d58d507619b692d834eda9b7ddc9abdc99a",
       "docker_source": "d306f942f7cf74fcc90801bf812d594eb9bb5abe",
@@ -44,7 +69,9 @@
       "agent_sha256": "d41c0ec278673721db4f0207e435c95c25455c65725aa3739672adb99890caa8"
     },
     {
-      "version": "4.12.0", "policy": "observe", "extended_inventory": false,
+      "version": "4.12.0",
+      "policy": "observe",
+      "extended_inventory": false,
       "manager": "wazuh/wazuh-manager:4.12.0@sha256:dea2fa1e6d5062147b6a85b241f5f501c5f1ba4b817d12bda06f7870a89ad561",
       "indexer": "wazuh/wazuh-indexer:4.12.0@sha256:3691b3b27658695aad0c6879b412a001caf233ebbc1a5ba15647053aa03a2299",
       "docker_source": "0f15acb78377a9b240ebd12e1b46910eb54055b6",
@@ -52,7 +79,9 @@
       "agent_sha256": "41d4ee308aac97c9d0873e8a455b944da1849d611ce3784ab71d5a3981614685"
     },
     {
-      "version": "4.13.1", "policy": "observe", "extended_inventory": false,
+      "version": "4.13.1",
+      "policy": "observe",
+      "extended_inventory": false,
       "manager": "wazuh/wazuh-manager:4.13.1@sha256:c14555ff9422b55a36c5e13ecedd84146ba1f583ef1bd78f8528acad9541d169",
       "indexer": "wazuh/wazuh-indexer:4.13.1@sha256:31bd225efed96c85f80953671b7e9514110e8d4376bb4e46dcb9ec6eb12a30b4",
       "docker_source": "7a3dce50146791ab4302f26774f4cf913f8b0a20",
@@ -60,7 +89,9 @@
       "agent_sha256": "7a56b53dc154be7e17f6ec800142454c7c5c0606e69a3d6096fa560cd8e45ba3"
     },
     {
-      "version": "4.14.8", "policy": "required", "extended_inventory": true,
+      "version": "4.14.8",
+      "policy": "required",
+      "extended_inventory": true,
       "manager": "wazuh/wazuh-manager:4.14.8@sha256:6b53d4cc5c013b08157471d11f7a7c2c45f9e8238f3958e3b2f04ec1773ecbd4",
       "indexer": "wazuh/wazuh-indexer:4.14.8@sha256:929179d223dc44e40c2e5c8bdbd1df19c6f68ab8f4ac255dfce98d92ee831a17",
       "docker_source": "5f5951b795578cb0844f4601b66df890860c20f3",

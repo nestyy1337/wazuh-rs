@@ -91,6 +91,8 @@ pub enum Error {
         body: serde_json::Value,
         body_truncated: bool,
         body_incomplete: bool,
+        #[source]
+        body_error: Option<Box<Error>>,
     },
     #[error("Wazuh API returned error {code}")]
     Api {

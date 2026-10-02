@@ -11,7 +11,15 @@ use reqwest::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::{fmt, future::Future, time::Duration};
+use std::{
+    fmt,
+    future::Future,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 
 /// Borrowed request content. JSON and file bytes use the same authentication.
@@ -51,9 +59,49 @@ pub struct RequestOptions {
     pub(crate) request_timeout: Option<Duration>,
     operation_timeout: Option<Duration>,
     deadline: Option<Instant>,
+    pub(crate) response_observer: Option<Arc<dyn Fn(ResponseEvent) + Send + Sync>>,
+}
+
+/// Headers for one HTTP attempt, including successful named typed calls.
+/// Authentication and retries emit their own events with the same operation ID.
+#[derive(Clone)]
+pub struct ResponseEvent {
+    pub operation_id: u64,
+    pub request_id: u64,
+    pub operation: &'static str,
+    pub method: reqwest::Method,
+    pub attempt: usize,
+    pub response: ResponseMetadata,
+}
+
+impl fmt::Debug for ResponseEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResponseEvent")
+            .field("operation_id", &self.operation_id)
+            .field("request_id", &self.request_id)
+            .field("operation", &self.operation)
+            .field("method", &self.method)
+            .field("attempt", &self.attempt)
+            .field("status", &self.response.status)
+            .finish_non_exhaustive()
+    }
+}
+
+pub(crate) fn next_id() -> u64 {
+    static IDS: AtomicU64 = AtomicU64::new(1);
+    IDS.fetch_add(1, Ordering::Relaxed)
 }
 
 impl RequestOptions {
+    /// Invoked when headers arrive, before retry or body decoding. The observer
+    /// should return promptly and must not panic. Retention is caller-controlled.
+    pub fn observe_responses(
+        mut self,
+        observer: impl Fn(ResponseEvent) + Send + Sync + 'static,
+    ) -> Self {
+        self.response_observer = Some(Arc::new(observer));
+        self
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -118,6 +166,7 @@ impl RequestOptions {
             })
             .transpose()?;
         Ok(Operation {
+            id: next_id(),
             deadline: match (relative, self.deadline) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -138,6 +187,7 @@ impl fmt::Debug for RequestOptions {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Operation {
+    pub(crate) id: u64,
     pub(crate) deadline: Option<Instant>,
 }
 
@@ -170,6 +220,8 @@ pub struct HttpResponse {
     pub(crate) _permit: OwnedSemaphorePermit,
     pub(crate) limit: usize,
     pub(crate) operation: Operation,
+    pub(crate) request_id: u64,
+    pub(crate) operation_name: &'static str,
 }
 
 impl fmt::Debug for HttpResponse {
@@ -181,6 +233,18 @@ impl fmt::Debug for HttpResponse {
 }
 
 impl HttpResponse {
+    pub fn request_id(&self) -> u64 {
+        self.request_id
+    }
+
+    pub fn operation_id(&self) -> u64 {
+        self.operation.id
+    }
+
+    pub fn operation_name(&self) -> &'static str {
+        self.operation_name
+    }
+
     pub fn status(&self) -> StatusCode {
         self.inner.status()
     }
@@ -225,7 +289,7 @@ impl HttpResponse {
             });
         #[cfg(feature = "tracing")]
         if result.is_err() {
-            tracing::debug!(target: "wazuh_rs", status = self.status().as_u16(), bytes = received, "response body interrupted");
+            tracing::debug!(target: "wazuh_rs", operation = self.operation_name, operation_id = self.operation.id, request_id = self.request_id, status = self.status().as_u16(), bytes = received, "response body interrupted");
         }
         result
     }
@@ -236,6 +300,7 @@ impl HttpResponse {
         let mut bytes = Vec::new();
         let mut body_truncated = false;
         let mut body_incomplete = false;
+        let mut body_error = None;
         loop {
             match self.chunk(bytes.len()).await {
                 Ok(Some(chunk)) => {
@@ -247,8 +312,9 @@ impl HttpResponse {
                     }
                 }
                 Ok(None) => break,
-                Err(_) => {
+                Err(error) => {
                     body_incomplete = true;
+                    body_error = Some(Box::new(error));
                     break;
                 }
             }
@@ -256,13 +322,14 @@ impl HttpResponse {
         let body = serde_json::from_slice(&bytes)
             .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
         #[cfg(feature = "tracing")]
-        tracing::debug!(target: "wazuh_rs", status = metadata.status.as_u16(), bytes = bytes.len(), body_truncated, body_incomplete, "HTTP error response");
+        tracing::debug!(target: "wazuh_rs", operation = self.operation_name, operation_id = self.operation.id, request_id = self.request_id, status = metadata.status.as_u16(), bytes = bytes.len(), body_truncated, body_incomplete, "HTTP error response");
         Error::Http {
             status: metadata.status.as_u16(),
             headers: Box::new(metadata.headers),
             body,
             body_truncated,
             body_incomplete,
+            body_error,
         }
     }
 
@@ -287,13 +354,13 @@ impl HttpResponse {
             }
 
             #[cfg(feature = "tracing")]
-            tracing::debug!(target: "wazuh_rs", status = self.status().as_u16(), bytes = received, "response body complete");
+            tracing::debug!(target: "wazuh_rs", operation = self.operation_name, operation_id = self.operation.id, request_id = self.request_id, status = self.status().as_u16(), bytes = received, "response body complete");
         }
     }
 
     fn too_large(&self, received: usize) -> Error {
         #[cfg(feature = "tracing")]
-        tracing::debug!(target: "wazuh_rs", status = self.status().as_u16(), bytes = received, limit = self.limit, "response body exceeds limit");
+        tracing::debug!(target: "wazuh_rs", operation = self.operation_name, operation_id = self.operation.id, request_id = self.request_id, status = self.status().as_u16(), bytes = received, limit = self.limit, "response body exceeds limit");
         Error::ResponseTooLarge {
             response: Box::new(self.metadata()),
             received,
@@ -321,11 +388,14 @@ impl HttpResponse {
     }
 
     pub async fn json<T: DeserializeOwned>(self) -> Result<T> {
+        #[cfg(feature = "tracing")]
+        let (operation, operation_id, request_id) =
+            (self.operation_name, self.operation.id, self.request_id);
         let metadata = self.metadata();
         let bytes = self.bytes().await?;
         serde_json::from_slice(&bytes).map_err(|source| {
             #[cfg(feature = "tracing")]
-            tracing::debug!(target: "wazuh_rs", status = metadata.status.as_u16(), "response decode failed");
+            tracing::debug!(target: "wazuh_rs", operation, operation_id, request_id, status = metadata.status.as_u16(), "response decode failed");
             Error::decode(source, metadata)
         })
     }

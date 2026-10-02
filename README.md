@@ -20,6 +20,7 @@ The first implementation targets the Wazuh **4.14.x** manager API, using the **4
 | Upgrades and tasks | Explicit-version upgrade submission, latest results, task lists and receipt-bound completion waits |
 | Manager RBAC | Users, roles, policies, mapping rules, current identity and privilege discovery |
 | Indexer security | Native users, roles, index privileges and role mappings |
+| Rootcheck and ATT&CK | Findings, scan receipts, timestamps and typed MITRE catalog reads |
 | Security searches | Alerts by agent, time, level, rule, MITRE technique or indicator; vulnerability state by agent, CVE, severity or package |
 | Fleet inventory searches | Packages, processes, services, users and browser extensions by agent/name or query DSL; shared sorting, terms/date aggregations and snapshot scrolls |
 | Response | Dispatch an existing configured active-response command to explicit agents and search subsequent candidate evidence |
@@ -106,7 +107,9 @@ Configuration and content uploads submit complete files. Overwrite is explicit f
 
 `assign_group` and `assign_group_many` retain existing memberships. Their `*_with_mode` variants accept `agents::GroupAssignment::Add` or `ReplaceAll`. Replacement removes every previous group, including `default`. Inspect batch failures, then call `configuration().wait_for_synchronization` to observe delivery of the new shared configuration. Assignment does not wait or restart the endpoint.
 
-The optional `tracing` feature records methods, attempts, status, timing and body-failure metadata. It does not log URLs, path identifiers, queries, headers, bodies or credentials. Use a caller-owned tracing span for correlation.
+`RequestOptions::observe_responses` exposes status and headers from successful named calls, authentication and retries on a scoped client. Each event carries an operation ID, request ID, method, attempt and a constant route template. The callback controls retention and should return promptly. `Error::Http::body_error` retains the cause of an interrupted error-body read, including deadline or network errors.
+
+The optional `tracing` feature records route templates, operation/request IDs, methods, attempts, status, timing and body-failure metadata. Dispatch and body events share these IDs. URLs, dynamic path identifiers, queries, headers, bodies and credentials remain absent from ordinary traces.
 
 ## Runnable examples
 
@@ -178,6 +181,6 @@ WAZUH_TEST_AGENT=001 nix develop -c cargo test --test live -- --ignored
 
 The container matrix exercises enrollment, group changes, SCA results, FIM scan results and ingestion, endpoint command execution, seeded searches and SOC workflows. Its observations apply to the pinned Linux environments and stated assertions. Windows/macOS inventory, production RBAC and mappings, cluster behavior, CTI vulnerability detection, automatic agent reloads and large datasets still need validation. The standalone examples compile but are not executed by the matrix.
 
-Remaining typed coverage includes rootcheck, MITRE metadata, additional inventory sources and the rest of the manager administration API. The [contract inventory](ci/contracts.json) maps 95 of 182 manager operations to Rust methods and named offline tests. The checker verifies routes and test calls; this measures endpoint breadth, not complete contracts. Version-changing upgrades and other platforms still need deployed validation. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
+Remaining typed coverage includes additional inventory sources and the rest of the manager administration API. The [contract inventory](ci/contracts.json) maps 109 of 182 manager operations to Rust methods and named offline tests. The checker verifies routes and test calls; this measures endpoint breadth, not complete contracts. Version-changing upgrades and other platforms still need deployed validation. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
 
 See [compatibility notes](docs/compatibility.md) for contract decisions. The earlier [endpoint-agent feasibility study](docs/feasibility.md) is retained as historical research; it describes a different implementation from this API client.

@@ -8,7 +8,7 @@ for version in $(jq -r '.include[].version' "$root/ci/matrix.json"); do
   jq --arg version "$version" '
     . as $config | (.include[] | select(.version == $version)) as $row |
     {environment:($config | {suite_revision,platform,agent_base,fixture_dependencies} | . + {row:$row,commit:"fixture"}),completed:true,
-     cases:[$config.cases[] | {name:.,status:"passed",detail:null}]} |
+     cases:[$config.cases[] | {name:.,status:"passed",detail:null}],cleanup:{completed:true}} |
      if $row.policy == "required" then . + {native_management:{environment:.environment,completed:true,cases:[$config.catchup_cases[] | {name:.,passed:true,detail:null}]}} else . end' "$root/ci/matrix.json" > "$scratch/matrix-$version/result.json"
 done
 jq --slurp '{suite_revision:1,results:.}' "$scratch"/matrix-*/result.json > "$scratch/baseline.json"
@@ -36,6 +36,13 @@ jq '.cases[0].status = "unavailable"' "$scratch/valid.json" > "$scratch/matrix-4
 if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
   printf 'Undeclared unavailable case incorrectly passed the gate\n' >&2; exit 1
 fi
+cp "$scratch/valid.json" "$scratch/matrix-4.14.8/result.json"
+
+jq '.cleanup.completed = false' "$scratch/valid.json" > "$scratch/matrix-4.14.8/result.json"
+if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
+  printf 'Failed cleanup incorrectly passed the gate\n' >&2; exit 1
+fi
+jq -e '.[] | select(.version == "4.14.8") | .status == "infrastructure_error"' "$scratch/summary.json" >/dev/null
 cp "$scratch/valid.json" "$scratch/matrix-4.14.8/result.json"
 
 jq 'del(.native_management)' "$scratch/valid.json" > "$scratch/matrix-4.14.8/result.json"

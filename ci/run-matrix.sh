@@ -39,9 +39,28 @@ cleanup() {
   "${compose[@]}" exec -T manager cat /var/ossec/logs/ossec.log > "$results/manager.log" 2>&1 || true
   "${compose[@]}" exec -T manager cat /var/ossec/logs/api.log > "$results/api.log" 2>&1 || true
   "${compose[@]}" exec -T agent cat /var/ossec/logs/ossec.log > "$results/agent.log" 2>&1 || true
-  "${compose[@]}" down --volumes --remove-orphans --timeout 15 || true
-  docker image rm "$AGENT_IMAGE" >/dev/null 2>&1 || true
-  rm -rf -- "$MATRIX_TMP"
+  cleanup_status=0
+  "${compose[@]}" down --volumes --remove-orphans --timeout 15 || cleanup_status=1
+  if docker image inspect "$AGENT_IMAGE" >/dev/null 2>&1; then
+    docker image rm "$AGENT_IMAGE" >/dev/null 2>&1 || cleanup_status=1
+  fi
+  for resource in container volume network; do
+    resource_options=()
+    if [[ "$resource" == container ]]; then resource_options+=(--all); fi
+    if ! remaining=$(docker "$resource" ls "${resource_options[@]}" --quiet --filter "label=com.docker.compose.project=$project"); then
+      cleanup_status=1
+    elif [[ -n "$remaining" ]]; then
+      printf 'Fixture %s resources remain after cleanup: %s\n' "$resource" "$remaining" >&2
+      cleanup_status=1
+    fi
+  done
+  rm -rf -- "$MATRIX_TMP" || cleanup_status=1
+  jq --argjson cleanup_status "$cleanup_status" '. + {cleanup:{completed:($cleanup_status == 0)}}' "$WAZUH_MATRIX_REPORT" > "$results/cleanup-result.json"
+  mv "$results/cleanup-result.json" "$WAZUH_MATRIX_REPORT"
+  if ((cleanup_status != 0)); then
+    printf 'Fixture cleanup failed\n' >&2
+    status=1
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -86,7 +105,11 @@ sed '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>yes<\/e
   } {print}' > "$MATRIX_TMP/manager.conf"
 if [[ "$version" == 4.14.8 ]]; then
   sed -i '/<indexer>/,/<\/indexer>/s/<enabled>no<\/enabled>/<enabled>yes<\/enabled>/' "$MATRIX_TMP/manager.conf"
+  sed -i '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>no<\/enabled>/<enabled>yes<\/enabled>/' "$MATRIX_TMP/manager.conf"
+  sed -i '/<vulnerability-detection>/a\    <offline-url>file:///matrix-feed/vulnerability-feed.ndjson</offline-url>' "$MATRIX_TMP/manager.conf"
 fi
+feed_sha256=$(jq -r .fixture_dependencies.vulnerability_feed_sha256 ci/matrix.json)
+printf '%s  %s\n' "$feed_sha256" "$MATRIX_ROOT/ci/fixtures/vulnerability-feed.ndjson" | sha256sum --check --status
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=wazuh-rs-fixture-ca' \
   -keyout "$MATRIX_TMP/certs/root-ca.key" -out "$MATRIX_TMP/certs/root-ca.pem" >/dev/null 2>&1

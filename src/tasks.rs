@@ -78,13 +78,15 @@ pub enum PackageType {
     Rpm,
 }
 
-/// The typed subset requires an explicit stable target version. Custom WPK
-/// sources and development versions remain available through raw requests.
+/// Requires an explicit stable target version. Repository overrides describe
+/// URLs fetched by the manager, not the client.
 #[derive(Debug, Clone)]
 pub struct UpgradeOptions {
     version: String,
     force: bool,
     package_type: Option<PackageType>,
+    repository: Option<String>,
+    use_http: bool,
 }
 
 impl UpgradeOptions {
@@ -107,6 +109,8 @@ impl UpgradeOptions {
             version: version.into(),
             force: false,
             package_type: None,
+            repository: None,
+            use_http: false,
         })
     }
     pub fn force(mut self, force: bool) -> Self {
@@ -116,6 +120,60 @@ impl UpgradeOptions {
     pub fn package_type(mut self, package_type: PackageType) -> Self {
         self.package_type = Some(package_type);
         self
+    }
+
+    /// HTTP requires explicit opt-in. Credentials, queries and fragments are
+    /// rejected. WPK signatures remain subject to manager/agent verification.
+    pub fn repository(mut self, url: &str, allow_http: bool) -> Result<Self> {
+        let url =
+            url::Url::parse(url).map_err(|_| Error::InvalidInput("invalid WPK repository URL"))?;
+        if !matches!(url.scheme(), "https" | "http")
+            || (url.scheme() == "http" && !allow_http)
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(Error::InvalidInput(
+                "WPK repository needs HTTPS or explicit HTTP opt-in, without credentials, query or fragment",
+            ));
+        }
+        self.use_http = url.scheme() == "http";
+        self.repository = Some(url.to_string());
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CustomWpk {
+    file_path: String,
+    installer: Option<String>,
+}
+
+impl CustomWpk {
+    /// Absolute WPK path on the manager. The server enforces that it is within
+    /// its installation directory; the client does not upload the package.
+    pub fn new(file_path: &str) -> Result<Self> {
+        if !file_path.starts_with('/')
+            || !file_path.ends_with(".wpk")
+            || file_path.split('/').any(|part| matches!(part, "." | ".."))
+            || file_path.contains('\\')
+            || file_path.chars().any(char::is_control)
+        {
+            return Err(Error::InvalidInput(
+                "custom WPK needs an absolute non-traversing .wpk path",
+            ));
+        }
+        Ok(Self {
+            file_path: file_path.into(),
+            installer: None,
+        })
+    }
+    pub fn installer(mut self, installer: &str) -> Result<Self> {
+        crate::types::segment(installer)?;
+        self.installer = Some(installer.into());
+        Ok(self)
     }
 }
 
@@ -133,8 +191,11 @@ impl Upgrades<'_> {
         query.extend([
             ("upgrade_version".into(), options.version.clone()),
             ("force".into(), options.force.to_string()),
-            ("use_http".into(), "false".into()),
+            ("use_http".into(), options.use_http.to_string()),
         ]);
+        if let Some(repository) = &options.repository {
+            query.push(("wpk_repo".into(), repository.clone()));
+        }
         if let Some(package) = options.package_type {
             query.push((
                 "package_type".into(),
@@ -147,6 +208,21 @@ impl Upgrades<'_> {
         }
         self.0
             .batch(Method::PUT, &["agents", "upgrade"], &query, None)
+            .await
+    }
+
+    pub async fn submit_custom(
+        &self,
+        targets: &AgentTargets,
+        wpk: &CustomWpk,
+    ) -> Result<Batch<UpgradeTask>> {
+        let mut query = targets.query()?;
+        query.push(("file_path".into(), wpk.file_path.clone()));
+        if let Some(installer) = &wpk.installer {
+            query.push(("installer".into(), installer.clone()));
+        }
+        self.0
+            .batch(Method::PUT, &["agents", "upgrade_custom"], &query, None)
             .await
     }
 

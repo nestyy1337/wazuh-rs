@@ -170,6 +170,14 @@ impl ManagerClient {
         crate::security::Security(self)
     }
 
+    pub fn rootcheck(&self) -> crate::rootcheck::Rootcheck<'_> {
+        crate::rootcheck::Rootcheck(self)
+    }
+
+    pub fn mitre(&self) -> crate::mitre::Mitre<'_> {
+        crate::mitre::Mitre(self)
+    }
+
     async fn token(
         &self,
         rejected: Option<u64>,

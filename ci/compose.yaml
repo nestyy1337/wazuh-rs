@@ -24,6 +24,7 @@ services:
       - ${MATRIX_TMP:?}/manager.conf:/wazuh-config-mount/etc/ossec.conf:ro
       - ${MATRIX_TMP:?}/manager-init.sh:/entrypoint-scripts/99-matrix.sh:ro
       - ${MATRIX_TMP:?}/certs:/matrix-certs:ro
+      - ${MATRIX_ROOT:?}/ci/fixtures/vulnerability-feed.ndjson:/matrix-feed/vulnerability-feed.ndjson:ro
       - ${MATRIX_ROOT:?}/ci/fixtures/rules.xml:/wazuh-config-mount/etc/rules/wazuh-rs.xml:ro
     networks:
       default:

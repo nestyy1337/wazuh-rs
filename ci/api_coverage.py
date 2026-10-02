@@ -12,6 +12,7 @@ ACCESSORS = {
     "configuration": "Configuration", "content": "ContentFiles", "upgrades": "Upgrades",
     "tasks": "Tasks", "security": "Security", "manager": "ManagerClient", "manager_auth": "ManagerClient",
     "indexer": "IndexerClient",
+    "rootcheck": "Rootcheck", "mitre": "Mitre",
 }
 REQUESTS = {"batch", "batch_body", "data", "raw", "acknowledged", "acknowledged_body", "send", "read"}
 

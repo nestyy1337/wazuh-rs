@@ -1,0 +1,197 @@
+mod common;
+use common::{Reply, Server, batch};
+use serde_json::json;
+use wazuh_rs::{
+    AgentId, AgentTargets, Query, SecretString,
+    content::ContentKind,
+    tasks::{CustomWpk, UpgradeOptions},
+};
+
+#[tokio::test]
+async fn smaller_native_reads_and_session_closure_use_native_routes() {
+    let server=Server::start(|request| {
+        match (request.method.as_str(),request.path.as_str()) {
+            ("GET","/agents/001/key") => Reply::json(200,batch(json!([{"id":"001","key":"KEY_SENTINEL"}]),1)),
+            ("DELETE","/logtest/sessions/SESSION_SENTINEL") => Reply::json(200,json!({"error":0,"data":{"codemsg":0,"messages":["SESSION_SENTINEL closed"]}})),
+            ("GET","/lists/files/audit") => { if request.query.get("raw").is_some_and(|raw| raw=="true") { return Reply::text(200,"key:with:colons:value\nempty:\n"); } Reply::json(200,batch(json!([{"key:with:colons":"value","empty":""}]),1)) },
+            ("GET","/syscollector/001/netproto") => Reply::json(200,batch(json!([{"iface":"eth0","gateway":"172.18.0.1","type":"ipv4"}]),1)),
+            ("GET","/syscollector/001/browser_extensions") => Reply::json(200,batch(json!([{"browser":{"name":"Firefox"},"package":{"name":"example-extension"},"future":true}]),1)),
+            ("GET","/syscollector/001/groups") => Reply::json(200,batch(json!([{"group":{"name":"wheel"},"future":true}]),1)),
+            ("GET","/rootcheck/001") => { assert_eq!(request.query["status"],"outstanding"); Reply::json(200,batch(json!([{"log":"fixture finding","status":"outstanding","date_first":"2026-10-01T00:00:00Z","future":true}]),1)) },
+            ("GET","/rootcheck/001/last_scan") => Reply::json(200,batch(json!([{"start":"2026-10-01T00:00:00Z","end":"2026-10-01T00:01:00Z"}]),1)),
+            ("PUT","/rootcheck") => { assert_eq!(request.query["agents_list"],"001"); Reply::json(200,batch(json!(["001"]),1)) },
+            ("GET",path) if path.starts_with("/mitre/") => { assert_eq!(request.query["limit"],"10"); Reply::json(200,batch(json!([{"id":"attack-pattern--fixture","external_id":"T1059","name":"Command and Scripting Interpreter","future":true}]),1)) },
+            _ => panic!("unexpected request"),
+        }
+    }).await;
+    let client = server.manager();
+    let lists = client.content(ContentKind::Lists);
+    let agent = AgentId::new("001").unwrap();
+    let key = client.agents().enrollment_key(&agent).await.unwrap();
+    assert_eq!(key.affected_items[0].key.expose_secret(), "KEY_SENTINEL");
+    assert!(!format!("{key:?}").contains("KEY_SENTINEL"));
+    let closed = client
+        .detection()
+        .close_logtest_session(&SecretString::new("SESSION_SENTINEL"))
+        .await
+        .unwrap();
+    assert_eq!(closed.codemsg, 0);
+    assert!(!format!("{closed:?}").contains("SESSION_SENTINEL"));
+    assert_eq!(
+        lists.read("audit").await.unwrap(),
+        "key:with:colons:value\nempty:\n"
+    );
+    assert_eq!(
+        lists.read_cdb("audit").await.unwrap().affected_items[0]["key:with:colons"],
+        "value"
+    );
+    assert_eq!(
+        client
+            .inventory()
+            .netproto(&agent, &Query::new())
+            .await
+            .unwrap()
+            .affected_items[0]
+            .r#type
+            .as_deref(),
+        Some("ipv4")
+    );
+    assert_eq!(
+        client
+            .inventory()
+            .browser_extensions(&agent, &Query::new())
+            .await
+            .unwrap()
+            .affected_items[0]
+            .extra["future"],
+        true
+    );
+    assert_eq!(
+        client
+            .inventory()
+            .groups(&agent, &Query::new())
+            .await
+            .unwrap()
+            .affected_items[0]
+            .group
+            .as_ref()
+            .unwrap()["name"],
+        "wheel"
+    );
+    assert_eq!(
+        client
+            .rootcheck()
+            .findings(&agent, &Query::new().filter("status", "outstanding"))
+            .await
+            .unwrap()
+            .affected_items[0]
+            .extra["future"],
+        true
+    );
+    assert!(
+        client
+            .rootcheck()
+            .last_scan(&agent)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .end
+            .is_some()
+    );
+    client
+        .rootcheck()
+        .run_scan(&AgentTargets::one(agent))
+        .await
+        .unwrap();
+    let query = Query::new().limit(10);
+    assert_eq!(
+        client
+            .mitre()
+            .techniques(&query)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .external_id
+            .as_deref(),
+        Some("T1059")
+    );
+    client.mitre().tactics(&query).await.unwrap();
+    client.mitre().groups(&query).await.unwrap();
+    client.mitre().mitigations(&query).await.unwrap();
+    client.mitre().software(&query).await.unwrap();
+    assert_eq!(server.requests().len(), 15);
+}
+
+#[tokio::test]
+async fn custom_wpk_sources_preserve_explicit_targets_and_receipts() {
+    let server = Server::start(|request| {
+        assert_eq!(request.method, "PUT");
+        assert_eq!(request.query["agents_list"], "001");
+        match request.path.as_str() {
+            "/agents/upgrade" => {
+                assert_eq!(
+                    request.query["wpk_repo"],
+                    "https://packages.example.test/custom/"
+                );
+                assert_eq!(request.query["use_http"], "false");
+                assert_eq!(request.query["upgrade_version"], "4.14.8");
+            }
+            "/agents/upgrade_custom" => {
+                assert_eq!(
+                    request.query["file_path"],
+                    "/var/ossec/var/upgrade/fixture.wpk"
+                );
+                assert_eq!(request.query["installer"], "upgrade.sh");
+                assert!(!request.query.contains_key("force"));
+            }
+            _ => panic!("unexpected route"),
+        }
+        Reply::json(200, batch(json!([{"agent":"001","task_id":100}]), 1))
+    })
+    .await;
+    let client = server.manager();
+    let targets = AgentTargets::one(AgentId::new("001").unwrap());
+    client
+        .upgrades()
+        .submit(
+            &targets,
+            &UpgradeOptions::new("4.14.8")
+                .unwrap()
+                .repository("https://packages.example.test/custom/", false)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        client
+            .upgrades()
+            .submit_custom(
+                &targets,
+                &CustomWpk::new("/var/ossec/var/upgrade/fixture.wpk")
+                    .unwrap()
+                    .installer("upgrade.sh")
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .affected_items[0]
+            .task_id
+            .get(),
+        100
+    );
+    assert!(
+        UpgradeOptions::new("4.14.8")
+            .unwrap()
+            .repository("http://packages.example.test/", false)
+            .is_err()
+    );
+    assert!(
+        UpgradeOptions::new("4.14.8")
+            .unwrap()
+            .repository("http://packages.example.test/", true)
+            .is_ok()
+    );
+    assert!(CustomWpk::new("/var/ossec/../fixture.wpk").is_err());
+    assert!(CustomWpk::new("relative.wpk").is_err());
+    assert_eq!(server.requests().len(), 2);
+}

@@ -73,6 +73,18 @@ inventory_model!(NetworkAddress {
     broadcast: String,
     proto: String
 });
+inventory_model!(NetworkProtocol {
+    iface: String,
+    gateway: String,
+    dhcp: String,
+    r#type: String
+});
+inventory_model!(BrowserExtension {
+    browser: Value,
+    package: Value,
+    user: Value
+});
+inventory_model!(Group { group: Value });
 inventory_model!(Service {
     service: ServiceDetails,
     process: ServiceProcess,
@@ -225,6 +237,19 @@ macro_rules! inventory_method {
 }
 
 impl Inventory<'_> {
+    inventory_method!(
+        netproto,
+        NetworkProtocol,
+        netproto_pages,
+        netproto_bounded_pages
+    );
+    inventory_method!(
+        browser_extensions,
+        BrowserExtension,
+        browser_extensions_pages,
+        browser_extensions_bounded_pages
+    );
+    inventory_method!(groups, Group, groups_pages, groups_bounded_pages);
     inventory_method!(packages, Package, packages_pages, packages_bounded_pages);
     inventory_method!(processes, Process, processes_pages, processes_bounded_pages);
     inventory_method!(ports, Port, ports_pages, ports_bounded_pages);

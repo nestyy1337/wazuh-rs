@@ -124,6 +124,18 @@ impl<'a> ContentFiles<'a> {
             .await
     }
 
+    /// Uses the manager's parsed CDB response. Keys may contain colons, so this
+    /// is preferable to splitting the raw text in client code.
+    pub async fn read_cdb(&self, filename: &str) -> Result<Batch<BTreeMap<String, String>>> {
+        if self.kind != ContentKind::Lists {
+            return Err(Error::InvalidInput("parsed CDB reads require list content"));
+        }
+        let query = self.file_query(filename)?;
+        self.client
+            .batch(Method::GET, &["lists", "files", filename], &query, None)
+            .await
+    }
+
     /// Replaces the whole file only when overwrite is explicitly enabled.
     /// Does not restart/reload the manager and supplies no concurrency guarantee.
     pub async fn put(

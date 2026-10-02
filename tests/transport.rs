@@ -118,10 +118,59 @@ async fn body_failures_keep_success_or_error_evidence() {
             assert!(matches!(error, Error::Body { received: 12, .. }));
         } else {
             assert!(
-                matches!(error, Error::Http { body_incomplete: true, body, .. } if body == "partial-body")
+                matches!(&error, Error::Http { body_incomplete: true, body, body_error:Some(cause), .. } if body == "partial-body" && matches!(cause.as_ref(),Error::Body {received:12,..}))
             );
+            assert!(std::error::Error::source(&error).is_some());
         }
     }
+}
+
+#[tokio::test]
+async fn error_body_deadlines_retain_the_underlying_cause() {
+    let server =
+        Server::start(|_| Reply::text(403, "late").body_delay(Duration::from_secs(1))).await;
+    let client = server
+        .manager()
+        .with_request_options(RequestOptions::new().operation_timeout(Duration::from_millis(30)));
+    let error = client.agents().list(&Query::new()).await.unwrap_err();
+    assert!(
+        matches!(error, Error::Http {status:403,body_error:Some(cause),body_incomplete:true,..} if matches!(cause.as_ref(),Error::Deadline {response:Some(_),..}))
+    );
+}
+
+#[tokio::test]
+async fn named_typed_calls_expose_response_headers_on_scoped_clients() {
+    use std::sync::Mutex;
+    let server = Server::start(|request| match request.path.as_str() {
+        "/agents" => {
+            Reply::json(200, batch(json!([]), 0)).header("x-request-id", "AGENT_HEADER_SENTINEL")
+        }
+        "/security/roles" => Reply::json(201, batch(json!([{"id":100,"name":"role"}]), 1))
+            .header("x-request-id", "ROLE_HEADER_SENTINEL"),
+        _ => panic!("unexpected route"),
+    })
+    .await;
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let original = server.manager();
+    let client = original.with_request_options(
+        RequestOptions::new().observe_responses(move |event| captured.lock().unwrap().push(event)),
+    );
+    client.agents().list(&Query::new()).await.unwrap();
+    client.security().create_role("role").await.unwrap();
+    original.agents().list(&Query::new()).await.unwrap();
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].response.status.as_u16(), 200);
+    assert_eq!(
+        events[0].response.headers["x-request-id"],
+        "AGENT_HEADER_SENTINEL"
+    );
+    assert_eq!(events[0].operation, "/agents");
+    assert_eq!(events[1].response.status.as_u16(), 201);
+    assert_ne!(events[0].operation_id, events[1].operation_id);
+    assert_ne!(events[0].request_id, events[1].request_id);
+    assert!(!format!("{events:?}").contains("SENTINEL"));
 }
 
 #[tokio::test]

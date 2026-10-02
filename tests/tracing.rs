@@ -75,5 +75,25 @@ async fn tracing_records_failure_metadata_without_request_or_response_secrets() 
     assert!(log.contains("response body interrupted"), "{log}");
     assert!(log.contains("HTTP error response"), "{log}");
     assert!(log.contains("status=403"), "{log}");
+    let mut request_ids = std::collections::BTreeSet::new();
+    let mut operation_ids = std::collections::BTreeSet::new();
+    for line in log.lines().filter(|line| line.contains("wazuh_rs")) {
+        for (field, ids) in [
+            ("request_id=", &mut request_ids),
+            ("operation_id=", &mut operation_ids),
+        ] {
+            let value = line
+                .split(field)
+                .nth(1)
+                .expect("correlation field missing")
+                .split_whitespace()
+                .next()
+                .unwrap();
+            ids.insert(value.to_string());
+        }
+        assert!(line.contains("operation=\"raw\""), "{line}");
+    }
+    assert_eq!(request_ids.len(), 1, "{log}");
+    assert_eq!(operation_ids.len(), 1, "{log}");
     assert!(!log.contains("SENTINEL"), "{log}");
 }

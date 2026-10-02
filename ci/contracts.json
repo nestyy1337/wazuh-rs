@@ -49,6 +49,13 @@
       ],
       "content_kind": "Lists"
     },
+    "DELETE /logtest/sessions/{token}": {
+      "source": "src/detection.rs",
+      "methods": [
+        "Detection.close_logtest_session"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
     "DELETE /rules/files/{filename}": {
       "source": "src/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
@@ -147,6 +154,13 @@
       "methods": [
         "Agents.configuration_sync"
       ]
+    },
+    "GET /agents/{agent_id}/key": {
+      "source": "src/agents.rs",
+      "methods": [
+        "Agents.enrollment_key"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /agents/{agent_id}/stats/{component}": {
       "source": "src/health.rs",
@@ -259,10 +273,11 @@
     },
     "GET /lists/files/{filename}": {
       "source": "src/content.rs",
-      "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
-        "ContentFiles.read"
+        "ContentFiles.read",
+        "ContentFiles.read_cdb"
       ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes",
       "content_kind": "Lists"
     },
     "GET /manager/configuration": {
@@ -299,6 +314,55 @@
       "methods": [
         "Health.manager_status"
       ]
+    },
+    "GET /mitre/groups": {
+      "source": "src/mitre.rs",
+      "methods": [
+        "Mitre.groups"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
+    "GET /mitre/mitigations": {
+      "source": "src/mitre.rs",
+      "methods": [
+        "Mitre.mitigations"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
+    "GET /mitre/software": {
+      "source": "src/mitre.rs",
+      "methods": [
+        "Mitre.software"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
+    "GET /mitre/tactics": {
+      "source": "src/mitre.rs",
+      "methods": [
+        "Mitre.tactics"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
+    "GET /mitre/techniques": {
+      "source": "src/mitre.rs",
+      "methods": [
+        "Mitre.techniques"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
+    "GET /rootcheck/{agent_id}": {
+      "source": "src/rootcheck.rs",
+      "methods": [
+        "Rootcheck.findings"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
+    "GET /rootcheck/{agent_id}/last_scan": {
+      "source": "src/rootcheck.rs",
+      "methods": [
+        "Rootcheck.last_scan"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /rules": {
       "source": "src/detection.rs",
@@ -407,6 +471,20 @@
         "Fim.last_scan"
       ]
     },
+    "GET /syscollector/{agent_id}/browser_extensions": {
+      "source": "src/inventory.rs",
+      "methods": [
+        "Inventory.browser_extensions"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
+    "GET /syscollector/{agent_id}/groups": {
+      "source": "src/inventory.rs",
+      "methods": [
+        "Inventory.groups"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
     "GET /syscollector/{agent_id}/hardware": {
       "source": "src/inventory.rs",
       "test": "tests/manager.rs:configuration_inventory_and_registration_use_their_actual_envelopes",
@@ -434,6 +512,13 @@
       "methods": [
         "Inventory.netiface"
       ]
+    },
+    "GET /syscollector/{agent_id}/netproto": {
+      "source": "src/inventory.rs",
+      "methods": [
+        "Inventory.netproto"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /syscollector/{agent_id}/os": {
       "source": "src/inventory.rs",
@@ -583,6 +668,13 @@
         "Upgrades.submit"
       ]
     },
+    "PUT /agents/upgrade_custom": {
+      "source": "src/tasks.rs",
+      "methods": [
+        "Upgrades.submit_custom"
+      ],
+      "test": "tests/native_apis.rs:custom_wpk_sources_preserve_explicit_targets_and_receipts"
+    },
     "PUT /agents/{agent_id}/group/{group_id}": {
       "source": "src/agents.rs",
       "test": "tests/manager.rs:group_assignment_modes_preserve_defaults_and_observe_synchronization",
@@ -641,6 +733,13 @@
       "methods": [
         "Configuration.replace_manager"
       ]
+    },
+    "PUT /rootcheck": {
+      "source": "src/rootcheck.rs",
+      "methods": [
+        "Rootcheck.run_scan"
+      ],
+      "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "PUT /rules/files/{filename}": {
       "source": "src/content.rs",

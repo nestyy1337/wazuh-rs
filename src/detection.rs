@@ -54,7 +54,34 @@ impl std::fmt::Debug for LogtestResult {
 }
 
 pub struct Detection<'a>(pub(crate) &'a ManagerClient);
+
+#[derive(Clone, Deserialize)]
+pub struct ClosedSession {
+    pub codemsg: u64,
+    #[serde(default)]
+    pub messages: Vec<String>,
+}
+
+impl std::fmt::Debug for ClosedSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClosedSession")
+            .field("codemsg", &self.codemsg)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Detection<'_> {
+    pub async fn close_logtest_session(&self, token: &SecretString) -> Result<ClosedSession> {
+        crate::types::segment(token.expose_secret())?;
+        self.0
+            .data(
+                Method::DELETE,
+                &["logtest", "sessions", token.expose_secret()],
+                &[],
+                None,
+            )
+            .await
+    }
     pub async fn rules(&self, query: &Query) -> Result<Batch<Rule>> {
         self.0
             .batch(Method::GET, &["rules"], &query.params()?, None)

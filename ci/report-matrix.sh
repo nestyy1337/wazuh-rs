@@ -25,7 +25,7 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
     ([$baseline[0].results[] | select(.environment.row.version == $row.version)] | first) as $before |
     {version:$row.version,policy:$row.policy,
      status:(if $result == null then "not_run"
-       elif $result.completed != true or
+       elif $result.completed != true or $result.cleanup.completed != true or
          (comparable($result.environment; $config[0] + {row:$row}) | not) or
          ($result.cases | map(.name) | sort) != ($config[0].cases | sort) or
          any($result.cases[]; .status != "passed" and .status != "failed" and
@@ -38,7 +38,7 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
        elif any($result.cases[]; .status == "failed") or
          ($row.policy == "required" and any($result.native_management.cases[]; .passed != true)) then "failed" else "passed" end),
      native_management:$result.native_management,
-     phase:$result.phase,commit:$result.environment.commit,
+     phase:$result.phase,commit:$result.environment.commit,cleanup:$result.cleanup,
      cases:[$result | select(. != null and comparable(.environment; $config[0] + {row:$row})) | .cases[]? | . as $case |
        . + {regression:($before != null and comparable($result.environment; $before.environment) and
           (.status == "failed" or .status == "unavailable") and any($before.cases[]; .name == $case.name and .status == "passed"))}]}]

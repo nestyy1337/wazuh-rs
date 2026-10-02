@@ -13,7 +13,7 @@ tracing = ["dep:tracing"]
 [dependencies]
 async-stream = "0.3"
 base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+chrono = { version = "0.4.20", default-features = false, features = ["clock", "serde"] }
 futures-core = "0.3"
 futures-util = "0.3"
 httpdate = "1"
