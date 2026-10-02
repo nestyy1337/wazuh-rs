@@ -2,6 +2,8 @@
 
 Maintain one async crate with Rust API versioning independent of Wazuh versions. The current required target is 4.14.8. Historical rows measure which operations work; they are not supported release branches or promises to fix old Wazuh versions. The [recorded matrix](compatibility-matrix.md) contains the reviewed baseline and its CI provenance.
 
+The expanded suite passed on 2026-10-02 at code commit `621d8800fd12946aa51911d0c159a2a196eb9e35`, suite revision 2. [Run 36991296945 and retained reports](https://github.com/nestyy1337/wazuh-rs/actions/runs/36991296945) contain 28 passing compatibility cases and seven passing native workflows on 4.14.8. Each historical row has 26 passes and two declared unavailable endpoints; all five reports confirm cleanup. The 77 offline tests, all-feature Rust 1.88 check, updated/direct-minimum dependency tests and macOS/Windows client jobs passed. The earlier baseline remains unchanged.
+
 ## Suite audit
 
 The original 27 local tests cover transport and workflow behavior: coordinated JWT refresh, partial failures, mutation retry restrictions, pagination, response limits, TLS trust/hostname verification, scroll handling and degraded SOC reports. They use real HTTP sockets, but the responses are synthetic. Client code and fixtures can agree on an incorrect upstream contract. They cannot establish compatibility with any deployed version.
