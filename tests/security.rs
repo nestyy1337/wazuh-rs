@@ -15,6 +15,43 @@ fn policy() -> PolicyDefinition {
 }
 
 #[tokio::test]
+async fn current_identity_and_privilege_discovery_keep_native_shapes() {
+    let server=Server::start(|request| {
+        assert_eq!(request.method,"GET");
+        match request.path.as_str() {
+            "/security/users/me" => Reply::json(200,batch(json!([{"id":100,"username":"reader","roles":[{"id":101,"name":"agent-reader","policies":[{"id":102,"name":"read-agent","policy":{"actions":["agent:read"],"resources":["agent:id:001"],"effect":"allow"}}]}]}]),1)),
+            "/security/users/me/policies" => Reply::json(200,json!({"error":0,"data":{"rbac_mode":"white","agent:read":{"agent:id:001":"allow"},"security:read":{"*:*:*":"deny"}}})),
+            "/security/actions" => { assert_eq!(request.query["endpoint"],"GET /agents"); Reply::json(200,json!({"error":0,"data":{"agent:read":{"description":"read agents","resources":["agent:id"],"related_endpoints":["GET /agents"],"example":{"effect":"allow"},"future":true}}})) },
+            "/security/resources" => { assert_eq!(request.query["resource"],"agent:id"); Reply::json(200,json!({"error":0,"data":{"agent:id":{"description":"agent identifiers","future":true}}})) },
+            _ => panic!("unexpected route"),
+        }
+    }).await;
+    let client = server.manager();
+    let security = client.security();
+    assert_eq!(
+        security.current_user().await.unwrap().affected_items[0].roles[0].policies[0]
+            .id
+            .get(),
+        102
+    );
+    let policies = security.effective_policies().await.unwrap();
+    assert_eq!(policies.rbac_mode, "white");
+    assert!(matches!(
+        policies.actions["agent:read"]["agent:id:001"],
+        Effect::Allow
+    ));
+    assert_eq!(
+        security.actions(Some("GET /agents")).await.unwrap()["agent:read"].extra["future"],
+        true
+    );
+    assert_eq!(
+        security.resources(Some("agent:id")).await.unwrap()["agent:id"].description,
+        "agent identifiers"
+    );
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
 async fn users_roles_policies_and_mapping_rules_follow_native_contracts() {
     let server=Server::start(|request| {
         let route=request.path.split('/').nth(2).unwrap();

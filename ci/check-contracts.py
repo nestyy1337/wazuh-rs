@@ -185,10 +185,13 @@ def main():
     elif actual != manifest["operations"]:
         raise ValueError("contract inventory differs; review before regenerating")
     validate_coverage(ROOT, operations(spec), manifest)
+    indexer = json.loads((ROOT / "ci/indexer-security-contracts.json").read_text())
+    validate_coverage(ROOT, {key: {} for key in indexer["typed"]}, indexer)
     fixtures = validate_fixtures(spec, manifest)
     if args.update:
         MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n")
     print(f'{len(manifest["typed"])}/{len(actual)} manager operations mapped to Rust methods and offline tests; {fixtures} fixture bodies/query fields validated')
+    print(f'{len(indexer["typed"])} native indexer security routes mapped to Rust methods and offline tests')
     if args.list_missing:
         for key in sorted(actual.keys() - manifest["typed"].keys()):
             print(key)

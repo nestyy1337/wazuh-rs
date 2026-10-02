@@ -125,6 +125,11 @@ pub enum Error {
     Protocol(&'static str),
     #[error("unsupported Wazuh version; this client targets 4.14.x")]
     UnsupportedVersion { version: String },
+    #[error("{operation} is not reviewed for Wazuh {version}")]
+    UnsupportedOperation {
+        operation: &'static str,
+        version: String,
+    },
 }
 
 impl fmt::Debug for Error {

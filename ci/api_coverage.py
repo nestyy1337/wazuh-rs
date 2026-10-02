@@ -11,8 +11,9 @@ ACCESSORS = {
     "response": "ActiveResponse", "detection": "Detection", "health": "Health",
     "configuration": "Configuration", "content": "ContentFiles", "upgrades": "Upgrades",
     "tasks": "Tasks", "security": "Security", "manager": "ManagerClient", "manager_auth": "ManagerClient",
+    "indexer": "IndexerClient",
 }
-REQUESTS = {"batch", "batch_body", "data", "raw", "acknowledged", "acknowledged_body", "send"}
+REQUESTS = {"batch", "batch_body", "data", "raw", "acknowledged", "acknowledged_body", "send", "read"}
 
 
 def require(condition, message):
@@ -169,6 +170,8 @@ def test_calls(text, scenario):
             return owner(value.named_children[0])
         if value.type == "call_expression":
             method, receiver = field_call(value)
+            if method == "security" and receiver is not None and owner(receiver) == "IndexerClient":
+                return "IndexerSecurity"
             if method in ACCESSORS:
                 return ACCESSORS[method]
         return None

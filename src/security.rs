@@ -92,7 +92,7 @@ pub struct MappingRule {
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effect {
     Allow,
@@ -136,6 +136,50 @@ impl PolicyDefinition {
 
 pub struct Security<'a>(pub(crate) &'a ManagerClient);
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct CurrentUser {
+    pub id: SecurityId,
+    pub username: String,
+    #[serde(default)]
+    pub allow_run_as: bool,
+    #[serde(default)]
+    pub roles: Vec<EffectiveRole>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EffectiveRole {
+    pub id: SecurityId,
+    pub name: String,
+    #[serde(default)]
+    pub policies: Vec<Policy>,
+    #[serde(default)]
+    pub rule: Option<Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EffectivePolicies {
+    pub rbac_mode: String,
+    #[serde(flatten)]
+    pub actions: BTreeMap<String, BTreeMap<String, Effect>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ActionDescription {
+    pub description: String,
+    pub resources: Vec<String>,
+    pub related_endpoints: Vec<String>,
+    pub example: Value,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ResourceDescription {
+    pub description: String,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
 macro_rules! list {
     ($method:ident, $model:ty, $route:literal, $pages:ident, $bounded:ident) => {
         pub async fn $method(&self, query: &Query) -> Result<Batch<$model>> {
@@ -161,6 +205,48 @@ macro_rules! list {
 }
 
 impl Security<'_> {
+    pub async fn current_user(&self) -> Result<Batch<CurrentUser>> {
+        self.0
+            .batch(Method::GET, &["security", "users", "me"], &[], None)
+            .await
+    }
+
+    pub async fn effective_policies(&self) -> Result<EffectivePolicies> {
+        self.0
+            .data(
+                Method::GET,
+                &["security", "users", "me", "policies"],
+                &[],
+                None,
+            )
+            .await
+    }
+
+    pub async fn actions(
+        &self,
+        endpoint: Option<&str>,
+    ) -> Result<BTreeMap<String, ActionDescription>> {
+        let query = endpoint
+            .map(|value| ("endpoint".into(), value.into()))
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.0
+            .data(Method::GET, &["security", "actions"], &query, None)
+            .await
+    }
+
+    pub async fn resources(
+        &self,
+        resource: Option<&str>,
+    ) -> Result<BTreeMap<String, ResourceDescription>> {
+        let query = resource
+            .map(|value| ("resource".into(), value.into()))
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.0
+            .data(Method::GET, &["security", "resources"], &query, None)
+            .await
+    }
     list!(users, User, "users", users_pages, users_bounded_pages);
     list!(roles, Role, "roles", roles_pages, roles_bounded_pages);
     list!(

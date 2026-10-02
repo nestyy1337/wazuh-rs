@@ -170,6 +170,13 @@
         "Health.cluster_nodes"
       ]
     },
+    "GET /cluster/ruleset/synchronization": {
+      "source": "src/configuration.rs",
+      "test": "tests/reload.rs:native_reload_and_sync_retain_per_node_outcomes",
+      "methods": [
+        "Configuration.ruleset_synchronization"
+      ]
+    },
     "GET /cluster/status": {
       "source": "src/health.rs",
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
@@ -330,11 +337,25 @@
         "Sca.checks"
       ]
     },
+    "GET /security/actions": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs:current_identity_and_privilege_discovery_keep_native_shapes",
+      "methods": [
+        "Security.actions"
+      ]
+    },
     "GET /security/policies": {
       "source": "src/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.policies"
+      ]
+    },
+    "GET /security/resources": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs:current_identity_and_privilege_discovery_keep_native_shapes",
+      "methods": [
+        "Security.resources"
       ]
     },
     "GET /security/roles": {
@@ -356,6 +377,20 @@
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.users"
+      ]
+    },
+    "GET /security/users/me": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs:current_identity_and_privilege_discovery_keep_native_shapes",
+      "methods": [
+        "Security.current_user"
+      ]
+    },
+    "GET /security/users/me/policies": {
+      "source": "src/security.rs",
+      "test": "tests/security.rs:current_identity_and_privilege_discovery_keep_native_shapes",
+      "methods": [
+        "Security.effective_policies"
       ]
     },
     "GET /syscheck/{agent_id}": {
@@ -556,6 +591,13 @@
         "Agents.assign_group_with_mode"
       ]
     },
+    "PUT /cluster/analysisd/reload": {
+      "source": "src/configuration.rs",
+      "test": "tests/reload.rs:native_reload_and_sync_retain_per_node_outcomes",
+      "methods": [
+        "Configuration.reload_cluster_analysisd"
+      ]
+    },
     "PUT /decoders/files/{filename}": {
       "source": "src/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
@@ -584,6 +626,13 @@
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Detection.logtest"
+      ]
+    },
+    "PUT /manager/analysisd/reload": {
+      "source": "src/configuration.rs",
+      "test": "tests/reload.rs:native_reload_and_sync_retain_per_node_outcomes",
+      "methods": [
+        "Configuration.reload_analysisd"
       ]
     },
     "PUT /manager/configuration": {

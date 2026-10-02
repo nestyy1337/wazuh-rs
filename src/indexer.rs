@@ -510,6 +510,9 @@ impl<T> SearchResponse<T> {
 }
 
 impl IndexerClient {
+    pub fn security(&self) -> crate::indexer_security::IndexerSecurity<'_> {
+        crate::indexer_security::IndexerSecurity(self)
+    }
     pub fn builder(base: impl Into<String>, auth: IndexerAuth) -> IndexerBuilder {
         IndexerBuilder {
             base: base.into(),

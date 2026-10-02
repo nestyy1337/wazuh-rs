@@ -4,11 +4,12 @@ use std::{env, path::PathBuf};
 use tokio::time::{Duration, sleep};
 use wazuh_rs::{
     AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
-    ManagerAuth, ManagerClient, Method, Query, SecretString,
+    ManagerAuth, ManagerClient, Query, SecretString,
     agents::GroupAssignment,
     content::ContentKind,
     health::Daemon,
-    indexer::{AlertQuery, TimeRange},
+    indexer::{AlertQuery, InventoryKind, InventoryQuery, TimeRange, VulnerabilityQuery},
+    indexer_security::{IndexPermission, RoleDefinition, RoleMappingDefinition, UserDefinition},
     poll::{WaitOptions, WaitOutcome},
     security::{Effect, PolicyDefinition},
     tasks::UpgradeOptions,
@@ -23,6 +24,7 @@ struct Fixture {
     files: PathBuf,
     options: ConnectionOptions,
     manager_url: String,
+    indexer_url: String,
 }
 
 fn successful<T>(batch: Batch<T>) -> Result<Batch<T>> {
@@ -101,6 +103,7 @@ impl Fixture {
             files: env::var("WAZUH_MATRIX_FIXTURES")?.into(),
             options,
             manager_url,
+            indexer_url,
         })
     }
 
@@ -234,6 +237,11 @@ impl Fixture {
             };
             let client = restricted()?;
             client.info().await?;
+            let me = successful(client.security().current_user().await?)?;
+            if me.affected_items[0].username != "catchup-user" {
+                return Err("current manager identity mismatched".into());
+            }
+            client.security().effective_policies().await?;
             if !matches!(
                 client.security().create_role("catchup-denied").await,
                 Err(Error::Http { status: 403, .. }) | Err(Error::Api { code: 4000, .. })
@@ -243,6 +251,27 @@ impl Fixture {
             successful(security.assign_policies(role.id, &[policy.id]).await?)?;
             successful(security.assign_roles(user.id, &[role.id]).await?)?;
             sleep(Duration::from_secs(2)).await;
+            let privileges = restricted()?.security().effective_policies().await?;
+            if !matches!(
+                privileges
+                    .actions
+                    .get("agent:read")
+                    .and_then(|resources| resources.get(&format!("agent:id:{}", self.agent))),
+                Some(Effect::Allow)
+            ) {
+                return Err("effective manager grant missing".into());
+            }
+            if !security
+                .actions(Some("GET /agents"))
+                .await?
+                .contains_key("agent:read")
+                || !security
+                    .resources(Some("agent:id"))
+                    .await?
+                    .contains_key("agent:id")
+            {
+                return Err("manager privilege catalog missing".into());
+            }
             let agents = successful(restricted()?.agents().get(&self.agent).await?)?;
             if !agents
                 .affected_items
@@ -307,6 +336,175 @@ impl Fixture {
         .await;
         result?;
         cleanup
+    }
+
+    async fn indexer_security(&self) -> Result<()> {
+        let security = self.indexer.security();
+        let user = "catchup-indexer-user";
+        let role = "catchup-indexer-role";
+        let password = SecretString::new("Catchup!1234Stable");
+        security
+            .put_user(user, &UserDefinition::new(password.clone())?)
+            .await?;
+        let result = async {
+            security
+                .put_role(
+                    role,
+                    &RoleDefinition {
+                        index_permissions: vec![IndexPermission {
+                            index_patterns: vec!["wazuh-alerts-*".into()],
+                            allowed_actions: vec!["read".into()],
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            security
+                .put_role_mapping(
+                    role,
+                    &RoleMappingDefinition {
+                        users: vec![user.into()],
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            if security.user(user).await?.reserved
+                || security
+                    .role(role)
+                    .await?
+                    .definition
+                    .index_permissions
+                    .is_empty()
+                || security.role_mapping(role).await?.definition.users != [user]
+            {
+                return Err("indexer security readback mismatch".into());
+            }
+            let restricted = IndexerClient::builder(
+                &self.indexer_url,
+                IndexerAuth::basic(user, password.expose_secret()),
+            )
+            .connection(self.options.clone())
+            .build()?;
+            eventually(async || {
+                Ok(restricted
+                    .security()
+                    .account()
+                    .await?
+                    .roles
+                    .iter()
+                    .any(|name| name == role))
+            })
+            .await?;
+            if restricted.security().account().await?.user_name != user {
+                return Err("indexer identity mismatch".into());
+            }
+            let alerts = restricted
+                .search_alerts(&AlertQuery::new(TimeRange::new(
+                    Utc::now() - chrono::Duration::hours(1),
+                    Utc::now(),
+                )?))
+                .await?;
+            if !alerts.is_complete() || alerts.hits.hits.is_empty() {
+                return Err("indexer read grant did not expose native alerts".into());
+            }
+            if !matches!(
+                restricted
+                    .search_vulnerabilities(&VulnerabilityQuery::new())
+                    .await,
+                Err(Error::Http { status: 403, .. })
+            ) {
+                return Err("alert-only indexer identity can read vulnerabilities".into());
+            }
+            if !matches!(
+                restricted.security().users().await,
+                Err(Error::Http { status: 403, .. })
+            ) {
+                return Err("alert-only indexer identity can administer users".into());
+            }
+            security
+                .put_role_mapping(role, &RoleMappingDefinition::default())
+                .await?;
+            eventually(async || {
+                Ok(matches!(
+                    restricted
+                        .search_alerts(&AlertQuery::new(TimeRange::new(
+                            Utc::now() - chrono::Duration::hours(1),
+                            Utc::now()
+                        )?))
+                        .await,
+                    Err(Error::Http { status: 403, .. })
+                ))
+            })
+            .await?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        }
+        .await;
+        let cleanup = async {
+            security.delete_user(user).await?;
+            security.delete_role_mapping(role).await?;
+            security.delete_role(role).await?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        }
+        .await;
+        result?;
+        cleanup
+    }
+
+    async fn native_inventory(&self) -> Result<()> {
+        let collected = successful(
+            self.manager
+                .inventory()
+                .packages(&self.agent, &Query::new().filter("name", "dpkg"))
+                .await?,
+        )?;
+        let package = collected
+            .affected_items
+            .first()
+            .ok_or("dpkg was not collected from the agent")?;
+        let expected = package
+            .version
+            .as_deref()
+            .ok_or("collected dpkg version missing")?;
+        eventually(async || {
+            match self
+                .indexer
+                .search_inventory(
+                    &InventoryQuery::new(InventoryKind::Packages)
+                        .agent(&self.agent)
+                        .name("dpkg"),
+                )
+                .await
+            {
+                Ok(response) => Ok(response.is_complete()
+                    && response.hits.hits.iter().any(|hit| {
+                        hit.index.starts_with("wazuh-states-inventory-packages-")
+                            && hit
+                                .source
+                                .agent
+                                .as_ref()
+                                .and_then(|agent| agent.id.as_ref())
+                                == Some(&self.agent)
+                            && hit
+                                .source
+                                .package
+                                .as_ref()
+                                .and_then(|package| package.version.as_deref())
+                                == Some(expected)
+                            && hit.source.wazuh.is_some()
+                    })),
+                Err(Error::Http {
+                    status: 404, body, ..
+                }) if body["error"]["type"] == "index_not_found_exception" => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await?;
+        println!(
+            "native dpkg inventory: agent={}, version={expected}",
+            self.agent
+        );
+        Ok(())
     }
 
     async fn content_and_configuration(&self) -> Result<()> {
@@ -441,45 +639,23 @@ impl Fixture {
         .remove(0)
         .uptime
         .ok_or("analysisd startup time missing")?;
-        match self
-            .manager
-            .raw_json(Method::PUT, &["manager", "restart"], &[], None)
-            .await
-        {
-            Ok(reply) if reply["error"] == 0 => {}
-            Err(
-                Error::Transport {
-                    delivery: wazuh_rs::error::Delivery::Unknown,
-                    ..
-                }
-                | Error::Body { .. }
-                | Error::Deadline {
-                    delivery: wazuh_rs::error::Delivery::Unknown,
-                    ..
-                },
-            ) => println!(
-                "manager restart reply was unavailable; observing activation without replay"
-            ),
-            result => return Err(format!("manager restart was not accepted: {result:?}").into()),
+        let receipt = successful(self.manager.configuration().reload_analysisd().await?)?;
+        if receipt.affected_items.is_empty() {
+            return Err("analysisd reload receipt missing".into());
         }
-        eventually(async || {
-            match self
-                .manager
+        let after = successful(
+            self.manager
                 .health()
                 .manager_daemon_stats(&[Daemon::Analysisd])
-                .await
-            {
-                Ok(batch) => Ok(successful(batch)?.affected_items.iter().any(|daemon| {
-                    daemon
-                        .uptime
-                        .as_ref()
-                        .is_some_and(|uptime| uptime != &before)
-                })),
-                Err(error) if restarting(&error) => Ok(false),
-                Err(error) => Err(error.into()),
-            }
-        })
-        .await?;
+                .await?,
+        )?;
+        if after.affected_items[0].uptime.as_ref() != Some(&before) {
+            return Err("analysisd reload restarted the daemon".into());
+        }
+        if !matches!(self.manager.configuration().ruleset_synchronization(&[]).await,Err(Error::Http {body,..}) if body["error"]==3013)
+        {
+            return Err("disabled cluster ruleset synchronization was not an error".into());
+        }
         eventually(async || {
             match self
                 .manager
@@ -611,6 +787,14 @@ async fn native_configuration_content_rbac_and_upgrade_contracts() -> Result<()>
     case!(
         "security.restricted_identity_and_lifecycle",
         fixture.security()
+    );
+    case!(
+        "security.indexer_restricted_identity_and_lifecycle",
+        fixture.indexer_security()
+    );
+    case!(
+        "ingestion.native_indexed_inventory",
+        fixture.native_inventory()
     );
     case!(
         "upgrades.same_version_rejection_and_task_reads",

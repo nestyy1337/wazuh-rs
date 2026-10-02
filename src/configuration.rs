@@ -27,7 +27,89 @@ pub struct Synchronization {
 
 pub struct Configuration<'a>(pub(crate) &'a ManagerClient);
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReloadReceipt {
+    pub name: String,
+    pub msg: String,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RulesetSynchronization {
+    pub name: String,
+    pub synced: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Reviewed native routes in Wazuh 4.13.x and 4.14.x. Other versions require
+/// explicit handling through the raw client until reviewed.
+pub fn ruleset_workflows_available(version: &str) -> bool {
+    let parts = version
+        .trim_start_matches('v')
+        .split('.')
+        .collect::<Vec<_>>();
+    parts.len() == 3
+        && parts[0] == "4"
+        && matches!(parts[1], "13" | "14")
+        && !parts[2].is_empty()
+        && parts[2].bytes().all(|byte| byte.is_ascii_digit())
+}
+
 impl Configuration<'_> {
+    async fn require_ruleset_support(&self) -> Result<()> {
+        let info = self.0.info().await?;
+        if !ruleset_workflows_available(&info.api_version) {
+            return Err(Error::UnsupportedOperation {
+                operation: "analysisd reload and ruleset synchronization",
+                version: info.api_version,
+            });
+        }
+        Ok(())
+    }
+
+    /// Requests a ruleset reload on the local/master manager. This receipt
+    /// reports dispatch, not activation. There is no restart fallback.
+    pub async fn reload_analysisd(&self) -> Result<Batch<ReloadReceipt>> {
+        self.require_ruleset_support().await?;
+        self.0
+            .batch(Method::PUT, &["manager", "analysisd", "reload"], &[], None)
+            .await
+    }
+
+    /// An empty list explicitly selects all visible cluster nodes. Per-node
+    /// receipts and failures are retained, including partial dispatch.
+    pub async fn reload_cluster_analysisd(&self, nodes: &[&str]) -> Result<Batch<ReloadReceipt>> {
+        let query = nodes_query(nodes)?;
+        self.require_ruleset_support().await?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["cluster", "analysisd", "reload"],
+                &query,
+                None,
+            )
+            .await
+    }
+
+    /// Inspects custom ruleset synchronization, not activation. An empty list
+    /// selects all visible nodes; a disabled cluster remains an error.
+    pub async fn ruleset_synchronization(
+        &self,
+        nodes: &[&str],
+    ) -> Result<Batch<RulesetSynchronization>> {
+        let query = nodes_query(nodes)?;
+        self.require_ruleset_support().await?;
+        self.0
+            .batch(
+                Method::GET,
+                &["cluster", "ruleset", "synchronization"],
+                &query,
+                None,
+            )
+            .await
+    }
     /// Compares the endpoint's reported shared-file checksum with the manager's
     /// current merged file. Cached group_config_status is not an upload receipt.
     /// The upstream checksum route is deprecated but present in the 4.14 target.
@@ -192,6 +274,20 @@ impl Configuration<'_> {
         )
         .await
     }
+}
+
+fn nodes_query(nodes: &[&str]) -> Result<Vec<(String, String)>> {
+    for node in nodes {
+        segment(node)?;
+        if node.contains(',') {
+            return Err(Error::InvalidInput("node name cannot contain a comma"));
+        }
+    }
+    Ok(if nodes.is_empty() {
+        Vec::new()
+    } else {
+        vec![("nodes_list".into(), nodes.join(","))]
+    })
 }
 
 fn require_content(content: &str) -> Result<()> {

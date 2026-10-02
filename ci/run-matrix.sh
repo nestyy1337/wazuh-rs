@@ -84,6 +84,9 @@ sed '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>yes<\/e
     print "<command><name>wazuh-rs-marker</name><executable>wazuh-rs-marker</executable><timeout_allowed>no</timeout_allowed></command>"
     print "<active-response><command>wazuh-rs-marker</command><location>local</location><rules_id>100999</rules_id><timeout>0</timeout></active-response>"
   } {print}' > "$MATRIX_TMP/manager.conf"
+if [[ "$version" == 4.14.8 ]]; then
+  sed -i '/<indexer>/,/<\/indexer>/s/<enabled>no<\/enabled>/<enabled>yes<\/enabled>/' "$MATRIX_TMP/manager.conf"
+fi
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=wazuh-rs-fixture-ca' \
   -keyout "$MATRIX_TMP/certs/root-ca.key" -out "$MATRIX_TMP/certs/root-ca.pem" >/dev/null 2>&1

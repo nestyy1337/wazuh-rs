@@ -14,6 +14,7 @@ pub mod fim;
 pub mod health;
 pub mod http;
 pub mod indexer;
+pub mod indexer_security;
 pub mod inventory;
 pub mod inventory_search;
 pub mod manager;

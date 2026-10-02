@@ -4,6 +4,8 @@
   "catchup_cases": [
     "groups.add_replace_and_checksum_synchronization",
     "security.restricted_identity_and_lifecycle",
+    "security.indexer_restricted_identity_and_lifecycle",
+    "ingestion.native_indexed_inventory",
     "upgrades.same_version_rejection_and_task_reads",
     "content.configuration_activation_ingestion_and_cdb"
   ],

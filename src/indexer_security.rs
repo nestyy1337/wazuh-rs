@@ -1,0 +1,357 @@
+//! Native OpenSearch Security administration, independent of manager RBAC.
+
+use crate::{Error, IndexerClient, Method, Result, SecretString, types::segment};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fmt};
+
+#[derive(Clone, Deserialize)]
+pub struct User {
+    #[serde(default)]
+    pub backend_roles: Vec<String>,
+    #[serde(default)]
+    pub opendistro_security_roles: Vec<String>,
+    #[serde(default)]
+    pub attributes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub reserved: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default, rename = "static")]
+    pub static_: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl fmt::Debug for User {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("User")
+            .field("backend_roles", &self.backend_roles)
+            .field("opendistro_security_roles", &self.opendistro_security_roles)
+            .field("reserved", &self.reserved)
+            .field("hidden", &self.hidden)
+            .finish_non_exhaustive()
+    }
+}
+
+/// PUT replaces a user's writable configuration. Read metadata and hashes are
+/// deliberately excluded from this request type.
+#[derive(Clone)]
+pub struct UserDefinition {
+    password: SecretString,
+    pub backend_roles: Vec<String>,
+    pub opendistro_security_roles: Vec<String>,
+    pub attributes: BTreeMap<String, String>,
+}
+
+impl UserDefinition {
+    pub fn new(password: SecretString) -> Result<Self> {
+        if password.expose_secret().is_empty() {
+            return Err(Error::InvalidInput("password cannot be empty"));
+        }
+        Ok(Self {
+            password,
+            backend_roles: Vec::new(),
+            opendistro_security_roles: Vec::new(),
+            attributes: BTreeMap::new(),
+        })
+    }
+}
+
+impl fmt::Debug for UserDefinition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UserDefinition").finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IndexPermission {
+    pub index_patterns: Vec<String>,
+    pub allowed_actions: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dls: String,
+    #[serde(default)]
+    pub fls: Vec<String>,
+    #[serde(default)]
+    pub masked_fields: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TenantPermission {
+    pub tenant_patterns: Vec<String>,
+    pub allowed_actions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RoleDefinition {
+    #[serde(default)]
+    pub cluster_permissions: Vec<String>,
+    #[serde(default)]
+    pub index_permissions: Vec<IndexPermission>,
+    #[serde(default)]
+    pub tenant_permissions: Vec<TenantPermission>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Role {
+    #[serde(flatten)]
+    pub definition: RoleDefinition,
+    #[serde(default)]
+    pub reserved: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default, rename = "static")]
+    pub static_: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RoleMappingDefinition {
+    #[serde(default)]
+    pub backend_roles: Vec<String>,
+    #[serde(default)]
+    pub and_backend_roles: Vec<String>,
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    #[serde(default)]
+    pub users: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RoleMapping {
+    #[serde(flatten)]
+    pub definition: RoleMappingDefinition,
+    #[serde(default)]
+    pub reserved: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Account {
+    pub user_name: String,
+    #[serde(default)]
+    pub backend_roles: Vec<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Mutation {
+    pub status: String,
+    pub message: String,
+}
+
+pub struct IndexerSecurity<'a>(pub(crate) &'a IndexerClient);
+
+impl IndexerSecurity<'_> {
+    pub async fn account(&self) -> Result<Account> {
+        self.read(
+            Method::GET,
+            &["_plugins", "_security", "api", "account"],
+            None,
+        )
+        .await
+    }
+
+    pub async fn users(&self) -> Result<BTreeMap<String, User>> {
+        self.read(
+            Method::GET,
+            &["_plugins", "_security", "api", "internalusers"],
+            None,
+        )
+        .await
+    }
+
+    pub async fn user(&self, name: &str) -> Result<User> {
+        name_valid(name)?;
+        let mut users: BTreeMap<String, User> = self
+            .read(
+                Method::GET,
+                &["_plugins", "_security", "api", "internalusers", name],
+                None,
+            )
+            .await?;
+        users
+            .remove(name)
+            .ok_or(Error::Protocol("requested indexer user is missing"))
+    }
+
+    pub async fn put_user(&self, name: &str, user: &UserDefinition) -> Result<Mutation> {
+        name_valid(name)?;
+        strings(&user.backend_roles)?;
+        strings(&user.opendistro_security_roles)?;
+        let body = json!({"password":user.password.expose_secret(), "backend_roles":user.backend_roles, "opendistro_security_roles":user.opendistro_security_roles, "attributes":user.attributes});
+        self.read(
+            Method::PUT,
+            &["_plugins", "_security", "api", "internalusers", name],
+            Some(&body),
+        )
+        .await
+    }
+
+    pub async fn delete_user(&self, name: &str) -> Result<Mutation> {
+        name_valid(name)?;
+        self.read(
+            Method::DELETE,
+            &["_plugins", "_security", "api", "internalusers", name],
+            None,
+        )
+        .await
+    }
+
+    pub async fn roles(&self) -> Result<BTreeMap<String, Role>> {
+        self.read(
+            Method::GET,
+            &["_plugins", "_security", "api", "roles"],
+            None,
+        )
+        .await
+    }
+
+    pub async fn role(&self, name: &str) -> Result<Role> {
+        name_valid(name)?;
+        let mut roles: BTreeMap<String, Role> = self
+            .read(
+                Method::GET,
+                &["_plugins", "_security", "api", "roles", name],
+                None,
+            )
+            .await?;
+        roles
+            .remove(name)
+            .ok_or(Error::Protocol("requested indexer role is missing"))
+    }
+
+    pub async fn put_role(&self, name: &str, role: &RoleDefinition) -> Result<Mutation> {
+        name_valid(name)?;
+        strings(&role.cluster_permissions)?;
+        for permission in &role.index_permissions {
+            nonempty(&permission.index_patterns)?;
+            nonempty(&permission.allowed_actions)?;
+            strings(&permission.fls)?;
+            strings(&permission.masked_fields)?;
+            if !permission.dls.is_empty()
+                && !serde_json::from_str::<Value>(&permission.dls)?.is_object()
+            {
+                return Err(Error::InvalidInput("document filter must be a JSON object"));
+            }
+        }
+        for permission in &role.tenant_permissions {
+            nonempty(&permission.tenant_patterns)?;
+            nonempty(&permission.allowed_actions)?;
+        }
+        self.read(
+            Method::PUT,
+            &["_plugins", "_security", "api", "roles", name],
+            Some(&serde_json::to_value(role)?),
+        )
+        .await
+    }
+
+    pub async fn delete_role(&self, name: &str) -> Result<Mutation> {
+        name_valid(name)?;
+        self.read(
+            Method::DELETE,
+            &["_plugins", "_security", "api", "roles", name],
+            None,
+        )
+        .await
+    }
+
+    pub async fn role_mappings(&self) -> Result<BTreeMap<String, RoleMapping>> {
+        self.read(
+            Method::GET,
+            &["_plugins", "_security", "api", "rolesmapping"],
+            None,
+        )
+        .await
+    }
+
+    pub async fn role_mapping(&self, name: &str) -> Result<RoleMapping> {
+        name_valid(name)?;
+        let mut mappings: BTreeMap<String, RoleMapping> = self
+            .read(
+                Method::GET,
+                &["_plugins", "_security", "api", "rolesmapping", name],
+                None,
+            )
+            .await?;
+        mappings
+            .remove(name)
+            .ok_or(Error::Protocol("requested indexer role mapping is missing"))
+    }
+
+    pub async fn put_role_mapping(
+        &self,
+        name: &str,
+        mapping: &RoleMappingDefinition,
+    ) -> Result<Mutation> {
+        name_valid(name)?;
+        strings(&mapping.backend_roles)?;
+        strings(&mapping.and_backend_roles)?;
+        strings(&mapping.hosts)?;
+        strings(&mapping.users)?;
+        self.read(
+            Method::PUT,
+            &["_plugins", "_security", "api", "rolesmapping", name],
+            Some(&serde_json::to_value(mapping)?),
+        )
+        .await
+    }
+
+    pub async fn delete_role_mapping(&self, name: &str) -> Result<Mutation> {
+        name_valid(name)?;
+        self.read(
+            Method::DELETE,
+            &["_plugins", "_security", "api", "rolesmapping", name],
+            None,
+        )
+        .await
+    }
+
+    async fn read<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &[&str],
+        body: Option<&Value>,
+    ) -> Result<T> {
+        self.0
+            .raw(method, path, &[], body.map(crate::RequestBody::Json))
+            .await?
+            .json()
+            .await
+    }
+}
+
+fn name_valid(name: &str) -> Result<()> {
+    segment(name)?;
+    if name.contains('*') || name.chars().any(char::is_control) {
+        return Err(Error::InvalidInput("invalid indexer security name"));
+    }
+    Ok(())
+}
+
+fn strings(values: &[String]) -> Result<()> {
+    if values
+        .iter()
+        .any(|value| value.is_empty() || value.chars().any(char::is_control))
+    {
+        return Err(Error::InvalidInput(
+            "security values must be nonempty and contain no controls",
+        ));
+    }
+    Ok(())
+}
+
+fn nonempty(values: &[String]) -> Result<()> {
+    if values.is_empty() {
+        return Err(Error::InvalidInput("permission needs patterns and actions"));
+    }
+    strings(values)
+}
