@@ -11,6 +11,7 @@ use wazuh_rs::{
     indexer::{AlertQuery, CveId, InventoryKind, InventoryQuery, TimeRange, VulnerabilityQuery},
     indexer_security::{IndexPermission, RoleDefinition, RoleMappingDefinition, UserDefinition},
     poll::{WaitOptions, WaitOutcome},
+    rule_authoring::{CustomRule, ListLookup, RuleFile},
     security::{Effect, PolicyDefinition},
     tasks::UpgradeOptions,
 };
@@ -621,7 +622,21 @@ impl Fixture {
             )
         })
         .await?;
-        let rule = "<group name=\"wazuh_rs_catchup,\"><rule id=\"110010\" level=\"7\"><decoded_as>wazuh-rs-catchup</decoded_as><description>Catch-up fixture marker.</description></rule><rule id=\"110011\" level=\"0\"><if_sid>110010</if_sid><list field=\"catchup.user\" lookup=\"match_key\">etc/lists/wazuh-rs-catchup</list><description>Catch-up fixture allowlist.</description></rule></group>";
+        let rule = RuleFile::new("wazuh_rs_catchup")
+            .rule(
+                CustomRule::new(110010, 7, "Catch-up fixture marker.")
+                    .decoded_as("wazuh-rs-catchup"),
+            )
+            .rule(
+                CustomRule::new(110011, 0, "Catch-up fixture allowlist.")
+                    .if_sid(110010)
+                    .list(
+                        "catchup.user",
+                        "etc/lists/wazuh-rs-catchup",
+                        ListLookup::MatchKey,
+                    ),
+            )
+            .to_xml()?;
         let decoder = "<decoder name=\"wazuh-rs-catchup\"><prematch>^wazuh-rs-catchup </prematch><regex>^wazuh-rs-catchup (\\S+)</regex><order>catchup.user</order></decoder>";
         let configuration = "<agent_config><localfile><location>/fixtures/catchup.log</location><log_format>syslog</log_format></localfile></agent_config>";
         let original = self.manager.configuration().manager().await?;
@@ -665,7 +680,7 @@ impl Fixture {
         successful(
             self.manager
                 .content(ContentKind::Rules)
-                .put("wazuh-rs-catchup.xml", rule, false)
+                .put("wazuh-rs-catchup.xml", &rule, false)
                 .await?,
         )?;
         for kind in [

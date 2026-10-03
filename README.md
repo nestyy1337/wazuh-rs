@@ -15,7 +15,7 @@ The first implementation targets the Wazuh **4.14.x** manager API, using the **4
 | Collection health | Endpoint send/buffer counters, logcollector events/drops, manager and per-agent daemon metrics, manager/node status and logs, cluster nodes and synchronization health |
 | File integrity | Query current file records and last scan, request a scan, search indexed change events |
 | Configuration assessment | Policies, scores, checks, failed findings and remediation |
-| Detection | Rules, decoders, logtest session reuse and closure; rule/decoder/CDB file list, raw or parsed reads, upload and delete |
+| Detection | Rules, decoders, logtest session reuse and closure; custom rule builders; rule/decoder/CDB file list, raw or parsed reads, upload and delete |
 | Configuration | Full manager/shared-group configuration reads and replacement, manager validation, explicit analysisd reload, cluster ruleset synchronization and active-setting waits |
 | Upgrades and tasks | Explicit-version upgrades, custom repositories and manager-local WPK sources, latest results, task lists and receipt-bound completion waits |
 | Manager RBAC | Users, roles, policies, mapping rules, current identity and privilege discovery |
@@ -120,6 +120,30 @@ The optional `tracing` feature records route templates, operation/request IDs, m
 Manager policies and mapping rules have `edit()` helpers that bind their IDs and retain the submitted policy/rule object. Change selected policy fields or replace its definition, then call `security().edit_policy(&edit)` or `edit_mapping_rule(&edit)`. Indexer roles and mappings retrieved through named or collection reads also bind their names; mutate the edit's `definition` and submit with `edit_role` or `edit_role_mapping`. Indexer edits exclude top-level read metadata and retain permission extensions. Extension fields cannot repeat modeled permission fields. These are full replacements without atomic concurrency checks; concurrent writers can overwrite one another.
 
 `LogtestResult::typed_output()` decodes matched rule IDs, levels, firing counts and decoder names while retaining unmodeled fields and the original output. Numeric and string rule IDs are accepted. Missing/null decoders and the documented `"None"` value mean no decoder. Typed output Debug omits event data.
+
+`rule_authoring` builds new custom rule files with explicit regex engines, negation, decoder selection, parent IDs, dynamic fields, program/location patterns, groups and CDB key lookups. It restricts new IDs to the recommended 100000..=120000 range, accepts levels 0..=16, detects duplicate IDs within the file and requires local parents before children. Existing XML editing and correlation rules are outside this builder's scope.
+
+```rust,no_run
+use wazuh_rs::{ManagerClient, content::ContentKind,
+    rule_authoring::{CustomRule, Pattern, RegexType, RuleFile}};
+
+async fn upload_rule(manager: &ManagerClient) -> wazuh_rs::Result<()> {
+    let xml = RuleFile::new("custom_json")
+        .rule(CustomRule::new(110001, 5, "Known JSON event.")
+            .decoded_as("json")
+            .field("event.kind", Pattern::new("^known-event$", RegexType::Pcre2)))
+        .to_xml()?;
+    let receipt = manager.content(ContentKind::Rules)
+        .directory("etc/rules")?
+        .put("custom_json.xml", &xml, false).await?;
+    if !receipt.is_success() {
+        return Err(wazuh_rs::Error::InvalidInput("rule upload had item failures"));
+    }
+    Ok(())
+}
+```
+
+Validation follows the pinned [Wazuh rule loader](https://github.com/wazuh/wazuh/blob/v4.14.8/src/analysisd/rules.c) and [XML parser](https://github.com/wazuh/wazuh/blob/v4.14.8/src/os_xml/os_xml.c). That parser leaves XML entities unchanged, so the builder rejects `<` and `&` rather than silently changing patterns. It also rejects invalid XML characters, text of 20480 bytes or more, trailing odd backslashes and unsafe names/list paths. Regex syntax, installed decoder/list/parent references and ID collisions with other files require server validation. Upload does not activate rules. Validate the manager configuration, explicitly reload where supported, then use logtest and ingestion evidence to check the result.
 
 Decode errors retain up to 16 KiB of original response bytes through `DecodeError::body_excerpt()` and report truncation. Explicit access can expose secrets or event data; ordinary diagnostics and error chains omit these bytes. Wazuh envelope errors also retain HTTP status and headers. `Error::Api` patterns must account for the added `response` field; malformed HTTP response envelopes use `Error::ResponseProtocol`.
 

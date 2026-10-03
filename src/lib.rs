@@ -23,6 +23,7 @@ pub mod pagination;
 pub mod poll;
 pub mod response;
 pub mod rootcheck;
+pub mod rule_authoring;
 pub mod sca;
 pub mod search;
 pub mod security;
