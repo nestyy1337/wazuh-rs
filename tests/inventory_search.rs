@@ -237,3 +237,40 @@ async fn inventory_hunt_retains_partial_search_and_groups_evidence_by_endpoint()
     assert_eq!(report.query["inventory"], "packages");
     assert_ne!(report.query["search"], Value::Null);
 }
+
+#[tokio::test]
+async fn offset_pages_stay_within_the_hit_window_and_never_scroll() {
+    let server = Server::start(|request| {
+        assert_eq!(request.body["from"], 40);
+        assert_eq!(request.body["size"], 20);
+        Reply::json(200, search(json!([]), 45))
+    })
+    .await;
+    let client = server.indexer();
+    client
+        .search_vulnerabilities(
+            &VulnerabilityQuery::new()
+                .page_size(20)
+                .options(SearchOptions::new().from(40)),
+        )
+        .await
+        .unwrap();
+    assert!(
+        client
+            .search_alerts(
+                &AlertQuery::new(interval())
+                    .page_size(100)
+                    .options(SearchOptions::new().from(9_901)),
+            )
+            .await
+            .is_err()
+    );
+    let query = InventoryQuery::new(InventoryKind::Packages).options(SearchOptions::new().from(1));
+    assert!(
+        client
+            .scroll_inventory(&query, Duration::from_secs(30))
+            .await
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), 1);
+}

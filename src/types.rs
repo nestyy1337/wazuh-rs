@@ -166,6 +166,10 @@ impl Query {
     pub fn sort(self, fields: impl Into<String>) -> Self {
         self.filter("sort", fields)
     }
+    /// Requests only these comma-separated fields. Include `id` when reading agents.
+    pub fn select(self, fields: impl Into<String>) -> Self {
+        self.filter("select", fields)
+    }
     pub(crate) fn params(&self) -> Result<Vec<(String, String)>> {
         if !(1..=5000).contains(&self.limit) {
             return Err(Error::InvalidInput("page limit must be 1 to 5000"));

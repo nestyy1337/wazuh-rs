@@ -3,6 +3,7 @@
 use crate::{
     AgentId, AgentRef, Batch, Error, IndexerClient, ManagerClient, Query, Result,
     agents::Agent,
+    error::ErrorDiagnostics,
     fim::{FileRecord, LastScan},
     indexer::{
         Alert, AlertQuery, CveId, Indicator, InventoryDocument, InventoryQuery, SearchHit,
@@ -11,12 +12,13 @@ use crate::{
     inventory::{OsInventory, Package, Port, Process, Service, User},
     response::DispatchReceipt,
     sca::{Check, Policy},
+    search::SearchOptions,
 };
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -24,47 +26,127 @@ pub enum Section<T> {
     Available {
         retrieved_at: DateTime<Utc>,
         limited: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pagination: Option<Pagination>,
         data: T,
     },
     Unavailable {
         retrieved_at: DateTime<Utc>,
         error: String,
+        diagnostics: ErrorDiagnostics,
+        #[serde(skip)]
+        source: Arc<Error>,
     },
 }
 
 impl<T> Section<T> {
-    fn unavailable(error: impl ToString) -> Self {
+    fn unavailable(error: impl Into<Arc<Error>>) -> Self {
+        let source = error.into();
         Self::Unavailable {
             retrieved_at: Utc::now(),
-            error: error.to_string(),
+            error: source.to_string(),
+            diagnostics: source.diagnostics(),
+            source,
         }
+    }
+
+    /// Full response details can contain credentials or event data. They are
+    /// excluded from report serialization and ordinary Debug output.
+    pub fn source_error(&self) -> Option<&Error> {
+        match self {
+            Self::Unavailable { source, .. } => Some(source),
+            Self::Available { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Pagination {
+    pub offset: usize,
+    pub limit: usize,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Page {
+    offset: usize,
+    limit: usize,
+}
+
+impl Page {
+    fn query(self) -> Query {
+        Query::new().offset(self.offset).limit(self.limit)
+    }
+
+    fn pagination(self, has_more: bool) -> Pagination {
+        Pagination {
+            offset: self.offset,
+            limit: self.limit,
+            has_more,
+        }
+    }
+
+    fn validate(self, search: bool) -> Result<()> {
+        self.query().params()?;
+        if search && self.offset.saturating_add(self.limit) > 10_000 {
+            return Err(Error::InvalidInput(
+                "triage search offset plus limit must not exceed 10000",
+            ));
+        }
+        Ok(())
     }
 }
 
 async fn batch_section<T>(
     future: impl std::future::Future<Output = Result<Batch<T>>>,
+    page: Option<Page>,
 ) -> Section<Batch<T>> {
     match future.await {
-        Ok(data) => Section::Available {
-            retrieved_at: Utc::now(),
-            limited: data.has_more(0) || !data.is_success(),
-            data,
-        },
+        Ok(data) => {
+            let offset = page.map_or(0, |page| page.offset);
+            let has_more = data.has_more(offset);
+            Section::Available {
+                retrieved_at: Utc::now(),
+                limited: offset > 0 || has_more || !data.is_success(),
+                pagination: page.map(|page| page.pagination(has_more)),
+                data,
+            }
+        }
         Err(error) => Section::unavailable(error),
     }
 }
 
 async fn search_section<T>(
     future: impl std::future::Future<Output = Result<SearchResponse<T>>>,
+    page: Page,
 ) -> Section<SearchResponse<T>> {
     match future.await {
-        Ok(data) => Section::Available {
-            retrieved_at: Utc::now(),
-            limited: data.is_truncated() || !data.is_complete(),
-            data,
-        },
+        Ok(data) => {
+            let has_more = data.has_more(page.offset);
+            Section::Available {
+                retrieved_at: Utc::now(),
+                limited: page.offset > 0 || has_more || !data.is_complete(),
+                pagination: Some(page.pagination(has_more)),
+                data,
+            }
+        }
         Err(error) => Section::unavailable(error),
     }
+}
+
+/// Triage collections that support independent offset pagination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TriageSection {
+    Packages,
+    Processes,
+    Ports,
+    Services,
+    Users,
+    Policies,
+    Files,
+    Alerts,
+    FileChanges,
+    Vulnerabilities,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +155,8 @@ pub struct TriageOptions {
     pub page_size: usize,
     pub minimum_alert_level: u8,
     pub max_policies: usize,
+    pages: BTreeMap<TriageSection, Page>,
+    checks_pages: BTreeMap<String, Page>,
 }
 
 impl TriageOptions {
@@ -82,7 +166,41 @@ impl TriageOptions {
             page_size: 100,
             minimum_alert_level: 10,
             max_policies: 20,
+            pages: BTreeMap::new(),
+            checks_pages: BTreeMap::new(),
         }
+    }
+
+    /// Overrides pagination for one collection. Other sections keep their own pages.
+    pub fn section_page(mut self, section: TriageSection, offset: usize, limit: usize) -> Self {
+        self.pages.insert(section, Page { offset, limit });
+        self
+    }
+
+    /// Overrides the failed-check page for one policy, independent of the policy list.
+    pub fn policy_checks_page(
+        mut self,
+        policy_id: impl Into<String>,
+        offset: usize,
+        limit: usize,
+    ) -> Self {
+        self.checks_pages
+            .insert(policy_id.into(), Page { offset, limit });
+        self
+    }
+
+    fn page(&self, section: TriageSection) -> Page {
+        self.pages.get(&section).copied().unwrap_or(Page {
+            offset: 0,
+            limit: self.page_size,
+        })
+    }
+
+    fn checks_page(&self, policy_id: &str) -> Page {
+        self.checks_pages.get(policy_id).copied().unwrap_or(Page {
+            offset: 0,
+            limit: self.page_size,
+        })
     }
 }
 
@@ -188,8 +306,39 @@ impl SocClient {
                 "max_policies must be 1 to 100 and alert level 0 to 16",
             ));
         }
-        let query = Query::new().limit(options.page_size);
-        query.params()?;
+        Page {
+            offset: 0,
+            limit: options.page_size,
+        }
+        .validate(false)?;
+        for (section, page) in &options.pages {
+            page.validate(matches!(
+                section,
+                TriageSection::Alerts | TriageSection::FileChanges | TriageSection::Vulnerabilities
+            ))?;
+        }
+        for (policy_id, page) in &options.checks_pages {
+            crate::types::segment(policy_id)?;
+            page.validate(false)?;
+        }
+
+        let packages_page = options.page(TriageSection::Packages);
+        let processes_page = options.page(TriageSection::Processes);
+        let ports_page = options.page(TriageSection::Ports);
+        let services_page = options.page(TriageSection::Services);
+        let users_page = options.page(TriageSection::Users);
+        let policies_page = options.page(TriageSection::Policies);
+        let files_page = options.page(TriageSection::Files);
+        let alerts_page = options.page(TriageSection::Alerts);
+        let changes_page = options.page(TriageSection::FileChanges);
+        let vulnerabilities_page = options.page(TriageSection::Vulnerabilities);
+        let packages_query = packages_page.query();
+        let processes_query = processes_page.query();
+        let ports_query = ports_page.query();
+        let services_query = services_page.query();
+        let users_query = users_page.query();
+        let policies_query = policies_page.query();
+        let files_query = files_page.query();
         let inventory = self.manager.inventory();
         let agents = self.manager.agents();
         let sca = self.manager.sca();
@@ -197,14 +346,18 @@ impl SocClient {
         let alerts_query = AlertQuery::new(options.time.clone())
             .agent(agent)
             .minimum_level(options.minimum_alert_level)
-            .page_size(options.page_size);
+            .page_size(alerts_page.limit)
+            .options(SearchOptions::new().from(alerts_page.offset));
         let changes_query = AlertQuery::new(options.time.clone())
             .agent(agent)
             .filter(json!({"exists": {"field": "syscheck.path"}}))
-            .page_size(options.page_size);
+            .page_size(changes_page.limit)
+            .options(SearchOptions::new().from(changes_page.offset));
         let vulnerabilities_query = VulnerabilityQuery::new()
             .agent(agent)
-            .page_size(options.page_size);
+            .page_size(vulnerabilities_page.limit)
+            .priority_order()
+            .options(SearchOptions::new().from(vulnerabilities_page.offset));
         let (
             identity,
             os,
@@ -220,40 +373,58 @@ impl SocClient {
             file_changes,
             vulnerabilities,
         ) = futures_util::join!(
-            batch_section(agents.get(agent)),
-            batch_section(inventory.os(agent)),
-            batch_section(inventory.packages(agent, &query)),
-            batch_section(inventory.processes(agent, &query)),
-            batch_section(inventory.ports(agent, &query)),
-            batch_section(inventory.services(agent, &query)),
-            batch_section(inventory.users(agent, &query)),
-            batch_section(sca.policies(agent, &query)),
-            batch_section(fim.files(agent, &query)),
-            batch_section(fim.last_scan(agent)),
-            search_section(self.indexer.search_alerts(&alerts_query)),
-            search_section(self.indexer.search_alerts(&changes_query)),
-            search_section(self.indexer.search_vulnerabilities(&vulnerabilities_query))
+            batch_section(agents.identity(agent), None),
+            batch_section(inventory.os(agent), None),
+            batch_section(
+                inventory.packages(agent, &packages_query),
+                Some(packages_page)
+            ),
+            batch_section(
+                inventory.processes(agent, &processes_query),
+                Some(processes_page)
+            ),
+            batch_section(inventory.ports(agent, &ports_query), Some(ports_page)),
+            batch_section(
+                inventory.services(agent, &services_query),
+                Some(services_page)
+            ),
+            batch_section(inventory.users(agent, &users_query), Some(users_page)),
+            batch_section(sca.policies(agent, &policies_query), Some(policies_page)),
+            batch_section(fim.files(agent, &files_query), Some(files_page)),
+            batch_section(fim.last_scan(agent), None),
+            search_section(self.indexer.search_alerts(&alerts_query), alerts_page),
+            search_section(self.indexer.search_alerts(&changes_query), changes_page),
+            search_section(
+                self.indexer.search_vulnerabilities(&vulnerabilities_query),
+                vulnerabilities_page
+            )
         );
         let failed_checks = match &policies {
             Section::Available { data, limited, .. } => {
                 let limited = *limited || data.affected_items.len() > options.max_policies;
-                let checks_query = query.clone().filter("result", "failed");
-                let mut checks: Vec<_> =
-                    stream::iter(data.affected_items.iter().take(options.max_policies))
-                        .map(|policy| async {
-                            PolicyChecks {
-                                policy_id: policy.policy_id.clone(),
-                                checks: batch_section(sca.checks(
-                                    agent,
-                                    &policy.policy_id,
-                                    &checks_query,
-                                ))
-                                .await,
-                            }
-                        })
-                        .buffer_unordered(4)
-                        .collect()
-                        .await;
+                let policy_ids: Vec<_> = data
+                    .affected_items
+                    .iter()
+                    .take(options.max_policies)
+                    .map(|policy| policy.policy_id.clone())
+                    .collect();
+                let mut checks: Vec<_> = stream::iter(policy_ids)
+                    .map(|policy_id| {
+                        let sca = &sca;
+                        let page = options.checks_page(&policy_id);
+                        let checks_query = page.query().filter("result", "failed");
+                        async move {
+                            let checks = batch_section(
+                                sca.checks(agent, &policy_id, &checks_query),
+                                Some(page),
+                            )
+                            .await;
+                            PolicyChecks { policy_id, checks }
+                        }
+                    })
+                    .buffer_unordered(4)
+                    .collect()
+                    .await;
                 checks.sort_by(|a, b| a.policy_id.cmp(&b.policy_id));
                 let limited = limited
                     || checks
@@ -262,10 +433,11 @@ impl SocClient {
                 Section::Available {
                     retrieved_at: Utc::now(),
                     limited,
+                    pagination: None,
                     data: checks,
                 }
             }
-            Section::Unavailable { .. } => Section::unavailable("policy list unavailable"),
+            Section::Unavailable { source, .. } => Section::unavailable(source.clone()),
         };
         Ok(TriageReport {
             agent: AgentRef {

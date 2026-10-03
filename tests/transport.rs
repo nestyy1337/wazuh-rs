@@ -114,9 +114,18 @@ async fn body_failures_keep_success_or_error_evidence() {
             .unwrap_err();
         assert_eq!(error.status().unwrap().as_u16(), status);
         assert_eq!(error.headers().unwrap()["x-evidence"], "present");
+        let diagnostics = error.diagnostics();
+        assert_eq!(diagnostics.http_status, Some(status));
+        assert!(
+            !serde_json::to_string(&diagnostics)
+                .unwrap()
+                .contains("partial-body")
+        );
         if status == 200 {
             assert!(matches!(error, Error::Body { received: 12, .. }));
         } else {
+            assert_eq!(diagnostics.body_incomplete, Some(true));
+            assert_eq!(diagnostics.cause.as_ref().unwrap().kind, "body");
             assert!(
                 matches!(&error, Error::Http { body_incomplete: true, body, body_error:Some(cause), .. } if body == "partial-body" && matches!(cause.as_ref(),Error::Body {received:12,..}))
             );
@@ -133,6 +142,9 @@ async fn error_body_deadlines_retain_the_underlying_cause() {
         .manager()
         .with_request_options(RequestOptions::new().operation_timeout(Duration::from_millis(30)));
     let error = client.agents().list(&Query::new()).await.unwrap_err();
+    let diagnostics = error.diagnostics();
+    assert_eq!(diagnostics.cause.as_ref().unwrap().kind, "deadline");
+    assert!(diagnostics.cause.as_ref().unwrap().timed_out);
     assert!(
         matches!(error, Error::Http {status:403,body_error:Some(cause),body_incomplete:true,..} if matches!(cause.as_ref(),Error::Deadline {response:Some(_),..}))
     );

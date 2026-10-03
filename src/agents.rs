@@ -105,7 +105,17 @@ impl Agents<'_> {
             .bounded_pages(vec!["agents".into()], query, max_pages)
     }
     pub async fn get(&self, id: &AgentId) -> Result<Batch<Agent>> {
-        self.list(&Query::new().filter("agents_list", id.as_str()))
+        self.get_with_query(id, &Query::new()).await
+    }
+    /// Reads one agent with a projection or other list options. The ID overrides
+    /// any `agents_list` filter in the supplied query.
+    pub async fn get_with_query(&self, id: &AgentId, query: &Query) -> Result<Batch<Agent>> {
+        self.list(&query.clone().filter("agents_list", id.as_str()))
+            .await
+    }
+    /// Reads enrollment identity without requesting inventory or configuration fields.
+    pub async fn identity(&self, id: &AgentId) -> Result<Batch<Agent>> {
+        self.get_with_query(id, &Query::new().select("id,name,status").limit(1))
             .await
     }
     pub async fn register(&self, name: &str, ip: &str) -> Result<Registration> {

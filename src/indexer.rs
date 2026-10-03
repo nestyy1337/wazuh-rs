@@ -295,6 +295,7 @@ pub struct VulnerabilityQuery {
     filters: Vec<Value>,
     size: usize,
     options: SearchOptions,
+    priority_order: bool,
 }
 impl Default for VulnerabilityQuery {
     fn default() -> Self {
@@ -302,6 +303,7 @@ impl Default for VulnerabilityQuery {
             filters: Vec::new(),
             size: 100,
             options: SearchOptions::default(),
+            priority_order: false,
         }
     }
 }
@@ -341,8 +343,37 @@ impl VulnerabilityQuery {
         self.options = options;
         self
     }
+    /// Orders Critical, High, Medium and Low findings before unknown severities,
+    /// then by descending CVSS. An explicit sort in SearchOptions overrides this order.
+    pub fn priority_order(mut self) -> Self {
+        self.priority_order = true;
+        self
+    }
     fn body(&self) -> Result<Value> {
         let mut body = search_body(self.filters.clone(), self.size)?;
+        if self.priority_order {
+            let query = body["query"].take();
+            body["query"] = json!({"function_score": {
+                "query": query,
+                "score_mode": "max",
+                "boost_mode": "replace",
+                "functions": [
+                    {"filter": {"terms": {"vulnerability.severity": ["Critical", "critical", "CRITICAL"]}}, "weight": 4},
+                    {"filter": {"terms": {"vulnerability.severity": ["High", "high", "HIGH"]}}, "weight": 3},
+                    {"filter": {"terms": {"vulnerability.severity": ["Medium", "medium", "MEDIUM"]}}, "weight": 2},
+                    {"filter": {"terms": {"vulnerability.severity": ["Low", "low", "LOW"]}}, "weight": 1},
+                    {"filter": {"match_all": {}}, "weight": 0}
+                ]
+            }});
+            body["sort"] = json!([
+                {"_score": {"order": "desc"}},
+                {"vulnerability.score.base": {"order": "desc", "missing": "_last", "unmapped_type": "float"}},
+                {"vulnerability.id": {"order": "asc", "missing": "_last", "unmapped_type": "keyword"}},
+                {"package.name": {"order": "asc", "missing": "_last", "unmapped_type": "keyword"}},
+                {"package.version": {"order": "asc", "missing": "_last", "unmapped_type": "keyword"}},
+                {"package.architecture": {"order": "asc", "missing": "_last", "unmapped_type": "keyword"}}
+            ]);
+        }
         self.options.apply(&mut body)?;
         Ok(body)
     }
@@ -505,7 +536,13 @@ impl<T> SearchResponse<T> {
         !self.timed_out && self.shards.failed == 0
     }
     pub fn is_truncated(&self) -> bool {
-        !self.hits.total.is_exact() || self.hits.hits.len() < self.hits.total.value()
+        self.has_more(0)
+    }
+    /// Whether the reported total permits another page after this offset.
+    /// Inexact totals remain conservative. Also inspect `is_complete()`.
+    pub fn has_more(&self, offset: usize) -> bool {
+        !self.hits.total.is_exact()
+            || offset.saturating_add(self.hits.hits.len()) < self.hits.total.value()
     }
 }
 

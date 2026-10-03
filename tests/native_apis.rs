@@ -8,6 +8,51 @@ use wazuh_rs::{
 };
 
 #[tokio::test]
+async fn agent_lookup_supports_projection_and_preserves_the_requested_id() {
+    let server = Server::start(|request| {
+        assert_eq!(request.path, "/agents");
+        assert_eq!(request.query["agents_list"], "001");
+        if let Some(select) = request.query.get("select") {
+            assert_eq!(select, "id,name,status");
+            assert_eq!(request.query["limit"], "1");
+        }
+        Reply::json(
+            200,
+            batch(json!([{"id":"001","name":"host","status":"active"}]), 1),
+        )
+    })
+    .await;
+    let client = server.manager();
+    let agent = AgentId::new("001").unwrap();
+    client.agents().get(&agent).await.unwrap();
+    let projected = client
+        .agents()
+        .get_with_query(
+            &agent,
+            &Query::new()
+                .select("id,name,status")
+                .limit(1)
+                .filter("agents_list", "002"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(projected.affected_items[0].id, agent);
+    assert_eq!(
+        client
+            .agents()
+            .identity(&agent)
+            .await
+            .unwrap()
+            .affected_items[0]
+            .name
+            .as_deref(),
+        Some("host")
+    );
+    assert_eq!(server.requests().len(), 3);
+    assert!(!server.requests()[0].query.contains_key("select"));
+}
+
+#[tokio::test]
 async fn smaller_native_reads_and_session_closure_use_native_routes() {
     let server=Server::start(|request| {
         match (request.method.as_str(),request.path.as_str()) {

@@ -95,6 +95,7 @@ pub struct SearchOptions {
     sort: Vec<(String, SortOrder)>,
     aggregations: BTreeMap<String, Aggregation>,
     aggregations_only: bool,
+    from: usize,
 }
 
 impl SearchOptions {
@@ -111,6 +112,13 @@ impl SearchOptions {
 
     pub fn aggregate(mut self, name: impl Into<String>, aggregation: Aggregation) -> Self {
         self.aggregations.insert(name.into(), aggregation);
+        self
+    }
+
+    /// Skips leading hits for offset pagination. `from` plus the page size must
+    /// stay within the indexer's 10,000 hit window; scroll for deeper reads.
+    pub fn from(mut self, from: usize) -> Self {
+        self.from = from;
         self
     }
 
@@ -145,10 +153,22 @@ impl SearchOptions {
         if self.aggregations_only {
             body["size"] = json!(0);
         }
+        if self.from > 0 {
+            let size = body["size"].as_u64().unwrap_or(0) as usize;
+            if self.from.saturating_add(size) > 10_000 {
+                return Err(Error::InvalidInput(
+                    "from plus page size must not exceed 10000; scroll deeper results",
+                ));
+            }
+            body["from"] = json!(self.from);
+        }
         Ok(())
     }
 
     pub(crate) fn scroll_sort(&self) -> Result<bool> {
+        if self.from > 0 {
+            return Err(Error::InvalidInput("scrolling starts at the first hit"));
+        }
         if self.aggregations_only || !self.aggregations.is_empty() {
             return Err(Error::InvalidInput(
                 "run aggregations as a separate search before scrolling hits",

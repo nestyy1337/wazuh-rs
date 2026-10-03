@@ -5,7 +5,8 @@ use reqwest::{StatusCode, header::HeaderMap};
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Whether a failed request may have reached the server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Delivery {
     NotSent,
     Unknown,
@@ -134,6 +135,28 @@ pub enum Error {
     },
 }
 
+/// Report diagnostics without response bodies, headers, URLs or server messages.
+/// Inspect the original error explicitly when response values are needed.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ErrorDiagnostics {
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_code: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Delivery>,
+    pub timed_out: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_incomplete: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Box<ErrorDiagnostics>>,
+}
+
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
@@ -150,6 +173,69 @@ impl From<serde_json::Error> for Error {
 }
 
 impl Error {
+    pub fn diagnostics(&self) -> ErrorDiagnostics {
+        let mut diagnostics = ErrorDiagnostics {
+            kind: match self {
+                Self::InvalidInput(_) => "invalid_input",
+                Self::Transport { .. } => "transport",
+                Self::Http { .. } => "http",
+                Self::Api { .. } => "api",
+                Self::ResponseTooLarge { .. } => "response_too_large",
+                Self::Body { .. } => "body",
+                Self::Deadline { .. } => "deadline",
+                Self::Decode(_) => "decode",
+                Self::Text { .. } => "text",
+                Self::PageLimit { .. } => "page_limit",
+                Self::Protocol(_) => "protocol",
+                Self::UnsupportedVersion { .. } => "unsupported_version",
+                Self::UnsupportedOperation { .. } => "unsupported_operation",
+            },
+            http_status: self.status().map(|status| status.as_u16()),
+            api_code: None,
+            delivery: None,
+            timed_out: false,
+            retry_after_seconds: self.retry_after().map(|duration| duration.as_secs()),
+            body_truncated: None,
+            body_incomplete: None,
+            cause: None,
+        };
+        match self {
+            Self::Transport { delivery, source } => {
+                diagnostics.delivery = Some(*delivery);
+                diagnostics.timed_out = source.is_timeout();
+            }
+            Self::Deadline { delivery, .. } => {
+                diagnostics.delivery = Some(*delivery);
+                diagnostics.timed_out = true;
+            }
+            Self::Http {
+                body,
+                body_truncated,
+                body_incomplete,
+                body_error,
+                ..
+            } => {
+                diagnostics.api_code = body.get("error").and_then(serde_json::Value::as_u64);
+                diagnostics.timed_out = wazuh_timeout(body);
+                diagnostics.body_truncated = Some(*body_truncated);
+                diagnostics.body_incomplete = Some(*body_incomplete);
+                diagnostics.cause = body_error
+                    .as_ref()
+                    .map(|error| Box::new(error.diagnostics()));
+            }
+            Self::Api { code, details } => {
+                diagnostics.api_code = Some(*code);
+                diagnostics.timed_out = wazuh_timeout(details);
+            }
+            Self::Body { source, .. } => {
+                diagnostics.delivery = Some(Delivery::Unknown);
+                diagnostics.timed_out = source.is_timeout();
+            }
+            _ => {}
+        }
+        diagnostics
+    }
+
     pub fn status(&self) -> Option<StatusCode> {
         match self {
             Self::Http { status, .. } => StatusCode::from_u16(*status).ok(),
@@ -196,6 +282,13 @@ impl Error {
             source: source.without_url(),
         }
     }
+}
+
+fn wazuh_timeout(body: &serde_json::Value) -> bool {
+    matches!(
+        body.get("details").and_then(serde_json::Value::as_str),
+        Some("Timeout executing API request" | "Timeout executing API request.")
+    )
 }
 
 pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
