@@ -4,6 +4,13 @@
     "url": "https://raw.githubusercontent.com/wazuh/wazuh/v4.14.8/api/api/spec/spec.yaml",
     "sha256": "b6e3f91181d4b3786baa9d93171d0bf74ab2d07795976a41d5502a8fb9419e9d"
   },
+  "comparisons": [
+    {
+      "version": "4.13.1",
+      "url": "https://raw.githubusercontent.com/wazuh/wazuh/v4.13.1/api/api/spec/spec.yaml",
+      "sha256": "fce04555705eace77090ba25d6e724c05c20c19bba7535b42a793492fd4d17f0"
+    }
+  ],
   "typed": {
     "DELETE /agents": {
       "source": "src/agents.rs",

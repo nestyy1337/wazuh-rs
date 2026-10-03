@@ -15,6 +15,56 @@ fn policy() -> PolicyDefinition {
 }
 
 #[tokio::test]
+async fn retrieved_edits_bind_identity_and_preserve_writable_state() {
+    let server = Server::start(|request| {
+        let (id, payload) = if request.path.starts_with("/security/policies") {
+            (102, json!({"actions":["agent:read"],"resources":["agent:id:001"],"effect":"allow","future":{"kept":true}}))
+        } else {
+            (103, json!({"MATCH":{"username":"RULE_SENTINEL"},"future":true}))
+        };
+        let key = if id == 102 { "policy" } else { "rule" };
+        if request.method == "PUT" {
+            assert!(request.path.ends_with(&format!("/{id}")));
+            assert_eq!(request.body, json!({"name":"renamed",key:payload}));
+        } else {
+            assert_eq!(request.method, "GET");
+        }
+        Reply::json(200, batch(json!([{"id":id,"name":"original",key:payload,"roles":[999],"metadata":"omit"}]), 1))
+    }).await;
+    let client = server.manager();
+    let security = client.security();
+    let policy = security
+        .policies(&Query::new())
+        .await
+        .unwrap()
+        .affected_items
+        .remove(0);
+    security
+        .edit_policy(&policy.edit().name("renamed"))
+        .await
+        .unwrap();
+    let rule = security
+        .mapping_rules(&Query::new())
+        .await
+        .unwrap()
+        .affected_items
+        .remove(0);
+    let edit = rule.edit().name("renamed");
+    assert!(!format!("{edit:?}").contains("RULE_SENTINEL"));
+    security.edit_mapping_rule(&edit).await.unwrap();
+
+    let invalid = policy.edit().actions(Vec::<String>::new()).unwrap();
+    assert!(security.edit_policy(&invalid).await.is_err());
+    assert!(
+        security
+            .edit_mapping_rule(&rule.edit().rule(json!({})))
+            .await
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
 async fn current_identity_and_privilege_discovery_keep_native_shapes() {
     let server=Server::start(|request| {
         assert_eq!(request.method,"GET");

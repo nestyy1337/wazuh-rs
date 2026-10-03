@@ -17,14 +17,20 @@ async fn connection(ca_variable: &str) -> Result<ConnectionOptions> {
 
 #[allow(dead_code)]
 pub async fn manager() -> Result<ManagerClient> {
-    let manager_auth = match env::var("WAZUH_API_TOKEN") {
+    manager_with_prefix("WAZUH").await
+}
+
+#[allow(dead_code)]
+pub async fn manager_with_prefix(prefix: &str) -> Result<ManagerClient> {
+    let manager_auth = match env::var(format!("{prefix}_API_TOKEN")) {
         Ok(token) => ManagerAuth::bearer(token),
-        Err(_) => {
-            ManagerAuth::credentials(env::var("WAZUH_API_USER")?, env::var("WAZUH_API_PASSWORD")?)
-        }
+        Err(_) => ManagerAuth::credentials(
+            env::var(format!("{prefix}_API_USER"))?,
+            env::var(format!("{prefix}_API_PASSWORD"))?,
+        ),
     };
-    let manager = ManagerClient::builder(env::var("WAZUH_API_URL")?, manager_auth)
-        .connection(connection("WAZUH_API_CA").await?)
+    let manager = ManagerClient::builder(env::var(format!("{prefix}_API_URL"))?, manager_auth)
+        .connection(connection(&format!("{prefix}_API_CA")).await?)
         .build()?;
     manager.check_compatibility().await?;
     Ok(manager)

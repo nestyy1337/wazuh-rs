@@ -37,7 +37,18 @@ jobs:
       - run: nix develop -c cargo test --locked --all-targets
       - run: nix develop -c cargo test --locked --all-targets --all-features
       - run: nix develop -c cargo test --locked --doc
-      - run: nix develop -c uv run ci/check-contracts.py --self-test
+      - name: Check contracts and comparison fixtures
+        run: >-
+          nix develop -c uv run ci/check-contracts.py --self-test
+          --compare https://raw.githubusercontent.com/wazuh/wazuh/v4.13.1/api/api/spec/spec.yaml
+          --compare-fixtures 4.13.1
+          --compare-report "$RUNNER_TEMP/wazuh-contract-drift.md"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wazuh-contract-drift
+          path: ${{ runner.temp }}/wazuh-contract-drift.md
+          if-no-files-found: error
+          retention-days: 30
       - run: nix develop -c shellcheck ci/*.sh ci/fixtures/*.sh
       - run: nix develop -c actionlint
       - run: nix develop -c bash ci/test-report.sh

@@ -65,7 +65,7 @@ impl Report {
                     Some(match error.downcast_ref::<Error>() {
                         Some(Error::Decode(source)) => format!("invalid response JSON: {source}"),
                         Some(Error::Http { status, body, .. }) => format!("HTTP {status}: {body}"),
-                        Some(Error::Api { code, details }) => {
+                        Some(Error::Api { code, details, .. }) => {
                             format!("API error {code}: {details}")
                         }
                         _ => error.to_string(),
@@ -664,12 +664,15 @@ async fn image_compatibility() -> Result<()> {
             )
             .await?;
         let id = result
-            .output
-            .as_ref()
-            .and_then(|v| v.pointer("/rule/id"))
-            .ok_or("logtest did not match a rule")?;
+            .typed_output()?
+            .and_then(|output| output.rule)
+            .ok_or("logtest did not match a rule")?
+            .id;
         require(
-            id == "110001" || id == 110001,
+            match id {
+                wazuh_rs::inventory::NumericId::String(id) => id == "110001",
+                wazuh_rs::inventory::NumericId::Number(id) => id == 110001,
+            },
             "logtest matched the wrong rule",
         )?;
     });

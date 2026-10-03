@@ -104,6 +104,18 @@ impl Agents<'_> {
         self.0
             .bounded_pages(vec!["agents".into()], query, max_pages)
     }
+    pub fn items(&self, query: Query) -> impl Stream<Item = Result<Agent>> + Send + 'static {
+        crate::pagination::items(self.pages(query))
+    }
+
+    pub fn bounded_items(
+        &self,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<Agent>> + Send + 'static {
+        crate::pagination::items(self.bounded_pages(query, max_pages))
+    }
+
     pub async fn get(&self, id: &AgentId) -> Result<Batch<Agent>> {
         self.get_with_query(id, &Query::new()).await
     }

@@ -906,7 +906,7 @@ async fn native_configuration_content_rbac_and_upgrade_contracts() -> Result<()>
             let result=$future.await;
             let detail=result.as_ref().err().map(|error| match error.downcast_ref::<Error>() {
                 Some(Error::Http {status,body,..}) => format!("HTTP {status}: {body}"),
-                Some(Error::Api {code,details}) => format!("API {code}: {details}"),
+                Some(Error::Api {code,details,..}) => format!("API {code}: {details}"),
                 _=>error.to_string(),
             });
             println!("{}: {} {}",$name,if result.is_ok() {"passed"} else {"failed"},detail.as_deref().unwrap_or_default());

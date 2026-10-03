@@ -93,6 +93,54 @@ async fn errors_keep_headers_bounded_excerpts_and_decode_context() {
     assert!(
         matches!(&error, Error::Decode(source) if source.details().to_string().contains("DECODE_SENTINEL"))
     );
+    assert!(
+        matches!(&error, Error::Decode(source) if source.body_excerpt().unwrap().windows(15).any(|value| value == b"DECODE_SENTINEL"))
+    );
+}
+
+#[tokio::test]
+async fn decode_excerpts_are_bounded_and_envelope_errors_keep_http_evidence() {
+    let body = format!("<html>BODY_SENTINEL{}</html>", "x".repeat(20_000));
+    let server =
+        Server::start(move |_| Reply::text(200, &body).header("x-evidence", "HEADER_SENTINEL"))
+            .await;
+    let error = server
+        .manager()
+        .raw(Method::GET, &["probe"], &[], None)
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, Error::Decode(source) if source.body_excerpt().unwrap().len() == 16 * 1024 && source.body_truncated())
+    );
+    assert!(!format!("{error:?} {error}").contains("SENTINEL"));
+    assert!(
+        !serde_json::to_string(&error.diagnostics())
+            .unwrap()
+            .contains("SENTINEL")
+    );
+
+    for (body, api) in [
+        (json!({"error":1701,"message":"BODY_SENTINEL"}), true),
+        (json!({"data":{}}), false),
+    ] {
+        let server = Server::start(move |_| {
+            Reply::json(200, body.clone()).header("x-evidence", "HEADER_SENTINEL")
+        })
+        .await;
+        let error = server
+            .manager()
+            .agents()
+            .list(&Query::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error.status().unwrap().as_u16(), 200);
+        assert_eq!(error.headers().unwrap()["x-evidence"], "HEADER_SENTINEL");
+        assert_eq!(matches!(error, Error::Api { .. }), api);
+        assert!(!format!("{error:?}").contains("SENTINEL"));
+    }
 }
 
 #[tokio::test]

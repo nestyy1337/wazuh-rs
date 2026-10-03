@@ -72,7 +72,7 @@ def contract(spec, value, seen=frozenset(), context="object"):
     return normalized
 
 
-def fingerprints(spec):
+def normalized_operations(spec):
     result = {}
     for path, item in spec["paths"].items():
         for method, operation in item.items():
@@ -82,9 +82,51 @@ def fingerprints(spec):
             effective["parameters"] = item.get("parameters", []) + operation.get("parameters", [])
             effective.setdefault("security", spec.get("security", []))
             effective["securitySchemes"] = spec.get("components", {}).get("securitySchemes", {})
-            encoded = json.dumps(contract(spec, effective), sort_keys=True, separators=(",", ":"), default=str)
-            result[f"{method.upper()} {path}"] = hashlib.sha256(encoded.encode()).hexdigest()
+            result[f"{method.upper()} {path}"] = contract(spec, effective)
     return dict(sorted(result.items()))
+
+
+def fingerprints(spec):
+    return {key: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+            for key, value in normalized_operations(spec).items()}
+
+
+def differences(before, after, path=""):
+    if isinstance(before, dict) and isinstance(after, dict):
+        changes = []
+        for key in sorted(before.keys() | after.keys()):
+            child = path + "/" + key.replace("~", "~0").replace("/", "~1")
+            if key not in before:
+                changes.append((child, "added", None, after[key]))
+            elif key not in after:
+                changes.append((child, "removed", before[key], None))
+            else:
+                changes.extend(differences(before[key], after[key], child))
+        return changes
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        return [change for index, (left, right) in enumerate(zip(before, after))
+                for change in differences(left, right, f"{path}/{index}")]
+    return [] if type(before) is type(after) and before == after else [(path or "/", "changed", before, after)]
+
+
+def drift_report(spec, candidate, digest, candidate_digest, typed):
+    original = normalized_operations(spec)
+    compared = normalized_operations(candidate)
+    lines = ["# Wazuh contract changes", "",
+             f"Baseline SHA256: `{digest}`. Candidate SHA256: `{candidate_digest}`.", "",
+             "Field changes for typed operations. This does not classify compatibility or establish deployed support.", ""]
+    for key in sorted(original.keys() ^ compared.keys()):
+        lines.append(f"- {'Added' if key in compared else 'Removed'} operation: `{key}`")
+    for key in sorted(typed.keys() & original.keys() & compared.keys()):
+        changes = differences(original[key], compared[key])
+        if not changes:
+            continue
+        lines += ["", f"## `{key}`", "", "| Field | Change | Before | After |", "| --- | --- | --- | --- |"]
+        for path, kind, before, after in changes:
+            cells = [path, kind, json.dumps(before, sort_keys=True, default=str), json.dumps(after, sort_keys=True, default=str)]
+            cells = [(cell[:157] + "..." if len(cell) > 160 else cell).replace("|", "\\|").replace("\n", " ") for cell in cells]
+            lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
 
 
 def operations(spec):
@@ -99,13 +141,19 @@ def operations(spec):
     return result
 
 
-def validate_fixtures(spec, manifest):
+def validate_fixtures(spec, manifest, version=None):
     count = 0
+    version = version or manifest["spec"]["version"]
     for path in sorted((ROOT / "tests/fixtures/contracts").glob("*.json")):
         fixture = json.loads(path.read_text())
         key = f'{fixture["method"]} {fixture["path"]}'
         if key not in manifest["typed"]:
             raise ValueError(f"fixture has no declared typed operation: {path}")
+        versions = fixture.get("versions", [manifest["spec"]["version"]])
+        if not isinstance(versions, list) or not versions or any(not isinstance(item, str) or not item for item in versions) or len(versions) != len(set(versions)):
+            raise ValueError(f"fixture versions must be nonempty unique version strings: {path}")
+        if version not in versions:
+            continue
         operation = spec["paths"][fixture["path"]][fixture["method"].lower()]
         parameters = [resolve(spec, p["$ref"]) if "$ref" in p else p for p in operation.get("parameters", [])]
         query_parameters = {p["name"]: p for p in parameters if p["in"] == "query"}
@@ -169,10 +217,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", help="offline copy of the pinned specification")
     parser.add_argument("--compare", help="candidate specification URL or file; reports drift without changing the pin")
+    parser.add_argument("--compare-report", type=Path, help="write field-level Markdown changes for --compare")
+    parser.add_argument("--compare-fixtures", help="validate fixtures applicable to a reviewed comparison version")
     parser.add_argument("--update", action="store_true", help="explicitly regenerate operation fingerprints for the existing pin")
     parser.add_argument("--self-test", action="store_true", help="exercise the contract fingerprint drift detector")
     parser.add_argument("--list-missing", action="store_true", help="list operations without declared typed coverage")
     args = parser.parse_args()
+    if (args.compare_report or args.compare_fixtures) and not args.compare:
+        parser.error("--compare-report and --compare-fixtures require --compare")
     if args.self_test:
         self_test()
     manifest = json.loads(MANIFEST.read_text())
@@ -196,12 +248,21 @@ def main():
         for key in sorted(actual.keys() - manifest["typed"].keys()):
             print(key)
     if args.compare:
-        candidate, _ = load_spec(args.compare)
+        candidate, candidate_digest = load_spec(args.compare)
+        if args.compare_fixtures:
+            pins = {pin["version"]: pin for pin in manifest.get("comparisons", [])}
+            pin = pins.get(args.compare_fixtures)
+            if not pin or candidate_digest != pin["sha256"] or candidate["info"]["version"] != args.compare_fixtures:
+                raise ValueError("comparison fixture version or SHA256 differs from the reviewed pin")
+            checked = validate_fixtures(candidate, manifest, args.compare_fixtures)
+            print(f'{checked} fixture bodies/query fields validated against {args.compare_fixtures}; not deployed compatibility evidence')
         compared = fingerprints(candidate)
         for label, keys in [("added", compared.keys() - actual.keys()), ("removed", actual.keys() - compared.keys()), ("changed", {k for k in actual.keys() & compared.keys() if actual[k] != compared[k]})]:
             print(f"{label}: {len(keys)}")
             for key in sorted(keys):
                 print(f"  {key}")
+        if args.compare_report:
+            args.compare_report.write_text(drift_report(spec, candidate, digest, candidate_digest, manifest["typed"]))
 
 
 if __name__ == "__main__":

@@ -388,15 +388,24 @@ impl HttpResponse {
     }
 
     pub async fn json<T: DeserializeOwned>(self) -> Result<T> {
+        self.json_with_evidence().await.map(|(value, _, _)| value)
+    }
+
+    pub(crate) async fn json_with_evidence<T: DeserializeOwned>(
+        self,
+    ) -> Result<(T, Vec<u8>, bool)> {
         #[cfg(feature = "tracing")]
         let (operation, operation_id, request_id) =
             (self.operation_name, self.operation.id, self.request_id);
         let metadata = self.metadata();
         let bytes = self.bytes().await?;
-        serde_json::from_slice(&bytes).map_err(|source| {
+        let excerpt = bytes[..bytes.len().min(16 * 1024)].to_vec();
+        let truncated = excerpt.len() < bytes.len();
+        let value = serde_json::from_slice(&bytes).map_err(|source| {
             #[cfg(feature = "tracing")]
             tracing::debug!(target: "wazuh_rs", operation, operation_id, request_id, status = metadata.status.as_u16(), "response decode failed");
-            Error::decode(source, metadata)
-        })
+            Error::decode_with_body(source, metadata, excerpt.clone(), truncated)
+        })?;
+        Ok((value, excerpt, truncated))
     }
 }

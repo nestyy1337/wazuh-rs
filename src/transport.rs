@@ -374,17 +374,26 @@ pub(crate) fn basic(username: &str, password: &str) -> Result<HeaderValue> {
 pub(crate) struct JsonResponse {
     pub value: Value,
     pub metadata: crate::error::ResponseMetadata,
+    pub excerpt: Vec<u8>,
+    pub truncated: bool,
 }
 
 impl JsonResponse {
     pub async fn read(response: HttpResponse) -> Result<Self> {
         let metadata = response.metadata();
-        let value = response.json().await?;
-        Ok(Self { value, metadata })
+        let (value, excerpt, truncated) = response.json_with_evidence().await?;
+        Ok(Self {
+            value,
+            metadata,
+            excerpt,
+            truncated,
+        })
     }
 
     pub fn decode<T: serde::de::DeserializeOwned>(self) -> Result<T> {
-        serde_json::from_value(self.value).map_err(|error| Error::decode(error, self.metadata))
+        serde_json::from_value(self.value).map_err(|error| {
+            Error::decode_with_body(error, self.metadata, self.excerpt, self.truncated)
+        })
     }
 }
 

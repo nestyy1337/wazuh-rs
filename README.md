@@ -73,6 +73,8 @@ For a private CA, construct with `ManagerClient::builder(url, auth).connection(C
 
 Agent, group, inventory, FIM, SCA, detection-content, task and RBAC lists have typed page streams. Use `bounded_pages` or the corresponding `*_bounded_pages` method to cap page requests. If more results remain, the stream yields `Error::PageLimit` rather than silently truncating. Partial batches are yielded once and stop iteration. `Batch::has_more(offset)` also supports manual pagination. Offset pagination is not a snapshot if the underlying inventory changes.
 
+`agents().items(query)` and `bounded_items(query, max_pages)` flatten agent pages. `pagination::items(page_stream)` does the same for any manager collection, preserving its filters and page bound. It yields affected items from a partial batch, then returns `Error::PartialBatch` with the API code, failed items and message before stopping. Consume the stream through its end to establish a complete traversal; use pages to inspect successful and failed items together.
+
 `agents().get(id)` still reads the full agent record. For a lightweight identity check, use `agents().identity(id)`, which selects `id,name,status`. Use `agents().get_with_query(id, &Query::new().select("id,name,status").limit(1))` for a custom projection. Agent projections must include `id`.
 
 Indexer searches return a bounded page. Check both `SearchResponse::is_complete()` (no timeout or failed shards) and `is_truncated()` (more hits or an inexact total). For exports, use `scroll_alerts`, `scroll_vulnerabilities` or `scroll_inventory`, then `next_page().await`. Scrolls default to `_doc` order and honor explicit sorting in `SearchOptions`. Exhaustion closes the cursor; call `close().await` when stopping early or after an error. Dropping a cursor cannot perform async cleanup, so its server context remains until its configured lifetime expires, at most five minutes. A failed advance stops the cursor and is never automatically replayed. Missing index patterns and permission errors remain errors.
@@ -115,6 +117,12 @@ Configuration and content uploads submit complete files. Overwrite is explicit f
 
 The optional `tracing` feature records route templates, operation/request IDs, methods, attempts, status, timing and body-failure metadata. Dispatch and body events share these IDs. URLs, dynamic path identifiers, queries, headers, bodies and credentials remain absent from ordinary traces.
 
+Manager policies and mapping rules have `edit()` helpers that bind their IDs and retain the submitted policy/rule object. Change selected policy fields or replace its definition, then call `security().edit_policy(&edit)` or `edit_mapping_rule(&edit)`. Indexer roles and mappings retrieved through named or collection reads also bind their names; mutate the edit's `definition` and submit with `edit_role` or `edit_role_mapping`. Indexer edits exclude top-level read metadata and retain permission extensions. Extension fields cannot repeat modeled permission fields. These are full replacements without atomic concurrency checks; concurrent writers can overwrite one another.
+
+`LogtestResult::typed_output()` decodes matched rule IDs, levels, firing counts and decoder names while retaining unmodeled fields and the original output. Numeric and string rule IDs are accepted. Missing/null decoders and the documented `"None"` value mean no decoder. Typed output Debug omits event data.
+
+Decode errors retain up to 16 KiB of original response bytes through `DecodeError::body_excerpt()` and report truncation. Explicit access can expose secrets or event data; ordinary diagnostics and error chains omit these bytes. Wazuh envelope errors also retain HTTP status and headers. `Error::Api` patterns must account for the added `response` field; malformed HTTP response envelopes use `Error::ResponseProtocol`.
+
 ## Runnable examples
 
 The examples use these environment variables. Supply secrets through your own environment/secret manager; no configuration file is loaded automatically.
@@ -139,6 +147,14 @@ nix develop -c cargo run --example hunt_inventory -- packages openssl
 ```
 
 `collection_health` needs only manager credentials; `hunt_inventory` needs only indexer credentials. Both are read-only.
+
+`transfer_content` uploads one explicit custom file to another manager and reads it back, including after a lost receipt. The source uses `WAZUH_API_*`; the target uses `WAZUH_TARGET_API_URL` and corresponding `USER`, `PASSWORD`, `TOKEN` and `CA` variables. Overwrite requires `--overwrite`; optional `--directory etc/rules` or `etc/decoders` applies to both managers. The example sends one upload and never reloads or restarts either manager:
+
+```sh
+nix develop -c cargo run --example transfer_content -- rules custom.xml --directory etc/rules
+```
+
+It reports the upload and read-back outcomes separately. Matching stored bytes establish current state, not causality or activation. Different XML bytes may reflect server normalization and require inspection. Missing receipts, item failures and failed read-back remain failures even when stored bytes match; the upload is never replayed to conceal them.
 
 Triage collects inventory, failed SCA checks, recent high-level alerts, FIM state/events and current vulnerabilities. It retains successful sections when another source fails. Each section records retrieval time and whether it was limited; source scan timestamps are retained. The default reads up to 100 items per section and checks at most 20 policies. A successful retrieval does not make stale inventory current. The report's time range applies to alert searches; inventory and vulnerabilities describe the available current state.
 

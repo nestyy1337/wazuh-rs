@@ -2,8 +2,13 @@
 
 import copy
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
+
+from jsonschema.exceptions import ValidationError
 
 module = importlib.util.spec_from_file_location("check_contracts", Path(__file__).with_name("check-contracts.py"))
 checker = importlib.util.module_from_spec(module)
@@ -66,6 +71,45 @@ class ContractTests(unittest.TestCase):
         self.schema["properties"]["next"] = {"$ref": "#/components/schemas/Payload"}
         normalized = checker.contract(self.spec, {"$ref": "#/components/schemas/Payload"})
         self.assertEqual(normalized["properties"]["next"], {"$ref": "#/components/schemas/Payload"})
+
+    def test_field_diffs_resolve_refs_escape_paths_and_keep_boolean_types(self):
+        changed = copy.deepcopy(self.spec)
+        changed["components"]["schemas"]["Payload"]["properties"]["description"] = {"type": "integer", "nullable": True}
+        report = checker.drift_report(self.spec, changed, "baseline", "candidate", {"GET /fixture": {}})
+        self.assertIn("/responses/200/content/application~1json/schema/properties/description/type", report)
+        self.assertIn('"string" | "integer"', report)
+        self.assertIn("/nullable | added", report)
+        self.assertIn("baseline", report)
+        self.assertEqual(checker.differences({"a/b~c": False}, {"a/b~c": 0}), [("/a~1b~0c", "changed", False, 0)])
+
+    def test_field_report_ignores_prose_and_identifies_removed_routes(self):
+        changed = copy.deepcopy(self.spec)
+        changed["components"]["schemas"]["Payload"]["description"] = "changed prose"
+        report = checker.drift_report(self.spec, changed, "baseline", "candidate", {"GET /fixture": {}})
+        self.assertNotIn("## `GET /fixture`", report)
+        changed["paths"] = {}
+        report = checker.drift_report(self.spec, changed, "baseline", "candidate", {"GET /fixture": {}})
+        self.assertIn("Removed operation: `GET /fixture`", report)
+
+    def test_fixture_applicability_is_explicit_and_does_not_skip_invalid_declared_bodies(self):
+        manifest = {"spec": {"version": "new"}, "typed": {"GET /fixture": {}}}
+        fixture = {"method": "GET", "path": "/fixture", "status": 200,
+                   "versions": ["new"], "response": {"description": "valid"}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixtures = root / "tests/fixtures/contracts"
+            fixtures.mkdir(parents=True)
+            retained = fixtures / "fixture.json"
+            retained.write_text(json.dumps(fixture))
+            with patch.object(checker, "ROOT", root):
+                self.assertEqual(checker.validate_fixtures(self.spec, manifest), 1)
+                with self.assertRaisesRegex(ValueError, "no retained contract fixtures"):
+                    checker.validate_fixtures(self.spec, manifest, "old")
+                fixture["versions"].append("old")
+                fixture["response"]["description"] = 123
+                retained.write_text(json.dumps(fixture))
+                with self.assertRaises(ValidationError):
+                    checker.validate_fixtures(self.spec, manifest, "old")
 
 
 if __name__ == "__main__":

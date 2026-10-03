@@ -31,6 +31,8 @@ impl fmt::Debug for ResponseMetadata {
 pub struct DecodeError {
     source: serde_json::Error,
     pub response: Option<Box<ResponseMetadata>>,
+    body: Option<Vec<u8>>,
+    body_truncated: bool,
 }
 
 impl DecodeError {
@@ -49,6 +51,15 @@ impl DecodeError {
     /// May contain response values. Do not include this in ordinary logs.
     pub fn details(&self) -> &serde_json::Error {
         &self.source
+    }
+
+    /// Up to 16 KiB of original response bytes. May contain secrets or event data.
+    pub fn body_excerpt(&self) -> Option<&[u8]> {
+        self.body.as_deref()
+    }
+
+    pub fn body_truncated(&self) -> bool {
+        self.body_truncated
     }
 }
 
@@ -99,6 +110,7 @@ pub enum Error {
     Api {
         code: u64,
         details: serde_json::Value,
+        response: Box<ResponseMetadata>,
     },
     #[error("response exceeds the configured size limit")]
     ResponseTooLarge {
@@ -126,6 +138,18 @@ pub enum Error {
     PageLimit { pages: usize },
     #[error("invalid server response: {0}")]
     Protocol(&'static str),
+    #[error("invalid server response: {message}")]
+    ResponseProtocol {
+        message: &'static str,
+        response: Box<ResponseMetadata>,
+    },
+    #[error("item traversal stopped on a failed batch, API code {code}")]
+    PartialBatch {
+        code: u64,
+        total_failed_items: usize,
+        failed_items: Vec<crate::types::ItemFailure>,
+        message: Option<String>,
+    },
     #[error("unsupported Wazuh version; this client targets 4.14.x")]
     UnsupportedVersion { version: String },
     #[error("{operation} is not reviewed for Wazuh {version}")]
@@ -168,6 +192,8 @@ impl From<serde_json::Error> for Error {
         Self::Decode(DecodeError {
             source,
             response: None,
+            body: None,
+            body_truncated: false,
         })
     }
 }
@@ -186,7 +212,8 @@ impl Error {
                 Self::Decode(_) => "decode",
                 Self::Text { .. } => "text",
                 Self::PageLimit { .. } => "page_limit",
-                Self::Protocol(_) => "protocol",
+                Self::Protocol(_) | Self::ResponseProtocol { .. } => "protocol",
+                Self::PartialBatch { .. } => "partial_batch",
                 Self::UnsupportedVersion { .. } => "unsupported_version",
                 Self::UnsupportedOperation { .. } => "unsupported_operation",
             },
@@ -223,9 +250,14 @@ impl Error {
                     .as_ref()
                     .map(|error| Box::new(error.diagnostics()));
             }
-            Self::Api { code, details } => {
+            Self::Api { code, details, .. } => {
                 diagnostics.api_code = Some(*code);
                 diagnostics.timed_out = wazuh_timeout(details);
+            }
+            Self::PartialBatch { code, .. } => diagnostics.api_code = Some(*code),
+            Self::Decode(error) if error.body.is_some() => {
+                diagnostics.body_truncated = Some(error.body_truncated);
+                diagnostics.body_incomplete = Some(false);
             }
             Self::Body { source, .. } => {
                 diagnostics.delivery = Some(Delivery::Unknown);
@@ -241,6 +273,8 @@ impl Error {
             Self::Http { status, .. } => StatusCode::from_u16(*status).ok(),
             Self::Body { response, .. }
             | Self::ResponseTooLarge { response, .. }
+            | Self::Api { response, .. }
+            | Self::ResponseProtocol { response, .. }
             | Self::Text { response } => Some(response.status),
             Self::Deadline { response, .. } => response.as_ref().map(|r| r.status),
             Self::Decode(error) => error.response.as_ref().map(|r| r.status),
@@ -253,6 +287,8 @@ impl Error {
             Self::Http { headers, .. } => Some(headers),
             Self::Body { response, .. }
             | Self::ResponseTooLarge { response, .. }
+            | Self::Api { response, .. }
+            | Self::ResponseProtocol { response, .. }
             | Self::Text { response } => Some(&response.headers),
             Self::Deadline { response, .. } => response.as_ref().map(|r| &r.headers),
             Self::Decode(error) => error.response.as_ref().map(|r| &r.headers),
@@ -264,11 +300,25 @@ impl Error {
         retry_after(self.headers()?)
     }
 
-    pub(crate) fn decode(source: serde_json::Error, response: ResponseMetadata) -> Self {
+    pub(crate) fn decode_with_body(
+        source: serde_json::Error,
+        response: ResponseMetadata,
+        body: Vec<u8>,
+        body_truncated: bool,
+    ) -> Self {
         Self::Decode(DecodeError {
             source,
             response: Some(Box::new(response)),
+            body: Some(body),
+            body_truncated,
         })
+    }
+
+    pub(crate) fn response_protocol(message: &'static str, response: ResponseMetadata) -> Self {
+        Self::ResponseProtocol {
+            message,
+            response: Box::new(response),
+        }
     }
 
     pub(crate) fn transport(source: reqwest::Error) -> Self {

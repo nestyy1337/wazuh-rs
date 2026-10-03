@@ -19,6 +19,7 @@ pub mod inventory;
 pub mod inventory_search;
 pub mod manager;
 pub mod mitre;
+pub mod pagination;
 pub mod poll;
 pub mod response;
 pub mod rootcheck;

@@ -53,6 +53,87 @@ impl std::fmt::Debug for LogtestResult {
     }
 }
 
+impl LogtestResult {
+    /// Decodes the retained output without removing unmodeled event fields.
+    pub fn typed_output(&self) -> Result<Option<LogtestOutput>> {
+        self.output
+            .as_ref()
+            .filter(|value| !value.is_null())
+            .map(|value| serde_json::from_value(value.clone()).map_err(Error::from))
+            .transpose()
+    }
+}
+
+#[derive(Clone, Deserialize)]
+pub struct LogtestOutput {
+    #[serde(default)]
+    pub rule: Option<LogtestRule>,
+    #[serde(default, deserialize_with = "logtest_decoder")]
+    pub decoder: Option<LogtestDecoder>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct LogtestRule {
+    pub id: NumericId,
+    #[serde(default)]
+    pub level: Option<u8>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub firedtimes: Option<u64>,
+    #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct LogtestDecoder {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+fn logtest_decoder<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<LogtestDecoder>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() || value.as_str() == Some("None") {
+        return Ok(None);
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+impl std::fmt::Debug for LogtestOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogtestOutput")
+            .field("rule", &self.rule)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for LogtestRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogtestRule")
+            .field("id", &self.id)
+            .field("level", &self.level)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for LogtestDecoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LogtestDecoder { .. }")
+    }
+}
+
 pub struct Detection<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Clone, Deserialize)]

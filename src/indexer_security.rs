@@ -74,12 +74,16 @@ pub struct IndexPermission {
     pub fls: Vec<String>,
     #[serde(default)]
     pub masked_fields: Vec<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TenantPermission {
     pub tenant_patterns: Vec<String>,
     pub allowed_actions: Vec<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -94,6 +98,8 @@ pub struct RoleDefinition {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Role {
+    #[serde(skip)]
+    name: Option<String>,
     #[serde(flatten)]
     pub definition: RoleDefinition,
     #[serde(default)]
@@ -120,6 +126,8 @@ pub struct RoleMappingDefinition {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RoleMapping {
+    #[serde(skip)]
+    name: Option<String>,
     #[serde(flatten)]
     pub definition: RoleMappingDefinition,
     #[serde(default)]
@@ -128,6 +136,58 @@ pub struct RoleMapping {
     pub hidden: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+/// Modeled writable settings bound to an indexer role's returned map key.
+/// Top-level response metadata is excluded. PUT has no atomic concurrency check.
+#[derive(Clone)]
+pub struct RoleEdit {
+    name: String,
+    pub definition: RoleDefinition,
+}
+
+impl Role {
+    pub fn edit(&self) -> Result<RoleEdit> {
+        Ok(RoleEdit {
+            name: self.name.clone().ok_or(Error::InvalidInput(
+                "fetch the named role before editing it",
+            ))?,
+            definition: self.definition.clone(),
+        })
+    }
+}
+
+impl fmt::Debug for RoleEdit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoleEdit")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+pub struct RoleMappingEdit {
+    name: String,
+    pub definition: RoleMappingDefinition,
+}
+
+impl RoleMapping {
+    pub fn edit(&self) -> Result<RoleMappingEdit> {
+        Ok(RoleMappingEdit {
+            name: self.name.clone().ok_or(Error::InvalidInput(
+                "fetch the named role mapping before editing it",
+            ))?,
+            definition: self.definition.clone(),
+        })
+    }
+}
+
+impl fmt::Debug for RoleMappingEdit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoleMappingEdit")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -206,12 +266,17 @@ impl IndexerSecurity<'_> {
     }
 
     pub async fn roles(&self) -> Result<BTreeMap<String, Role>> {
-        self.read(
-            Method::GET,
-            &["_plugins", "_security", "api", "roles"],
-            None,
-        )
-        .await
+        let mut roles: BTreeMap<String, Role> = self
+            .read(
+                Method::GET,
+                &["_plugins", "_security", "api", "roles"],
+                None,
+            )
+            .await?;
+        for (name, role) in &mut roles {
+            role.name = Some(name.clone());
+        }
+        Ok(roles)
     }
 
     pub async fn role(&self, name: &str) -> Result<Role> {
@@ -223,15 +288,27 @@ impl IndexerSecurity<'_> {
                 None,
             )
             .await?;
-        roles
+        let mut role = roles
             .remove(name)
-            .ok_or(Error::Protocol("requested indexer role is missing"))
+            .ok_or(Error::Protocol("requested indexer role is missing"))?;
+        role.name = Some(name.into());
+        Ok(role)
     }
 
     pub async fn put_role(&self, name: &str, role: &RoleDefinition) -> Result<Mutation> {
         name_valid(name)?;
         strings(&role.cluster_permissions)?;
         for permission in &role.index_permissions {
+            reserved_fields(
+                &permission.extra,
+                &[
+                    "index_patterns",
+                    "allowed_actions",
+                    "dls",
+                    "fls",
+                    "masked_fields",
+                ],
+            )?;
             nonempty(&permission.index_patterns)?;
             nonempty(&permission.allowed_actions)?;
             strings(&permission.fls)?;
@@ -243,6 +320,7 @@ impl IndexerSecurity<'_> {
             }
         }
         for permission in &role.tenant_permissions {
+            reserved_fields(&permission.extra, &["tenant_patterns", "allowed_actions"])?;
             nonempty(&permission.tenant_patterns)?;
             nonempty(&permission.allowed_actions)?;
         }
@@ -252,6 +330,10 @@ impl IndexerSecurity<'_> {
             Some(&serde_json::to_value(role)?),
         )
         .await
+    }
+
+    pub async fn edit_role(&self, edit: &RoleEdit) -> Result<Mutation> {
+        self.put_role(&edit.name, &edit.definition).await
     }
 
     pub async fn delete_role(&self, name: &str) -> Result<Mutation> {
@@ -265,12 +347,17 @@ impl IndexerSecurity<'_> {
     }
 
     pub async fn role_mappings(&self) -> Result<BTreeMap<String, RoleMapping>> {
-        self.read(
-            Method::GET,
-            &["_plugins", "_security", "api", "rolesmapping"],
-            None,
-        )
-        .await
+        let mut mappings: BTreeMap<String, RoleMapping> = self
+            .read(
+                Method::GET,
+                &["_plugins", "_security", "api", "rolesmapping"],
+                None,
+            )
+            .await?;
+        for (name, mapping) in &mut mappings {
+            mapping.name = Some(name.clone());
+        }
+        Ok(mappings)
     }
 
     pub async fn role_mapping(&self, name: &str) -> Result<RoleMapping> {
@@ -282,9 +369,11 @@ impl IndexerSecurity<'_> {
                 None,
             )
             .await?;
-        mappings
+        let mut mapping = mappings
             .remove(name)
-            .ok_or(Error::Protocol("requested indexer role mapping is missing"))
+            .ok_or(Error::Protocol("requested indexer role mapping is missing"))?;
+        mapping.name = Some(name.into());
+        Ok(mapping)
     }
 
     pub async fn put_role_mapping(
@@ -315,6 +404,10 @@ impl IndexerSecurity<'_> {
         .await
     }
 
+    pub async fn edit_role_mapping(&self, edit: &RoleMappingEdit) -> Result<Mutation> {
+        self.put_role_mapping(&edit.name, &edit.definition).await
+    }
+
     async fn read<T: DeserializeOwned>(
         &self,
         method: Method,
@@ -327,6 +420,15 @@ impl IndexerSecurity<'_> {
             .json()
             .await
     }
+}
+
+fn reserved_fields(extra: &BTreeMap<String, Value>, fields: &[&str]) -> Result<()> {
+    if extra.keys().any(|name| fields.contains(&name.as_str())) {
+        return Err(Error::InvalidInput(
+            "extension fields repeat a modeled permission field",
+        ));
+    }
+    Ok(())
 }
 
 fn name_valid(name: &str) -> Result<()> {

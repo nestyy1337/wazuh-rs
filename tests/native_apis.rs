@@ -8,6 +8,42 @@ use wazuh_rs::{
 };
 
 #[tokio::test]
+async fn typed_logtest_output_keeps_extensions_and_redacts_event_data() {
+    for id in [json!(110001), json!("110001")] {
+        for decoder in [
+            json!(null),
+            json!("None"),
+            json!({"name":"custom","parent":"json","future":true}),
+        ] {
+            let id = id.clone();
+            let decoder = decoder.clone();
+            let server = Server::start(move |_| Reply::json(200, json!({"error":0,"data":{
+                "output":{"rule":{"id":id,"level":7,"description":"EVENT_SENTINEL","firedtimes":2,"groups":["custom"],"future":true},"decoder":decoder,"full_log":"EVENT_SENTINEL"}
+            }}))).await;
+            let result = server
+                .manager()
+                .detection()
+                .logtest("event", "test", "syslog", None)
+                .await
+                .unwrap();
+            let output = result.typed_output().unwrap().unwrap();
+            assert_eq!(output.rule.as_ref().unwrap().level, Some(7));
+            assert_eq!(output.rule.as_ref().unwrap().extra["future"], true);
+            assert_eq!(output.extra["full_log"], "EVENT_SENTINEL");
+            assert!(!format!("{output:?}").contains("EVENT_SENTINEL"));
+            if let Some(decoder) = output.decoder {
+                assert_eq!(decoder.name.as_deref(), Some("custom"));
+                assert_eq!(decoder.extra["future"], true);
+            }
+            assert_eq!(
+                result.output.as_ref().unwrap()["full_log"],
+                "EVENT_SENTINEL"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn agent_lookup_supports_projection_and_preserves_the_requested_id() {
     let server = Server::start(|request| {
         assert_eq!(request.path, "/agents");

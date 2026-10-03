@@ -199,7 +199,7 @@ impl ManagerClient {
             unreachable!()
         };
         let auth = basic(username, password.expose_secret())?;
-        let body = self
+        let response = self
             .0
             .transport
             .send(
@@ -212,15 +212,20 @@ impl ManagerClient {
                 &self.1,
                 operation,
             )
-            .await?
-            .json::<Value>()
             .await?;
-        api_code(&body)?;
+        let body = JsonResponse::read(response).await?;
+        api_code(&body.value, &body.metadata)?;
         let secret = body
+            .value
             .pointer("/data/token")
             .and_then(Value::as_str)
             .filter(|t| !t.is_empty())
-            .ok_or(Error::Protocol("authentication response has no token"))?;
+            .ok_or_else(|| {
+                Error::response_protocol(
+                    "authentication response has no token",
+                    body.metadata.clone(),
+                )
+            })?;
         let header = bearer(secret)?;
         let expires_at = secret
             .split('.')
@@ -332,15 +337,18 @@ impl ManagerClient {
         let response = self
             .response_json(method, path, query, body.map(RequestBody::Json))
             .await?;
-        api_code(&response.value)?;
-        serde_json::from_value(
-            response
-                .value
-                .get("data")
-                .cloned()
-                .ok_or(Error::Protocol("missing response data"))?,
-        )
-        .map_err(|error| Error::decode(error, response.metadata))
+        api_code(&response.value, &response.metadata)?;
+        serde_json::from_value(response.value.get("data").cloned().ok_or_else(|| {
+            Error::response_protocol("missing response data", response.metadata.clone())
+        })?)
+        .map_err(|error| {
+            Error::decode_with_body(
+                error,
+                response.metadata,
+                response.excerpt,
+                response.truncated,
+            )
+        })
     }
 
     pub(crate) async fn batch<T: DeserializeOwned>(
@@ -362,25 +370,30 @@ impl ManagerClient {
         body: Option<RequestBody<'_>>,
     ) -> Result<Batch<T>> {
         let response = self.response_json(method, path, query, body).await?;
+        let excerpt = response.excerpt;
+        let truncated = response.truncated;
         let metadata = response.metadata;
         let response = response.value;
         let code = response
             .get("error")
             .and_then(Value::as_u64)
-            .ok_or(Error::Protocol("missing API outcome code"))?;
+            .ok_or_else(|| {
+                Error::response_protocol("missing API outcome code", metadata.clone())
+            })?;
         if code > 2 || (code != 0 && response.get("data").is_none()) {
             return Err(Error::Api {
                 code,
                 details: response,
+                response: Box::new(metadata),
             });
         }
         let mut batch: Batch<T> = serde_json::from_value(
             response
                 .get("data")
                 .cloned()
-                .ok_or(Error::Protocol("missing batch data"))?,
+                .ok_or_else(|| Error::response_protocol("missing batch data", metadata.clone()))?,
         )
-        .map_err(|error| Error::decode(error, metadata))?;
+        .map_err(|error| Error::decode_with_body(error, metadata.clone(), excerpt, truncated))?;
         batch.error = code;
         batch.message = response
             .get("message")
@@ -390,6 +403,7 @@ impl ManagerClient {
             return Err(Error::Api {
                 code,
                 details: response,
+                response: Box::new(metadata),
             });
         }
         Ok(batch)
@@ -414,6 +428,23 @@ impl ManagerClient {
         max_pages: usize,
     ) -> impl Stream<Item = Result<Batch<T>>> + Send + 'static {
         self.page_stream(path, query, Some(max_pages))
+    }
+
+    pub fn items<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: Vec<String>,
+        query: Query,
+    ) -> impl Stream<Item = Result<T>> + Send + 'static {
+        crate::pagination::items(self.pages(path, query))
+    }
+
+    pub fn bounded_items<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: Vec<String>,
+        query: Query,
+        max_pages: usize,
+    ) -> impl Stream<Item = Result<T>> + Send + 'static {
+        crate::pagination::items(self.bounded_pages(path, query, max_pages))
     }
 
     fn page_stream<T: DeserializeOwned + Send + 'static>(
@@ -465,21 +496,22 @@ impl ManagerClient {
         query: &[(String, String)],
         body: Option<RequestBody<'_>>,
     ) -> Result<Value> {
-        let response = self.raw(method, path, query, body).await?.json().await?;
-        api_code(&response)?;
-        Ok(response)
+        let response = self.response_json(method, path, query, body).await?;
+        api_code(&response.value, &response.metadata)?;
+        Ok(response.value)
     }
 }
 
-fn api_code(response: &Value) -> Result<()> {
+fn api_code(response: &Value, metadata: &crate::error::ResponseMetadata) -> Result<()> {
     let code = response
         .get("error")
         .and_then(Value::as_u64)
-        .ok_or(Error::Protocol("missing API outcome code"))?;
+        .ok_or_else(|| Error::response_protocol("missing API outcome code", metadata.clone()))?;
     if code != 0 {
         return Err(Error::Api {
             code,
             details: response.clone(),
+            response: Box::new(metadata.clone()),
         });
     }
     Ok(())

@@ -92,6 +92,119 @@ pub struct MappingRule {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// A replacement bound to a retrieved policy. No atomic concurrency check.
+#[derive(Clone)]
+pub struct PolicyEdit {
+    id: SecurityId,
+    name: String,
+    policy: Value,
+}
+
+impl Policy {
+    pub fn edit(&self) -> PolicyEdit {
+        PolicyEdit {
+            id: self.id,
+            name: self.name.clone(),
+            policy: self.policy.clone(),
+        }
+    }
+}
+
+impl PolicyEdit {
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    pub fn definition(mut self, definition: &PolicyDefinition) -> Self {
+        self.policy = json!(definition);
+        self
+    }
+
+    pub fn actions(mut self, actions: impl IntoIterator<Item = impl Into<String>>) -> Result<Self> {
+        self.set(
+            "actions",
+            json!(actions.into_iter().map(Into::into).collect::<Vec<String>>()),
+        )?;
+        Ok(self)
+    }
+
+    pub fn resources(
+        mut self,
+        resources: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Result<Self> {
+        self.set(
+            "resources",
+            json!(
+                resources
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<String>>()
+            ),
+        )?;
+        Ok(self)
+    }
+
+    pub fn effect(mut self, effect: Effect) -> Result<Self> {
+        self.set("effect", json!(effect))?;
+        Ok(self)
+    }
+
+    fn set(&mut self, field: &str, value: Value) -> Result<()> {
+        self.policy
+            .as_object_mut()
+            .ok_or(Error::InvalidInput("policy must be an object"))?
+            .insert(field.into(), value);
+        Ok(())
+    }
+}
+
+impl fmt::Debug for PolicyEdit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PolicyEdit")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A replacement bound to a retrieved mapping rule. Associations are retained server-side.
+#[derive(Clone)]
+pub struct MappingRuleEdit {
+    id: SecurityId,
+    name: String,
+    rule: Value,
+}
+
+impl MappingRule {
+    pub fn edit(&self) -> MappingRuleEdit {
+        MappingRuleEdit {
+            id: self.id,
+            name: self.name.clone(),
+            rule: self.rule.clone(),
+        }
+    }
+}
+
+impl MappingRuleEdit {
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    pub fn rule(mut self, rule: Value) -> Self {
+        self.rule = rule;
+        self
+    }
+}
+
+impl fmt::Debug for MappingRuleEdit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MappingRuleEdit")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effect {
@@ -102,6 +215,13 @@ pub enum Effect {
 /// Writable policy fields only. No retrieved identity or association is resubmitted.
 #[derive(Debug, Clone, Serialize)]
 pub struct PolicyDefinition {
+    actions: Vec<String>,
+    resources: Vec<String>,
+    effect: Effect,
+}
+
+#[derive(Deserialize)]
+struct PolicyFields {
     actions: Vec<String>,
     resources: Vec<String>,
     effect: Effect,
@@ -378,6 +498,22 @@ impl Security<'_> {
             .await
     }
 
+    /// Retains the retrieved policy object, including its unmodeled fields.
+    /// Replaces the name and policy without changing associations or checking a revision.
+    pub async fn edit_policy(&self, edit: &PolicyEdit) -> Result<Batch<Policy>> {
+        name(&edit.name)?;
+        let definition: PolicyFields = serde_json::from_value(edit.policy.clone())?;
+        PolicyDefinition::new(definition.effect, definition.actions, definition.resources)?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["security", "policies", &edit.id.get().to_string()],
+                &[],
+                Some(&json!({"name":edit.name,"policy":edit.policy})),
+            )
+            .await
+    }
+
     pub async fn delete_policies(&self, policies: &[SecurityId]) -> Result<Batch<Policy>> {
         self.0
             .batch(
@@ -421,6 +557,11 @@ impl Security<'_> {
                 &[],
                 Some(&json!({"name":rule_name,"rule":rule})),
             )
+            .await
+    }
+
+    pub async fn edit_mapping_rule(&self, edit: &MappingRuleEdit) -> Result<Batch<MappingRule>> {
+        self.replace_mapping_rule(edit.id, &edit.name, &edit.rule)
             .await
     }
 
