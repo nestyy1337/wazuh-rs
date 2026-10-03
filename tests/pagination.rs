@@ -30,14 +30,15 @@ async fn item_streams_preserve_limits_partial_failures_and_lazy_fetching() {
 
     let server = Server::start(|_| Reply::json(200, json!({"error":2,"message":"FAILURE_SENTINEL","data":{
         "affected_items":[{"id":"001"}],"total_affected_items":10,
-        "failed_items":[{"id":["002"],"error":{"code":1701,"message":"FAILURE_SENTINEL"}}],"total_failed_items":1
+        "failed_items":[{"id":["002"],"error":{"code":1701,"message":"FAILURE_SENTINEL"}}],"total_failed_items":1,
+        "future":"kept"
     }}))).await;
     let stream = server.manager().agents().items(Query::new());
     pin_mut!(stream);
     assert_eq!(stream.next().await.unwrap().unwrap().id.as_str(), "001");
     let error = stream.next().await.unwrap().unwrap_err();
     assert!(
-        matches!(&error, Error::PartialBatch { failed_items, total_failed_items: 1, .. } if failed_items[0].id == [json!("002")])
+        matches!(&error, Error::PartialBatch { failed_items, total_failed_items: 1, extra, .. } if failed_items[0].id == [json!("002")] && extra["future"] == "kept")
     );
     assert!(!format!("{error:?}").contains("FAILURE_SENTINEL"));
     assert!(stream.next().await.is_none());

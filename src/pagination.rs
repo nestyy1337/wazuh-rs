@@ -20,6 +20,7 @@ where
                 total_failed_items: batch.total_failed_items,
                 failed_items: batch.failed_items,
                 message: batch.message,
+                extra: batch.extra,
             });
 
             for item in batch.affected_items {

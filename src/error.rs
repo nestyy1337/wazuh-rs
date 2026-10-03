@@ -149,6 +149,7 @@ pub enum Error {
         total_failed_items: usize,
         failed_items: Vec<crate::types::ItemFailure>,
         message: Option<String>,
+        extra: std::collections::BTreeMap<String, serde_json::Value>,
     },
     #[error("unsupported Wazuh version; this client targets 4.14.x")]
     UnsupportedVersion { version: String },
