@@ -4,7 +4,15 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Async Wazuh client for agent management and security operations"
-publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nestyy1337/wazuh-rs"
+readme = "README.md"
+keywords = ["wazuh", "siem", "security", "soc", "opensearch"]
+categories = ["api-bindings", "asynchronous", "web-programming::http-client"]
+include = ["/src", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []
