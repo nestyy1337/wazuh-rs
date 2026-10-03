@@ -2,9 +2,9 @@
 
 Async Rust client for Wazuh agent management and SOC investigations. All network operations use Tokio; there is no blocking client or sync feature.
 
-The first implementation targets the Wazuh **4.14.x** manager API, using the **4.14.8** specification, and Wazuh indexer alert/vulnerability searches. It has local HTTP/TLS tests and a compatibility suite against real manager, indexer and Linux agent containers. The crate is unpublished and its public interface is still experimental.
+The first implementation targets the Wazuh **4.14.x** manager API, using the **4.14.8** specification, and Wazuh indexer alert/vulnerability searches. It has local HTTP/TLS tests and a compatibility suite against real manager, indexer and Linux agent containers. The public interface is still experimental: 0.x minor releases can contain breaking changes.
 
-[Compatibility CI](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) runs the same suite against pinned 4.10.5, 4.11.2, 4.12.0, 4.13.1 and 4.14.8 environments. Historical results are observations, with no maintenance or backport promise. See the [recorded matrix](docs/compatibility-matrix.md) and [testing policy and suite audit](docs/testing.md).
+[Compatibility CI](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) runs the same suite against pinned 4.10.5, 4.11.2, 4.12.0, 4.13.1 and 4.14.8 environments. Historical results are observations, with no maintenance or backport promise. See the [recorded matrix](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/compatibility-matrix.md) and [testing policy and suite audit](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/testing.md).
 
 ## Implemented scope
 
@@ -32,11 +32,9 @@ The first implementation targets the Wazuh **4.14.x** manager API, using the **4
 
 ## Use it
 
-Until published, add this checkout as a path dependency:
-
 ```toml
 [dependencies]
-wazuh-rs = { path = "../wazuh-rs" }
+wazuh-rs = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -107,9 +105,9 @@ async fn read_raw(manager: &ManagerClient) -> wazuh_rs::Result<Vec<u8>> {
 }
 ```
 
-`raw` exposes headers before reading. `bytes`, `text`, `json` and `bytes_stream` enforce response limits and return errors for unsuccessful HTTP status codes. Consume or drop the response to release its connection permit. `RequestBody::Bytes` supports XML/text uploads with an explicit content type. `raw_json` keeps its previous JSON interface.
+`raw` exposes headers before reading. `bytes`, `text`, `json` and `bytes_stream` enforce response limits and return errors for unsuccessful HTTP status codes. Consume or drop the response to release its connection permit. `RequestBody::Bytes` supports XML/text uploads with an explicit content type. `raw_json` reads the whole body as JSON.
 
-Configuration and content uploads submit complete files. Overwrite is explicit for content files; there is no atomic read-modify-write protection or automatic restart. The SDK preserves outgoing bytes, but the server may normalize stored XML. Validate, activate and check ingestion separately. `WaitOutcome::Ready` means an observation met its completion condition, not that an upgrade succeeded. Inspect task status and batch failures. Scan waits require a baseline captured before dispatch; active-configuration waits compare the complete returned object. Neither proves causality. See [management contracts](docs/compatibility.md).
+Configuration and content uploads submit complete files. Overwrite is explicit for content files; there is no atomic read-modify-write protection or automatic restart. The SDK preserves outgoing bytes, but the server may normalize stored XML. Validate, activate and check ingestion separately. `WaitOutcome::Ready` means an observation met its completion condition, not that an upgrade succeeded. Inspect task status and batch failures. Scan waits require a baseline captured before dispatch; active-configuration waits compare the complete returned object. Neither proves causality. See [management contracts](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/compatibility.md).
 
 `assign_group` and `assign_group_many` retain existing memberships. Their `*_with_mode` variants accept `agents::GroupAssignment::Add` or `ReplaceAll`. Replacement removes every previous group, including `default`. Inspect batch failures, then call `configuration().wait_for_synchronization` to observe delivery of the new shared configuration. Assignment does not wait or restart the endpoint.
 
@@ -145,7 +143,7 @@ async fn upload_rule(manager: &ManagerClient) -> wazuh_rs::Result<()> {
 
 Validation follows the pinned [Wazuh rule loader](https://github.com/wazuh/wazuh/blob/v4.14.8/src/analysisd/rules.c) and [XML parser](https://github.com/wazuh/wazuh/blob/v4.14.8/src/os_xml/os_xml.c). That parser leaves XML entities unchanged, so the builder rejects `<` and `&` rather than silently changing patterns. It also rejects invalid XML characters, text of 20480 bytes or more, trailing odd backslashes and unsafe names/list paths. Regex syntax, installed decoder/list/parent references and ID collisions with other files require server validation. Upload does not activate rules. Validate the manager configuration, explicitly reload where supported, then use logtest and ingestion evidence to check the result.
 
-Decode errors retain up to 16 KiB of original response bytes through `DecodeError::body_excerpt()` and report truncation. Explicit access can expose secrets or event data; ordinary diagnostics and error chains omit these bytes. Wazuh envelope errors also retain HTTP status and headers. `Error::Api` patterns must account for the added `response` field; malformed HTTP response envelopes use `Error::ResponseProtocol`.
+Decode errors retain up to 16 KiB of original response bytes through `DecodeError::body_excerpt()` and report truncation. Explicit access can expose secrets or event data; ordinary diagnostics and error chains omit these bytes. Wazuh envelope errors also retain HTTP status and headers. Malformed HTTP response envelopes use `Error::ResponseProtocol`. Error struct variants are non-exhaustive, so patterns need `..`.
 
 ## Runnable examples
 
@@ -186,7 +184,7 @@ Triage requests agent identity with only `id,name,status`. Vulnerabilities sort 
 
 Use `TriageOptions::new(time).section_page(TriageSection::Vulnerabilities, 100, 100)` to select a different page of one collection. `policy_checks_page("POLICY_ID", 100, 100)` pages a policy's failed checks separately. Other collections keep their existing pages; each triage call retrieves all sections again. Available collection sections include `pagination.offset`, `limit` and `has_more`. Advance by `offset + limit` while `has_more` is true. The policy must be present in the selected policy-list page and within `max_policies` for its checks to be requested. `limited` remains true when earlier items were skipped, later items remain, or the source is incomplete. Indexer sections obey the same 10,000-hit window as direct searches.
 
-Unavailable sections retain the original error through `section.source_error()`. Serialized `diagnostics` include error kind, HTTP status, Wazuh code, known timeout indicators, delivery uncertainty, retry delay, body completeness and nested body-read causes when available. Response bodies, headers and arbitrary server messages stay out of report diagnostics and ordinary Debug output. Inspect the original error explicitly to read those values. Construct triage options with `TriageOptions::new`; exhaustive `Section` patterns must account for the added diagnostics and pagination fields.
+Unavailable sections retain the original error through `section.source_error()`. Serialized `diagnostics` include error kind, HTTP status, Wazuh code, known timeout indicators, delivery uncertainty, retry delay, body completeness and nested body-read causes when available. Response bodies, headers and arbitrary server messages stay out of report diagnostics and ordinary Debug output. Inspect the original error explicitly to read those values. Construct triage options with `TriageOptions::new`.
 
 The hunt example reads up to 100 matching documents and adds triage for up to three matched agents. Hits retain their index, document ID and additional source fields. Built-in indicator fields cover common Wazuh mappings; custom decoders may require a query DSL filter. The deployment label is provenance, not a server-side access filter: use credentials and index patterns scoped to the corresponding deployment.
 
@@ -231,6 +229,6 @@ WAZUH_TEST_AGENT=001 nix develop -c cargo test --test live -- --ignored
 
 The container matrix exercises enrollment, group changes, restricted manager/indexer identities, typed ruleset activation, native package and synthetic-feed vulnerability ingestion, SCA results, FIM scan results and ingestion, endpoint command execution, seeded searches and SOC workflows. Its observations apply to the pinned Linux environments and stated assertions. Windows/macOS inventory, production RBAC and mappings, multi-node cluster behavior, the public CTI service, automatic agent reloads and large datasets still need validation. The standalone examples compile but are not executed by the matrix.
 
-Remaining typed coverage includes additional inventory sources and the rest of the manager administration API. The [contract inventory](ci/contracts.json) maps 109 of 182 manager operations to Rust methods and named offline tests. The checker verifies routes and test calls; this measures endpoint breadth, not complete contracts. Version-changing upgrades and other platforms still need deployed validation. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
+Remaining typed coverage includes additional inventory sources and the rest of the manager administration API. The [contract inventory](https://github.com/nestyy1337/wazuh-rs/blob/main/ci/contracts.json) maps 109 of 182 manager operations to Rust methods and named offline tests. The checker verifies routes and test calls; this measures endpoint breadth, not complete contracts. Version-changing upgrades and other platforms still need deployed validation. Wazuh 5 requires a separate compatibility assessment. No plugin architecture, blocking client, endpoint daemon or copied upstream implementation is included.
 
-See [compatibility notes](docs/compatibility.md) for contract decisions. The earlier [endpoint-agent feasibility study](docs/feasibility.md) is retained as historical research; it describes a different implementation from this API client.
+See [compatibility notes](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/compatibility.md) for contract decisions. The earlier [endpoint-agent feasibility study](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/feasibility.md) is retained as historical research; it describes a different implementation from this API client.

@@ -94,6 +94,6 @@ Cleanup removes and then checks project containers, volumes and networks. Cleanu
 
 The 4.14.8 row and deterministic checks gate the workflow. Historical failures remain visible but do not force compatibility fixes. `ci/baseline.json` holds reviewed observations from a previous tested revision. A previously passing case that fails or becomes unavailable on the same declared environment and suite revision is marked `REGRESSION`. Changing images or the meaning of a case requires a new baseline or suite revision; adding a new case is new coverage, not evidence of a regression.
 
-Before publishing a crate release, run the complete matrix for the release commit, review historical regressions, and retain its reports with the release. To establish a reviewed baseline, copy that run's `reports.json` into the `results` field of `ci/baseline.json`, retaining the suite revision. Never refresh the baseline automatically just to make failures disappear. Publishing the crate and choosing a distribution license are separate steps.
+Before publishing a crate release, run the complete matrix for the release commit, review historical regressions, and retain its reports with the release. To establish a reviewed baseline, copy that run's `reports.json` into the `results` field of `ci/baseline.json`, retaining the suite revision. Never refresh the baseline automatically just to make failures disappear.
 
 The upstream approach and the distinctions from Elasticsearch's support policy are documented in [testing research](testing-research.md).
