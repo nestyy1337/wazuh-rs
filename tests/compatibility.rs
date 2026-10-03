@@ -742,7 +742,7 @@ async fn image_compatibility() -> Result<()> {
     case!("indexer.seeded_vulnerability_queries", {
         indexer.raw_json(Method::PUT, &["wazuh-rs-fixture-vulnerabilities"], &[], Some(&json!({"mappings":{"properties":{
             "agent":{"properties":{"id":{"type":"keyword"}}},"vulnerability":{"properties":{"id":{"type":"keyword"},"severity":{"type":"keyword"}}},
-            "package":{"properties":{"name":{"type":"keyword"}}}
+            "package":{"properties":{"name":{"type":"keyword"},"version":{"type":"keyword"}}}
         }}}))).await?;
         indexer.raw_json(Method::PUT, &["wazuh-rs-fixture-vulnerabilities", "_doc", "known"], &[("refresh".into(), "true".into())],
             Some(&json!({"agent":{"id":agent},"package":{"name":"fixture-package","version":"1.0"},"vulnerability":{"id":"CVE-2026-12345","severity":"High"}}))).await?;
@@ -762,6 +762,15 @@ async fn image_compatibility() -> Result<()> {
                     .and_then(|p| p.name.as_deref())
                     == Some("fixture-package"),
             "known vulnerability fixture missing",
+        )?;
+        let prioritized = indexer
+            .search_vulnerabilities(&query.priority_order())
+            .await?;
+        require(
+            prioritized.is_complete()
+                && prioritized.hits.total.value() == 1
+                && prioritized.hits.hits[0].id == "known",
+            "prioritized vulnerability fixture missing",
         )?;
     });
     for (name, kind) in [
