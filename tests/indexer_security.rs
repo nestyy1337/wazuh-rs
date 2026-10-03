@@ -34,6 +34,7 @@ async fn retrieved_roles_and_mappings_keep_their_names_and_editable_settings() {
     let security = client.security();
     let role = security.role("bound-name").await.unwrap();
     let mut edit = role.edit().unwrap();
+    assert_eq!(edit.role_name(), "bound-name");
     edit.definition.cluster_permissions.clear();
     security.edit_role(&edit).await.unwrap();
     let mapping = security
@@ -43,6 +44,7 @@ async fn retrieved_roles_and_mappings_keep_their_names_and_editable_settings() {
         .remove("bound-name")
         .unwrap();
     let mut edit = mapping.edit().unwrap();
+    assert_eq!(edit.mapping_name(), "bound-name");
     edit.definition.users.push("second".into());
     security.edit_role_mapping(&edit).await.unwrap();
 

@@ -157,6 +157,12 @@ impl Role {
     }
 }
 
+impl RoleEdit {
+    pub fn role_name(&self) -> &str {
+        &self.name
+    }
+}
+
 impl fmt::Debug for RoleEdit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RoleEdit")
@@ -179,6 +185,12 @@ impl RoleMapping {
             ))?,
             definition: self.definition.clone(),
         })
+    }
+}
+
+impl RoleMappingEdit {
+    pub fn mapping_name(&self) -> &str {
+        &self.name
     }
 }
 
