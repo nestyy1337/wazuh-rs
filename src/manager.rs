@@ -16,6 +16,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum ManagerAuth {
     Credentials {
         username: String,

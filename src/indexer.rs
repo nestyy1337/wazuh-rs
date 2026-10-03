@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, net::IpAddr, sync::Arc, time::Duration};
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum IndexerAuth {
     Basic {
         username: String,
@@ -165,6 +166,7 @@ impl From<CveId> for String {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Indicator {
     Ip(IpAddr),
     FileHash(String),

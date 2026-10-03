@@ -16,6 +16,7 @@ pub enum Delivery {
 
 /// HTTP evidence available even when a body cannot be read or decoded.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct ResponseMetadata {
     pub status: StatusCode,
     pub headers: HeaderMap,
@@ -93,12 +94,14 @@ pub enum Error {
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
     #[error("HTTP transport failed; request delivery: {delivery:?}")]
+    #[non_exhaustive]
     Transport {
         delivery: Delivery,
         #[source]
         source: reqwest::Error,
     },
     #[error("server returned HTTP {status}")]
+    #[non_exhaustive]
     Http {
         status: u16,
         headers: Box<HeaderMap>,
@@ -109,18 +112,21 @@ pub enum Error {
         body_error: Option<Box<Error>>,
     },
     #[error("Wazuh API returned error {code}")]
+    #[non_exhaustive]
     Api {
         code: u64,
         details: serde_json::Value,
         response: Box<ResponseMetadata>,
     },
     #[error("response exceeds the configured size limit")]
+    #[non_exhaustive]
     ResponseTooLarge {
         response: Box<ResponseMetadata>,
         received: usize,
         limit: usize,
     },
     #[error("response body interrupted after {received} bytes")]
+    #[non_exhaustive]
     Body {
         response: Box<ResponseMetadata>,
         received: usize,
@@ -128,6 +134,7 @@ pub enum Error {
         source: reqwest::Error,
     },
     #[error("operation deadline exceeded; request delivery: {delivery:?}")]
+    #[non_exhaustive]
     Deadline {
         delivery: Delivery,
         response: Option<Box<ResponseMetadata>>,
@@ -135,17 +142,21 @@ pub enum Error {
     #[error("invalid response JSON")]
     Decode(#[source] DecodeError),
     #[error("response text is not UTF-8")]
+    #[non_exhaustive]
     Text { response: Box<ResponseMetadata> },
     #[error("pagination stopped after {pages} pages with more results remaining")]
+    #[non_exhaustive]
     PageLimit { pages: usize },
     #[error("invalid server response: {0}")]
     Protocol(&'static str),
     #[error("invalid server response: {message}")]
+    #[non_exhaustive]
     ResponseProtocol {
         message: &'static str,
         response: Box<ResponseMetadata>,
     },
     #[error("item traversal stopped on a failed batch, API code {code}")]
+    #[non_exhaustive]
     PartialBatch {
         code: u64,
         total_failed_items: usize,
@@ -154,8 +165,10 @@ pub enum Error {
         extra: std::collections::BTreeMap<String, serde_json::Value>,
     },
     #[error("unsupported Wazuh version; this client targets 4.14.x")]
+    #[non_exhaustive]
     UnsupportedVersion { version: String },
     #[error("{operation} is not reviewed for Wazuh {version}")]
+    #[non_exhaustive]
     UnsupportedOperation {
         operation: &'static str,
         version: String,
@@ -165,6 +178,7 @@ pub enum Error {
 /// Report diagnostics without response bodies, headers, URLs or server messages.
 /// Inspect the original error explicitly when response values are needed.
 #[derive(Debug, Clone, serde::Serialize)]
+#[non_exhaustive]
 pub struct ErrorDiagnostics {
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]

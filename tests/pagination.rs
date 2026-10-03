@@ -23,7 +23,7 @@ async fn item_streams_preserve_limits_partial_failures_and_lazy_fetching() {
     assert_eq!(stream.next().await.unwrap().unwrap().id.as_str(), "002");
     assert!(matches!(
         stream.next().await,
-        Some(Err(Error::PageLimit { pages: 2 }))
+        Some(Err(Error::PageLimit { pages: 2, .. }))
     ));
     assert!(stream.next().await.is_none());
     assert_eq!(server.requests().len(), 2);
@@ -48,7 +48,7 @@ async fn item_streams_preserve_limits_partial_failures_and_lazy_fetching() {
     pin_mut!(stream);
     assert!(matches!(
         stream.next().await,
-        Some(Err(Error::PageLimit { pages: 0 }))
+        Some(Err(Error::PageLimit { pages: 0, .. }))
     ));
     assert_eq!(server.requests().len(), 1);
 }

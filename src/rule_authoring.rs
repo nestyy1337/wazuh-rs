@@ -12,6 +12,7 @@ use crate::{Error, Result};
 
 /// Wazuh regex engines. Patterns are passed unchanged to the selected engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RegexType {
     OsRegex,
     OsMatch,
@@ -52,6 +53,7 @@ impl Pattern {
 
 /// Key lookups in a manager CDB list. The list must be configured separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ListLookup {
     MatchKey,
     NotMatchKey,

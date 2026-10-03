@@ -567,7 +567,7 @@ async fn per_attempt_limits_and_indexer_raw_readers_preserve_transport_rules() {
         .manager()
         .with_request_options(RequestOptions::new().request_timeout(Duration::from_millis(30)));
     assert!(
-        matches!(manager.raw(Method::PUT, &["slow"], &[], None).await, Err(Error::Transport {delivery:Delivery::Unknown,source}) if source.is_timeout())
+        matches!(manager.raw(Method::PUT, &["slow"], &[], None).await, Err(Error::Transport {delivery:Delivery::Unknown,source, ..}) if source.is_timeout())
     );
     assert_eq!(server.requests().len(), 1);
 

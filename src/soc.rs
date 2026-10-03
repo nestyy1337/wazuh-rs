@@ -23,6 +23,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Section<T> {
+    #[non_exhaustive]
     Available {
         retrieved_at: DateTime<Utc>,
         limited: bool,
@@ -30,6 +31,7 @@ pub enum Section<T> {
         pagination: Option<Pagination>,
         data: T,
     },
+    #[non_exhaustive]
     Unavailable {
         retrieved_at: DateTime<Utc>,
         error: String,
@@ -61,6 +63,7 @@ impl<T> Section<T> {
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
+#[non_exhaustive]
 pub struct Pagination {
     pub offset: usize,
     pub limit: usize,
@@ -136,6 +139,7 @@ async fn search_section<T>(
 
 /// Triage collections that support independent offset pagination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum TriageSection {
     Packages,
     Processes,
@@ -231,6 +235,7 @@ pub struct TriageReport {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum HuntQuery {
     Indicator {
         indicator: Indicator,
@@ -242,6 +247,7 @@ pub enum HuntQuery {
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "document", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Evidence {
     Alert(SearchHit<Alert>),
     Vulnerability(SearchHit<Vulnerability>),

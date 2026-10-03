@@ -233,7 +233,7 @@ async fn bounded_pages_preserve_partial_batches_and_report_remaining_work() {
     assert!(stream.next().await.unwrap().unwrap().is_success());
     assert!(matches!(
         stream.next().await,
-        Some(Err(Error::PageLimit { pages: 1 }))
+        Some(Err(Error::PageLimit { pages: 1, .. }))
     ));
     assert!(stream.next().await.is_none());
     assert_eq!(server.requests().len(), 1);
@@ -246,7 +246,7 @@ async fn bounded_pages_preserve_partial_batches_and_report_remaining_work() {
     futures_util::pin_mut!(stream);
     assert!(matches!(
         stream.next().await,
-        Some(Err(Error::PageLimit { pages: 0 }))
+        Some(Err(Error::PageLimit { pages: 0, .. }))
     ));
     assert_eq!(server.requests().len(), 1);
 

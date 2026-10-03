@@ -13,11 +13,11 @@ pub enum SortOrder {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Aggregation {
-    Terms {
-        field: String,
-        size: usize,
-    },
+    #[non_exhaustive]
+    Terms { field: String, size: usize },
+    #[non_exhaustive]
     DateHistogram {
         field: String,
         fixed_interval: String,
