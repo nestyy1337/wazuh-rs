@@ -1,3 +1,5 @@
+//! Shared identifiers, explicit mutation targets, manager queries and batch envelopes.
+
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

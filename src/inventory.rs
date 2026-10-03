@@ -1,3 +1,5 @@
+//! Per-agent syscollector inventory reads.
+
 use crate::{AgentId, Batch, ManagerClient, Query, Result};
 use futures_core::Stream;
 use reqwest::Method;

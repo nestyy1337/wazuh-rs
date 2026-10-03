@@ -1,3 +1,5 @@
+//! Rule and decoder reads and logtest sessions.
+
 use crate::{Batch, Error, ManagerClient, Query, Result, SecretString, inventory::NumericId};
 use futures_core::Stream;
 use reqwest::Method;

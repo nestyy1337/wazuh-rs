@@ -1,3 +1,5 @@
+//! Active-response dispatch to explicit agents.
+
 use crate::{AgentId, AgentTargets, Batch, Error, ManagerClient, Result};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};

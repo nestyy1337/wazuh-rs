@@ -1,3 +1,5 @@
+//! Security configuration assessment policies and checks.
+
 use crate::{AgentId, Batch, ManagerClient, Query, Result, types::segment};
 use futures_core::Stream;
 use reqwest::Method;

@@ -1,3 +1,5 @@
+//! Error types that keep delivery uncertainty and response evidence without leaking bodies.
+
 use std::{fmt, time::Duration};
 
 use reqwest::{StatusCode, header::HeaderMap};

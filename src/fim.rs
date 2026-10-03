@@ -1,3 +1,5 @@
+//! File integrity monitoring records, last-scan times, scan requests and scan waits.
+
 use crate::{
     AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
     poll::{self, Observation, WaitOptions, WaitOutcome},

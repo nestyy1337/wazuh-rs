@@ -1,3 +1,5 @@
+//! Agent listing, enrollment, removal, restarts, groups and per-agent configuration.
+
 use crate::{
     AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result, SecretString, types::segment,
 };

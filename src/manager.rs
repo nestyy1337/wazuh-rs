@@ -1,3 +1,5 @@
+//! Manager API client, authentication and shared request plumbing.
+
 use crate::{
     Batch, ConnectionOptions, Error, HttpResponse, Query, RequestBody, RequestOptions, Result,
     SecretString,
