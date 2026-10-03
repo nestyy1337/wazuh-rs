@@ -4,7 +4,7 @@ use common::{Reply, Server, batch};
 use serde_json::json;
 use wazuh_rs::{
     Error, Query, SecretString,
-    security::{Effect, PolicyDefinition, SecurityId},
+    security::{Effect, Policy, PolicyDefinition, SecurityId},
 };
 
 fn id(value: u64) -> SecurityId {
@@ -54,7 +54,18 @@ async fn retrieved_edits_bind_identity_and_preserve_writable_state() {
     security.edit_mapping_rule(&edit).await.unwrap();
 
     let invalid = policy.edit().actions(Vec::<String>::new()).unwrap();
-    assert!(security.edit_policy(&invalid).await.is_err());
+    assert!(matches!(
+        security.edit_policy(&invalid).await,
+        Err(Error::InvalidInput(_))
+    ));
+    let malformed: Policy = serde_json::from_value(
+        json!({"id":104,"name":"malformed","policy":{"actions":"agent:read","effect":"allow"}}),
+    )
+    .unwrap();
+    assert!(matches!(
+        security.edit_policy(&malformed.edit()).await,
+        Err(Error::InvalidInput(_))
+    ));
     assert!(
         security
             .edit_mapping_rule(&rule.edit().rule(json!({})))

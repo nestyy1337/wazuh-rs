@@ -502,7 +502,8 @@ impl Security<'_> {
     /// Replaces the name and policy without changing associations or checking a revision.
     pub async fn edit_policy(&self, edit: &PolicyEdit) -> Result<Batch<Policy>> {
         name(&edit.name)?;
-        let definition: PolicyFields = serde_json::from_value(edit.policy.clone())?;
+        let definition: PolicyFields = serde_json::from_value(edit.policy.clone())
+            .map_err(|_| Error::InvalidInput("policy needs actions, resources and effect"))?;
         PolicyDefinition::new(definition.effect, definition.actions, definition.resources)?;
         self.0
             .batch(
