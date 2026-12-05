@@ -45,6 +45,7 @@ impl InventoryKind {
 }
 
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct InventoryQuery {
     kind: InventoryKind,
     filters: Vec<Value>,
@@ -88,7 +89,7 @@ impl InventoryQuery {
         self
     }
     pub(crate) fn body(&self) -> Result<Value> {
-        let mut body = search_body(self.filters.clone(), self.size)?;
+        let mut body = search_body(&self.filters, self.size)?;
         self.options.apply(&mut body)?;
         Ok(body)
     }
@@ -163,7 +164,7 @@ state_model!(BrowserProfile {
     referenced: bool
 });
 
-/// OpenSearch keyword fields can hold a scalar or an array of strings.
+/// `OpenSearch` keyword fields can hold a scalar or an array of strings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StringOrList {

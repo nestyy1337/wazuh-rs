@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
+
 use chrono::Utc;
 use serde_json::{Value, json};
 use std::{env, path::PathBuf};
@@ -50,11 +52,12 @@ async fn eventually(mut observe: impl AsyncFnMut() -> Result<bool>) -> Result<()
 
 fn restarting(error: &Error) -> bool {
     match error {
-        Error::Transport { .. } | Error::Http { status: 503, .. } => true,
+        Error::Transport { .. }
+        | Error::Http { status: 503, .. }
+        | Error::Api { code: 1017, .. } => true,
         Error::Http {
             status: 500, body, ..
         } => body["error"] == 1017,
-        Error::Api { code: 1017, .. } => true,
         _ => false,
     }
 }
@@ -245,7 +248,7 @@ impl Fixture {
             client.security().effective_policies().await?;
             if !matches!(
                 client.security().create_role("catchup-denied").await,
-                Err(Error::Http { status: 403, .. }) | Err(Error::Api { code: 4000, .. })
+                Err(Error::Http { status: 403, .. } | Error::Api { code: 4000, .. })
             ) {
                 return Err("unprivileged role administration was not denied".into());
             }
@@ -283,7 +286,7 @@ impl Fixture {
             }
             if !matches!(
                 restricted()?.security().create_role("catchup-denied").await,
-                Err(Error::Http { status: 403, .. }) | Err(Error::Api { code: 4000, .. })
+                Err(Error::Http { status: 403, .. } | Error::Api { code: 4000, .. })
             ) {
                 return Err("agent-only identity can administer roles".into());
             }

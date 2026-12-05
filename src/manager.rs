@@ -12,7 +12,7 @@ use futures_core::Stream;
 use reqwest::{Method, StatusCode, header::HeaderValue};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 use tokio::sync::Mutex;
 
 #[derive(Clone, Debug)]
@@ -40,6 +40,15 @@ impl ManagerAuth {
 #[derive(Clone)]
 pub struct ManagerClient(Arc<Inner>, RequestOptions);
 
+impl fmt::Debug for ManagerClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ManagerClient")
+            .field("base", &self.0.transport.base())
+            .field("options", &self.1)
+            .finish_non_exhaustive()
+    }
+}
+
 struct Inner {
     transport: Transport,
     auth: ManagerAuth,
@@ -52,10 +61,21 @@ struct Token {
     expires_at: Option<i64>,
 }
 
+#[must_use]
 pub struct ManagerBuilder {
     base: String,
     auth: ManagerAuth,
     connection: ConnectionOptions,
+}
+
+/// Omits the base URL, which is not validated until `build`.
+impl fmt::Debug for ManagerBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ManagerBuilder")
+            .field("auth", &self.auth)
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ManagerBuilder {
@@ -106,6 +126,7 @@ impl ManagerClient {
 
     /// Shares credentials, JWT cache and connection limits, without changing
     /// request options on this client or any other clone.
+    #[must_use]
     pub fn with_request_options(&self, options: RequestOptions) -> Self {
         Self(self.0.clone(), options)
     }
@@ -422,7 +443,7 @@ impl ManagerClient {
         self.page_stream(path, query, None)
     }
 
-    /// Yields PageLimit after the last allowed page if more items remain.
+    /// Yields `PageLimit` after the last allowed page if more items remain.
     /// A zero bound sends nothing. Partial batches remain intact and terminate.
     pub fn bounded_pages<T: DeserializeOwned + Send + 'static>(
         &self,

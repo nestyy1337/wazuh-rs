@@ -5,6 +5,7 @@ use std::{future::Future, time::Duration};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 #[derive(Debug, Clone, Copy)]
+#[must_use]
 pub struct WaitOptions {
     pub timeout: Duration,
     pub interval: Duration,

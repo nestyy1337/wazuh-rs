@@ -5,7 +5,7 @@ use wazuh_rs::{
     soc::SocClient,
 };
 
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 async fn connection(ca_variable: &str) -> Result<ConnectionOptions> {
     let mut options = ConnectionOptions::default();
@@ -16,12 +16,12 @@ async fn connection(ca_variable: &str) -> Result<ConnectionOptions> {
 }
 
 #[allow(dead_code)]
-pub async fn manager() -> Result<ManagerClient> {
+pub(crate) async fn manager() -> Result<ManagerClient> {
     manager_with_prefix("WAZUH").await
 }
 
 #[allow(dead_code)]
-pub async fn manager_with_prefix(prefix: &str) -> Result<ManagerClient> {
+pub(crate) async fn manager_with_prefix(prefix: &str) -> Result<ManagerClient> {
     let manager_auth = match env::var(format!("{prefix}_API_TOKEN")) {
         Ok(token) => ManagerAuth::bearer(token),
         Err(_) => ManagerAuth::credentials(
@@ -37,7 +37,7 @@ pub async fn manager_with_prefix(prefix: &str) -> Result<ManagerClient> {
 }
 
 #[allow(dead_code)]
-pub async fn indexer() -> Result<IndexerClient> {
+pub(crate) async fn indexer() -> Result<IndexerClient> {
     let indexer_auth = match env::var("WAZUH_INDEXER_TOKEN") {
         Ok(token) => IndexerAuth::bearer(token),
         Err(_) => IndexerAuth::basic(
@@ -57,7 +57,7 @@ pub async fn indexer() -> Result<IndexerClient> {
 }
 
 #[allow(dead_code)]
-pub async fn client() -> Result<SocClient> {
+pub(crate) async fn client() -> Result<SocClient> {
     Ok(SocClient::new(
         env::var("WAZUH_DEPLOYMENT").unwrap_or_else(|_| "default".into()),
         manager().await?,
@@ -66,7 +66,7 @@ pub async fn client() -> Result<SocClient> {
 }
 
 #[allow(dead_code)]
-pub fn last_day() -> Result<TimeRange> {
+pub(crate) fn last_day() -> Result<TimeRange> {
     let end = Utc::now();
     Ok(TimeRange::new(end - Duration::hours(24), end)?)
 }

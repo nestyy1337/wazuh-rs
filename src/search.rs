@@ -91,6 +91,7 @@ fn field_name(field: &str) -> Result<()> {
 }
 
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SearchOptions {
     sort: Vec<(String, SortOrder)>,
     aggregations: BTreeMap<String, Aggregation>,
@@ -154,7 +155,9 @@ impl SearchOptions {
             body["size"] = json!(0);
         }
         if self.from > 0 {
-            let size = body["size"].as_u64().unwrap_or(0) as usize;
+            let size = body["size"]
+                .as_u64()
+                .map_or(0, |size| usize::try_from(size).unwrap_or(usize::MAX));
             if self.from.saturating_add(size) > 10_000 {
                 return Err(Error::InvalidInput(
                     "from plus page size must not exceed 10000; scroll deeper results",
@@ -200,7 +203,7 @@ pub struct TermsAggregation {
 }
 
 impl TermsAggregation {
-    /// Checks reported bucket/count limits. Also check SearchResponse::is_complete.
+    /// Checks reported bucket/count limits. Also check `SearchResponse::is_complete`.
     /// Document counts are not distinct endpoint counts.
     pub fn is_exact(&self) -> bool {
         self.doc_count_error_upper_bound == Some(0)

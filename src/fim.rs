@@ -45,6 +45,7 @@ pub struct LastScan {
     pub extra: BTreeMap<String, Value>,
 }
 
+#[derive(Debug)]
 pub struct Fim<'a>(pub(crate) &'a ManagerClient);
 impl Fim<'_> {
     pub fn files_pages(
@@ -85,7 +86,7 @@ impl Fim<'_> {
             )
             .await
     }
-    /// Requests a scan. Poll last_scan and inspect indexed events separately.
+    /// Requests a scan. Poll `last_scan` and inspect indexed events separately.
     pub async fn run_scan(&self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
         self.0
             .batch(Method::PUT, &["syscheck"], &targets.query()?, None)

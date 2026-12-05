@@ -284,7 +284,7 @@ async fn raw_content_and_streams_keep_limits_and_response_metadata() {
     assert_eq!(count, 64);
 
     let server = Server::start(|_| Reply::text(204, "")).await;
-    assert!(
+    assert_eq!(
         server
             .manager()
             .raw(Method::DELETE, &["probe"], &[], None)
@@ -292,8 +292,8 @@ async fn raw_content_and_streams_keep_limits_and_response_metadata() {
             .unwrap()
             .bytes()
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        b""
     );
 }
 

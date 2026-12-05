@@ -16,6 +16,7 @@ use url::Url;
 /// Bounded async connections. HTTPS and certificate verification are enabled
 /// unless HTTP is explicitly allowed for an isolated local test server.
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct ConnectionOptions {
     timeout: Duration,
     connect_timeout: Duration,
@@ -99,7 +100,11 @@ pub(crate) struct Transport {
 }
 
 impl Transport {
-    pub fn new(base: &str, options: ConnectionOptions) -> Result<Self> {
+    pub(crate) fn base(&self) -> &str {
+        self.base.as_str()
+    }
+
+    pub(crate) fn new(base: &str, options: ConnectionOptions) -> Result<Self> {
         let mut base = Url::parse(base).map_err(|_| Error::InvalidInput("invalid base URL"))?;
         if !base.username().is_empty()
             || base.password().is_some()
@@ -183,7 +188,7 @@ impl Transport {
         {
             let mut segments = url
                 .path_segments_mut()
-                .map_err(|_| Error::InvalidInput("base URL cannot contain path segments"))?;
+                .map_err(|()| Error::InvalidInput("base URL cannot contain path segments"))?;
             segments.pop_if_empty();
             for part in path {
                 segment(part)?;
@@ -211,8 +216,12 @@ impl Transport {
     }
 
     /// Only callers that know an operation is replay-safe may enable retries.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn send(
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "single retry loop around one HTTP attempt"
+    )]
+    pub(crate) async fn send(
         &self,
         method: Method,
         path: &[&str],
@@ -279,7 +288,7 @@ impl Transport {
                 )
                 .await;
             #[cfg(feature = "tracing")]
-            tracing::debug!(target: "wazuh_rs", operation = operation_name, operation_id = operation.id, request_id, method = method.as_str(), attempt, status = response.as_ref().ok().map(|r| r.status().as_u16()), elapsed_ms = started.elapsed().as_millis() as u64, failed = response.is_err(), "HTTP attempt");
+            tracing::debug!(target: "wazuh_rs", operation = operation_name, operation_id = operation.id, request_id, method = method.as_str(), attempt, status = response.as_ref().ok().map(|r| r.status().as_u16()), elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), failed = response.is_err(), "HTTP attempt");
             let response = match response {
                 Ok(response) => response,
                 Err(Error::Transport { source, .. })
@@ -379,7 +388,7 @@ pub(crate) struct JsonResponse {
 }
 
 impl JsonResponse {
-    pub async fn read(response: HttpResponse) -> Result<Self> {
+    pub(crate) async fn read(response: HttpResponse) -> Result<Self> {
         let metadata = response.metadata();
         let (value, excerpt, truncated) = response.json_with_evidence().await?;
         Ok(Self {
@@ -390,13 +399,14 @@ impl JsonResponse {
         })
     }
 
-    pub fn decode<T: serde::de::DeserializeOwned>(self) -> Result<T> {
+    pub(crate) fn decode<T: serde::de::DeserializeOwned>(self) -> Result<T> {
         serde_json::from_value(self.value).map_err(|error| {
             Error::decode_with_body(error, self.metadata, self.excerpt, self.truncated)
         })
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "a flat route table")]
 fn operation_name(path: &[&str]) -> &'static str {
     match path {
         ["_plugins", "_security", "api", "account"] => "/_plugins/_security/api/account",

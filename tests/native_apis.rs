@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
+
 mod common;
 use common::{Reply, Server, batch};
 use serde_json::json;

@@ -43,3 +43,16 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 [lints.rust]
 unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Accessors and constructors would all need the attribute; builder types carry it instead.
+must_use_candidate = "allow"
+# Wazuh rule IDs such as 110001 read worse as 110_001.
+unreadable_literal = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

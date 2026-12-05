@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use reqwest::{Method, header::HeaderValue};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, net::IpAddr, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, fmt, net::IpAddr, sync::Arc, time::Duration};
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -41,6 +41,15 @@ impl IndexerAuth {
 
 #[derive(Clone)]
 pub struct IndexerClient(Arc<Inner>, RequestOptions);
+
+impl fmt::Debug for IndexerClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IndexerClient")
+            .field("base", &self.0.transport.base())
+            .field("options", &self.1)
+            .finish_non_exhaustive()
+    }
+}
 struct Inner {
     transport: Transport,
     auth: HeaderValue,
@@ -49,6 +58,7 @@ struct Inner {
     inventory: BTreeMap<InventoryKind, String>,
 }
 
+#[must_use]
 pub struct IndexerBuilder {
     base: String,
     auth: IndexerAuth,
@@ -56,6 +66,16 @@ pub struct IndexerBuilder {
     alerts: String,
     vulnerabilities: String,
     inventory: BTreeMap<InventoryKind, String>,
+}
+
+/// Omits the base URL, which is not validated until `build`.
+impl fmt::Debug for IndexerBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IndexerBuilder")
+            .field("auth", &self.auth)
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
 }
 
 impl IndexerBuilder {
@@ -229,6 +249,7 @@ impl Indicator {
 }
 
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct AlertQuery {
     time: TimeRange,
     filters: Vec<Value>,
@@ -285,7 +306,7 @@ impl AlertQuery {
     fn body(&self) -> Result<Value> {
         let mut filters = self.filters.clone();
         filters.push(self.time.filter()?);
-        let mut body = search_body(filters, self.size)?;
+        let mut body = search_body(&filters, self.size)?;
         body["sort"] = json!([{"timestamp": "desc"}]);
         self.options.apply(&mut body)?;
         Ok(body)
@@ -293,6 +314,7 @@ impl AlertQuery {
 }
 
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct VulnerabilityQuery {
     filters: Vec<Value>,
     size: usize,
@@ -346,13 +368,13 @@ impl VulnerabilityQuery {
         self
     }
     /// Orders Critical, High, Medium and Low findings before unknown severities,
-    /// then by descending CVSS. An explicit sort in SearchOptions overrides this order.
+    /// then by descending CVSS. An explicit sort in `SearchOptions` overrides this order.
     pub fn priority_order(mut self) -> Self {
         self.priority_order = true;
         self
     }
     fn body(&self) -> Result<Value> {
-        let mut body = search_body(self.filters.clone(), self.size)?;
+        let mut body = search_body(&self.filters, self.size)?;
         if self.priority_order {
             let query = body["query"].take();
             body["query"] = json!({"function_score": {
@@ -381,7 +403,7 @@ impl VulnerabilityQuery {
     }
 }
 
-pub(crate) fn search_body(filters: Vec<Value>, size: usize) -> Result<Value> {
+pub(crate) fn search_body(filters: &[Value], size: usize) -> Result<Value> {
     if !(1..=5000).contains(&size) {
         return Err(Error::InvalidInput("search page size must be 1 to 5000"));
     }
@@ -566,6 +588,7 @@ impl IndexerClient {
         Self::builder(base, auth).build()
     }
 
+    #[must_use]
     pub fn with_request_options(&self, options: RequestOptions) -> Self {
         Self(self.0.clone(), options)
     }
@@ -641,8 +664,7 @@ impl IndexerClient {
         self.0
             .inventory
             .get(&kind)
-            .map(String::as_str)
-            .unwrap_or_else(|| kind.default_indices())
+            .map_or_else(|| kind.default_indices(), String::as_str)
     }
     /// Searches stored fleet state. No missing index or permission error is
     /// converted into a successful empty result.
@@ -781,7 +803,7 @@ impl IndexerClient {
 }
 
 /// Snapshot pagination. Call `close().await` when stopping early, including on
-/// errors. Dropping a cursor leaves its server context until keep_alive expires.
+/// errors. Dropping a cursor leaves its server context until `keep_alive` expires.
 /// A failed advance is terminal because retrying could silently skip a page.
 pub struct Scroll<T> {
     client: IndexerClient,
@@ -789,6 +811,15 @@ pub struct Scroll<T> {
     keep_alive: String,
     first: Option<SearchResponse<T>>,
     finished: bool,
+}
+
+impl<T> fmt::Debug for Scroll<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scroll")
+            .field("keep_alive", &self.keep_alive)
+            .field("finished", &self.finished)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<T: DeserializeOwned> Scroll<T> {

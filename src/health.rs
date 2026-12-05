@@ -141,6 +141,7 @@ fn logs_query(query: &Query) -> Result<Vec<(String, String)>> {
     query.params()
 }
 
+#[derive(Debug)]
 pub struct Health<'a>(pub(crate) &'a ManagerClient);
 
 impl Health<'_> {

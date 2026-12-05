@@ -36,6 +36,7 @@ pub struct ContentFile {
     pub extra: BTreeMap<String, Value>,
 }
 
+#[derive(Debug)]
 pub struct ContentFiles<'a> {
     client: &'a ManagerClient,
     kind: ContentKind,
@@ -64,6 +65,10 @@ impl<'a> ContentFiles<'a> {
         Ok(self)
     }
 
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "only the lowercase .xml suffix is accepted"
+    )]
     fn file_query(&self, filename: &str) -> Result<Vec<(String, String)>> {
         segment(filename)?;
         if self.kind != ContentKind::Lists && !filename.ends_with(".xml") {

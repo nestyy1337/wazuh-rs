@@ -19,6 +19,7 @@ pub struct Finding {
     pub extra: BTreeMap<String, Value>,
 }
 
+#[derive(Debug)]
 pub struct Rootcheck<'a>(pub(crate) &'a ManagerClient);
 
 impl Rootcheck<'_> {

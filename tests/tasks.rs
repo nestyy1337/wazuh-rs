@@ -82,7 +82,7 @@ async fn task_waits_bind_identity_and_stop_on_unknown_or_partial_results() {
                 Some("retained")
             ),
             WaitOutcome::Stopped(batch) if matches!(status, "FutureStatus" | "Legacy") => {
-                assert_eq!(batch.affected_items[0].status.as_deref(), Some(status))
+                assert_eq!(batch.affected_items[0].status.as_deref(), Some(status));
             }
             _ => panic!("wrong outcome"),
         }
@@ -223,13 +223,13 @@ async fn active_configuration_wait_checks_the_settings_not_just_agent_connectivi
 
 #[tokio::test]
 async fn bounded_pages_preserve_partial_batches_and_report_remaining_work() {
+    use futures_util::StreamExt;
     let server = Server::start(|_| Reply::json(200, batch(json!([{"id":"001"}]), 2))).await;
     let stream = server
         .manager()
         .agents()
         .bounded_pages(Query::new().limit(1), 1);
     futures_util::pin_mut!(stream);
-    use futures_util::StreamExt;
     assert!(stream.next().await.unwrap().unwrap().is_success());
     assert!(matches!(
         stream.next().await,

@@ -47,6 +47,7 @@ pub struct Check {
     pub extra: BTreeMap<String, Value>,
 }
 
+#[derive(Debug)]
 pub struct Sca<'a>(pub(crate) &'a ManagerClient);
 impl Sca<'_> {
     pub fn policies_pages(

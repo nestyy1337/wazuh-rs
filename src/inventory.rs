@@ -189,6 +189,7 @@ pub struct SocketAddress {
     pub extra: BTreeMap<String, Value>,
 }
 
+#[derive(Debug)]
 pub struct Inventory<'a>(pub(crate) &'a ManagerClient);
 
 macro_rules! inventory_method {

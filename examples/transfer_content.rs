@@ -59,7 +59,7 @@ async fn main() -> common::Result<()> {
     match &report.dispatch {
         Ok(batch) => println!("{}", serde_json::to_string_pretty(batch)?),
         Err(error) => {
-            eprintln!("Upload receipt unavailable: {error}. The upload was not replayed.")
+            eprintln!("Upload receipt unavailable: {error}. The upload was not replayed.");
         }
     }
     match &report.stored_bytes_match {

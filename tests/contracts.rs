@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
+
 mod common;
 
 use common::{Reply, Server};
@@ -36,7 +38,7 @@ async fn retained_schema_fixtures_exercise_typed_wire_requests_and_decoding() {
             if let Some(body) = expected.get("request") {
                 assert_eq!(&request.body, body);
             } else {
-                assert!(request.bytes.is_empty());
+                assert_eq!(request.bytes, b"");
             }
             assert_eq!(
                 serde_json::to_value(&request.query).unwrap(),
@@ -46,7 +48,7 @@ async fn retained_schema_fixtures_exercise_typed_wire_requests_and_decoding() {
                     .unwrap_or(serde_json::json!({}))
             );
             Reply::json(
-                expected["status"].as_u64().unwrap() as u16,
+                u16::try_from(expected["status"].as_u64().unwrap()).unwrap(),
                 expected["response"].clone(),
             )
         })

@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
+
 mod common;
 use common::{Reply, Server, batch, interval, search};
 use serde_json::json;
@@ -7,6 +9,10 @@ use wazuh_rs::{
     response::ResponseCommand,
     soc::{HuntQuery, Section, SocClient, TriageOptions, TriageSection},
 };
+
+fn require_send<T: Send>(future: T) -> T {
+    future
+}
 
 #[tokio::test]
 async fn triage_prioritizes_critical_vulnerabilities_before_limiting_hits() {
@@ -393,9 +399,6 @@ async fn triage_retains_manager_data_when_indexer_is_unavailable() {
     })
     .await;
     let client = SocClient::new("deployment-a", manager.manager(), indexer.indexer()).unwrap();
-    fn require_send<T: Send>(future: T) -> T {
-        future
-    }
     let report = require_send(client.triage(
         &AgentId::new("001").unwrap(),
         &TriageOptions::new(interval()),
@@ -552,8 +555,8 @@ fn composed_investigation_futures_remain_small_enough_for_normal_stacks() {
     let indexer = IndexerClient::new("https://localhost", IndexerAuth::bearer("token")).unwrap();
     let client = SocClient::new("fixture", manager, indexer).unwrap();
     let agent = AgentId::new("001").unwrap();
-    let options = TriageOptions::new(common::interval());
+    let options = TriageOptions::new(interval());
     let future = client.triage(&agent, &options);
-    let bytes = std::mem::size_of_val(&future);
+    let bytes = size_of_val(&future);
     assert!(bytes < 32 * 1024, "triage future occupies {bytes} bytes");
 }

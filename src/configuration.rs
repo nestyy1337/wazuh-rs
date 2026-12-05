@@ -25,6 +25,7 @@ pub struct Synchronization {
     pub extra: BTreeMap<String, Value>,
 }
 
+#[derive(Debug)]
 pub struct Configuration<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -111,7 +112,7 @@ impl Configuration<'_> {
             .await
     }
     /// Compares the endpoint's reported shared-file checksum with the manager's
-    /// current merged file. Cached group_config_status is not an upload receipt.
+    /// current merged file. Cached `group_config_status` is not an upload receipt.
     /// The upstream checksum route is deprecated but present in the 4.14 target.
     pub async fn wait_for_synchronization(
         &self,

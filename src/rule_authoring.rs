@@ -6,7 +6,7 @@
 //! Wazuh 4.14.8 does not decode XML entities. This builder rejects `<` and `&`
 //! rather than changing pattern meaning through entity escaping.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt::Write};
 
 use crate::{Error, Result};
 
@@ -30,6 +30,7 @@ impl RegexType {
 }
 
 #[derive(Clone, Debug)]
+#[must_use]
 pub struct Pattern {
     text: String,
     engine: RegexType,
@@ -62,6 +63,7 @@ pub enum ListLookup {
 /// A new rule. IDs are restricted to Wazuh's recommended custom range
 /// 100000..=120000. Level zero supports suppression rules.
 #[derive(Clone, Debug)]
+#[must_use]
 pub struct CustomRule {
     id: u32,
     level: u8,
@@ -225,10 +227,7 @@ impl CustomRule {
     }
 
     fn write(&self, xml: &mut String) {
-        xml.push_str(&format!(
-            "  <rule id=\"{}\" level=\"{}\">\n",
-            self.id, self.level
-        ));
+        let _ = writeln!(xml, "  <rule id=\"{}\" level=\"{}\">", self.id, self.level);
         if let Some(decoder) = &self.decoded_as {
             element(xml, "decoded_as", decoder);
         }
@@ -255,10 +254,10 @@ impl CustomRule {
                 ListLookup::MatchKey => "match_key",
                 ListLookup::NotMatchKey => "not_match_key",
             };
-            xml.push_str(&format!(
-                "    <list field=\"{}\" lookup=\"{lookup}\">{}</list>\n",
-                field, path
-            ));
+            let _ = writeln!(
+                xml,
+                "    <list field=\"{field}\" lookup=\"{lookup}\">{path}</list>"
+            );
         }
         element(xml, "description", &self.description);
         if !self.groups.is_empty() {
@@ -271,6 +270,7 @@ impl CustomRule {
 /// One group containing new rules, serialized in insertion order. Put parents
 /// before children. Validation detects duplicate IDs within this file only.
 #[derive(Clone, Debug)]
+#[must_use]
 pub struct RuleFile {
     groups: Vec<String>,
     rules: Vec<CustomRule>,
@@ -379,18 +379,19 @@ fn token(value: &str) -> Result<()> {
 }
 
 fn element(xml: &mut String, name: &str, value: &str) {
-    xml.push_str(&format!("    <{name}>{}</{name}>\n", value));
+    let _ = writeln!(xml, "    <{name}>{value}</{name}>");
 }
 
 fn pattern_element(xml: &mut String, name: &str, field: Option<&str>, pattern: &Pattern) {
-    xml.push_str(&format!("    <{name}"));
+    let _ = write!(xml, "    <{name}");
     if let Some(field) = field {
-        xml.push_str(&format!(" name=\"{}\"", field));
+        let _ = write!(xml, " name=\"{field}\"");
     }
-    xml.push_str(&format!(
-        " type=\"{}\" negate=\"{}\">{}</{name}>\n",
+    let _ = writeln!(
+        xml,
+        " type=\"{}\" negate=\"{}\">{}</{name}>",
         pattern.engine.xml(),
         if pattern.negate { "yes" } else { "no" },
         pattern.text
-    ));
+    );
 }

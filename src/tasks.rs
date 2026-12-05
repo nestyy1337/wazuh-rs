@@ -82,6 +82,7 @@ pub enum PackageType {
 /// Requires an explicit stable target version. Repository overrides describe
 /// URLs fetched by the manager, not the client.
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct UpgradeOptions {
     version: String,
     force: bool,
@@ -155,6 +156,10 @@ pub struct CustomWpk {
 impl CustomWpk {
     /// Absolute WPK path on the manager. The server enforces that it is within
     /// its installation directory; the client does not upload the package.
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "only the lowercase .wpk suffix is accepted"
+    )]
     pub fn new(file_path: &str) -> Result<Self> {
         if !file_path.starts_with('/')
             || !file_path.ends_with(".wpk")
@@ -178,11 +183,12 @@ impl CustomWpk {
     }
 }
 
+#[derive(Debug)]
 pub struct Upgrades<'a>(pub(crate) &'a ManagerClient);
 
 impl Upgrades<'_> {
     /// No automatic replay after uncertain delivery. Returned tasks are receipts,
-    /// not proof that agents upgraded. Inspect failed_items as well.
+    /// not proof that agents upgraded. Inspect `failed_items` as well.
     pub async fn submit(
         &self,
         targets: &AgentTargets,
@@ -240,6 +246,7 @@ impl Upgrades<'_> {
     }
 }
 
+#[derive(Debug)]
 pub struct Tasks<'a>(pub(crate) &'a ManagerClient);
 
 impl Tasks<'_> {

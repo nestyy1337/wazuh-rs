@@ -54,6 +54,7 @@ impl fmt::Debug for RequestBody<'_> {
 
 /// Applies to one raw request, or a scoped clone of either client.
 #[derive(Clone, Default)]
+#[must_use]
 pub struct RequestOptions {
     pub(crate) headers: HeaderMap,
     pub(crate) request_timeout: Option<Duration>,

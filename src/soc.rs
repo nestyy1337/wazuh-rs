@@ -101,7 +101,7 @@ impl Page {
 }
 
 async fn batch_section<T>(
-    future: impl std::future::Future<Output = Result<Batch<T>>>,
+    future: impl Future<Output = Result<Batch<T>>>,
     page: Option<Page>,
 ) -> Section<Batch<T>> {
     match future.await {
@@ -120,7 +120,7 @@ async fn batch_section<T>(
 }
 
 async fn search_section<T>(
-    future: impl std::future::Future<Output = Result<SearchResponse<T>>>,
+    future: impl Future<Output = Result<SearchResponse<T>>>,
     page: Page,
 ) -> Section<SearchResponse<T>> {
     match future.await {
@@ -154,6 +154,7 @@ pub enum TriageSection {
 }
 
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct TriageOptions {
     pub time: TimeRange,
     pub page_size: usize,
@@ -273,7 +274,7 @@ pub struct HuntReport {
     pub aggregations: BTreeMap<String, Value>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct SocClient {
     deployment: String,
     pub manager: ManagerClient,
@@ -303,6 +304,10 @@ impl SocClient {
         Box::pin(self.triage_inner(agent, options)).await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sequential evidence collection; split by evidence source when it next changes"
+    )]
     async fn triage_inner(&self, agent: &AgentId, options: &TriageOptions) -> Result<TriageReport> {
         if options.max_policies == 0
             || options.max_policies > 100
@@ -470,6 +475,10 @@ impl SocClient {
 
     /// A bounded first page grouped by endpoint. Use indexer scroll methods to
     /// exhaust large result sets. Missing agent identities remain unattributed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one query, grouping and attribution pass"
+    )]
     pub async fn hunt(&self, query: &HuntQuery, page_size: usize) -> Result<HuntReport> {
         let (evidence, total_hits, complete, truncated, description, aggregations) = match query {
             HuntQuery::Indicator { indicator, time } => {

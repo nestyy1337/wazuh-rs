@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
+
 mod common;
 use common::{Reply, Server, batch, options};
 use futures_util::{StreamExt, pin_mut};
@@ -107,7 +109,11 @@ async fn partial_and_total_batch_failures_survive_http_200() {
     }}))).await;
     let result = server.manager().agents().restart(&targets).await.unwrap();
     assert!(!result.is_success());
-    assert!(result.affected_items.is_empty());
+    assert!(
+        result.affected_items.is_empty(),
+        "{:?}",
+        result.affected_items
+    );
     assert_eq!(result.total_failed_items, 2);
 }
 
@@ -364,7 +370,7 @@ async fn configuration_inventory_and_registration_use_their_actual_envelopes() {
         ("GET", "/agents/001/config/agent/client") => {
             Reply::json(200, json!({"error":0,"data":{"client":{"notify_time":20}}}))
         }
-        ("GET", "/syscollector/001/os") | ("GET", "/syscollector/001/hardware") => {
+        ("GET", "/syscollector/001/os" | "/syscollector/001/hardware") => {
             assert!(r.query.is_empty());
             Reply::json(
                 200,

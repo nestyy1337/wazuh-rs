@@ -14,7 +14,7 @@ use std::{
 use wazuh_rs::{ConnectionOptions, IndexerAuth, IndexerClient, ManagerAuth, ManagerClient};
 
 #[derive(Clone, Debug)]
-pub struct Recorded {
+pub(crate) struct Recorded {
     pub method: String,
     pub path: String,
     pub query: BTreeMap<String, String>,
@@ -24,7 +24,7 @@ pub struct Recorded {
     pub headers: BTreeMap<String, String>,
 }
 
-pub struct Reply {
+pub(crate) struct Reply {
     status: u16,
     body: Vec<u8>,
     headers: Vec<(String, String)>,
@@ -34,7 +34,11 @@ pub struct Reply {
     body_delay: Duration,
 }
 impl Reply {
-    pub fn json(status: u16, body: Value) -> Self {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "call sites pass json! literals"
+    )]
+    pub(crate) fn json(status: u16, body: Value) -> Self {
         Self {
             status,
             body: body.to_string().into_bytes(),
@@ -45,31 +49,31 @@ impl Reply {
             body_delay: Duration::ZERO,
         }
     }
-    pub fn header(mut self, key: &str, value: &str) -> Self {
+    pub(crate) fn header(mut self, key: &str, value: &str) -> Self {
         self.headers.push((key.into(), value.into()));
         self
     }
-    pub fn delay(mut self, delay: Duration) -> Self {
+    pub(crate) fn delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
     }
-    pub fn chunked(mut self) -> Self {
+    pub(crate) fn chunked(mut self) -> Self {
         self.chunked = true;
         self
     }
-    pub fn text(status: u16, body: &str) -> Self {
+    pub(crate) fn text(status: u16, body: &str) -> Self {
         Self::bytes(status, body.as_bytes())
     }
-    pub fn bytes(status: u16, body: &[u8]) -> Self {
+    pub(crate) fn bytes(status: u16, body: &[u8]) -> Self {
         let mut reply = Self::json(status, Value::Null);
         reply.body = body.to_vec();
         reply
     }
-    pub fn interrupted(mut self) -> Self {
+    pub(crate) fn interrupted(mut self) -> Self {
         self.interrupted = true;
         self
     }
-    pub fn body_delay(mut self, delay: Duration) -> Self {
+    pub(crate) fn body_delay(mut self, delay: Duration) -> Self {
         self.body_delay = delay;
         self.chunked = true;
         self
@@ -81,7 +85,7 @@ struct ServerState {
     handler: Box<dyn Fn(&Recorded) -> Reply + Send + Sync>,
 }
 
-pub struct Server {
+pub(crate) struct Server {
     pub url: String,
     state: Arc<ServerState>,
     task: tokio::task::JoinHandle<()>,
@@ -150,7 +154,9 @@ async fn handle(State(state): State<Arc<ServerState>>, request: Request) -> Resp
 }
 
 impl Server {
-    pub async fn start(handler: impl Fn(&Recorded) -> Reply + Send + Sync + 'static) -> Self {
+    pub(crate) async fn start(
+        handler: impl Fn(&Recorded) -> Reply + Send + Sync + 'static,
+    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let state = Arc::new(ServerState {
@@ -163,19 +169,19 @@ impl Server {
         });
         Self { url, state, task }
     }
-    pub fn requests(&self) -> Vec<Recorded> {
+    pub(crate) fn requests(&self) -> Vec<Recorded> {
         self.state.requests.lock().unwrap().clone()
     }
-    pub fn manager(&self) -> ManagerClient {
+    pub(crate) fn manager(&self) -> ManagerClient {
         self.manager_auth(ManagerAuth::bearer("manager-secret"))
     }
-    pub fn manager_auth(&self, auth: ManagerAuth) -> ManagerClient {
+    pub(crate) fn manager_auth(&self, auth: ManagerAuth) -> ManagerClient {
         ManagerClient::builder(&self.url, auth)
             .connection(options())
             .build()
             .unwrap()
     }
-    pub fn indexer(&self) -> IndexerClient {
+    pub(crate) fn indexer(&self) -> IndexerClient {
         IndexerClient::builder(&self.url, IndexerAuth::basic("indexer", "indexer-secret"))
             .connection(options())
             .build()
@@ -183,18 +189,26 @@ impl Server {
     }
 }
 
-pub fn options() -> ConnectionOptions {
+pub(crate) fn options() -> ConnectionOptions {
     ConnectionOptions::default()
         .allow_http(true)
         .timeout(Duration::from_secs(2))
 }
-pub fn batch(items: Value, total: usize) -> Value {
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "call sites pass json! literals"
+)]
+pub(crate) fn batch(items: Value, total: usize) -> Value {
     json!({"error": 0, "data": {"affected_items": items, "total_affected_items": total, "failed_items": [], "total_failed_items": 0}})
 }
-pub fn search(hits: Value, total: usize) -> Value {
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "call sites pass json! literals"
+)]
+pub(crate) fn search(hits: Value, total: usize) -> Value {
     json!({"took": 1, "timed_out": false, "_shards": {"total": 1, "successful": 1, "failed": 0}, "hits": {"total": {"value": total, "relation": "eq"}, "hits": hits}})
 }
-pub fn interval() -> wazuh_rs::indexer::TimeRange {
+pub(crate) fn interval() -> wazuh_rs::indexer::TimeRange {
     wazuh_rs::indexer::TimeRange::new(
         "2026-09-25T00:00:00Z".parse().unwrap(),
         "2026-09-26T00:00:00Z".parse().unwrap(),

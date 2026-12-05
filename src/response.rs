@@ -8,6 +8,7 @@ use serde_json::Value;
 /// A configured command name. Direct `!script` execution is intentionally only
 /// accessible through the raw request interface.
 #[derive(Debug, Clone, Serialize)]
+#[must_use]
 pub struct ResponseCommand {
     command: String,
     arguments: Vec<String>,
@@ -57,6 +58,7 @@ pub struct DispatchReceipt {
     pub dispatch: Batch<AgentId>,
 }
 
+#[derive(Debug)]
 pub struct ActiveResponse<'a>(pub(crate) &'a ManagerClient);
 impl ActiveResponse<'_> {
     pub async fn dispatch(

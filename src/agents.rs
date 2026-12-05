@@ -79,6 +79,7 @@ impl GroupAssignment {
     }
 }
 
+#[derive(Debug)]
 pub struct Agents<'a>(pub(crate) &'a ManagerClient);
 
 impl Agents<'_> {

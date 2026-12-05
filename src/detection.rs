@@ -136,6 +136,7 @@ impl std::fmt::Debug for LogtestDecoder {
     }
 }
 
+#[derive(Debug)]
 pub struct Detection<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Clone, Deserialize)]

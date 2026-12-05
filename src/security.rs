@@ -94,6 +94,7 @@ pub struct MappingRule {
 
 /// A replacement bound to a retrieved policy. No atomic concurrency check.
 #[derive(Clone)]
+#[must_use]
 pub struct PolicyEdit {
     id: SecurityId,
     name: String,
@@ -169,6 +170,7 @@ impl fmt::Debug for PolicyEdit {
 
 /// A replacement bound to a retrieved mapping rule. Associations are retained server-side.
 #[derive(Clone)]
+#[must_use]
 pub struct MappingRuleEdit {
     id: SecurityId,
     name: String,
@@ -254,6 +256,7 @@ impl PolicyDefinition {
     }
 }
 
+#[derive(Debug)]
 pub struct Security<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -683,7 +686,7 @@ fn password_nonempty(value: &SecretString) -> Result<()> {
 }
 
 fn mapping(value: &Value) -> Result<()> {
-    if !value.as_object().is_some_and(|object| !object.is_empty()) {
+    if value.as_object().is_none_or(serde_json::Map::is_empty) {
         return Err(Error::InvalidInput(
             "mapping rule must be a nonempty object",
         ));

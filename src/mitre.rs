@@ -20,6 +20,7 @@ pub struct Entry {
     pub extra: BTreeMap<String, Value>,
 }
 
+#[derive(Debug)]
 pub struct Mitre<'a>(pub(crate) &'a ManagerClient);
 
 impl Mitre<'_> {

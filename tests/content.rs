@@ -61,11 +61,11 @@ async fn configuration_replacement_is_full_content_without_hidden_reload() {
     let server =
         Server::start(
             move |request| match (request.method.as_str(), request.path.as_str()) {
-                ("GET", "/groups/team/files/agent.conf") | ("GET", "/manager/configuration") => {
+                ("GET", "/groups/team/files/agent.conf" | "/manager/configuration") => {
                     assert_eq!(request.query["raw"], "true");
                     Reply::text(200, xml)
                 }
-                ("PUT", "/groups/team/configuration") | ("PUT", "/manager/configuration") => {
+                ("PUT", "/groups/team/configuration" | "/manager/configuration") => {
                     assert_eq!(request.bytes, xml.as_bytes());
                     assert_eq!(
                         request.headers["content-type"],

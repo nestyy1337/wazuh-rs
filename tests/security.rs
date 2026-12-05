@@ -210,7 +210,7 @@ async fn users_roles_policies_and_mapping_rules_follow_native_contracts() {
 #[tokio::test]
 async fn assignments_have_explicit_nonempty_ids_and_no_response_metadata_in_bodies() {
     let server = Server::start(|request| {
-        assert!(request.bytes.is_empty());
+        assert_eq!(request.bytes, b"");
         assert!(matches!(request.method.as_str(), "POST" | "DELETE"));
         match request.path.as_str() {
             "/security/users/100/roles" => {

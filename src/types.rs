@@ -130,6 +130,7 @@ impl AgentTargets {
 /// Manager offset pagination and server-side filters. Streams do not provide
 /// snapshot isolation: concurrent inventory changes can affect page membership.
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct Query {
     pub(crate) offset: usize,
     pub(crate) limit: usize,

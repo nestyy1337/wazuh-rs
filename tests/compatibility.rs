@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
+
 use std::{collections::BTreeSet, env, future::Future, path::PathBuf, time::Instant};
 
 use chrono::{Duration as ChronoDuration, Utc};
@@ -409,14 +411,14 @@ async fn image_compatibility() -> Result<()> {
                 .any(|s| s.daemons.get("wazuh-analysisd").map(String::as_str) == Some("running")),
             "analysisd is not running",
         )?;
-        let stats = successful(
+        let daemon_stats = successful(
             health
                 .manager_daemon_stats(&[Daemon::Analysisd, Daemon::Remoted, Daemon::Db])
                 .await?,
         )?;
         require(
-            stats.affected_items.len() == 3
-                && stats.affected_items.iter().all(|s| {
+            daemon_stats.affected_items.len() == 3
+                && daemon_stats.affected_items.iter().all(|s| {
                     s.timestamp.is_some() && s.metrics.as_ref().is_some_and(|m| !m.is_empty())
                 }),
             "manager daemon metrics missing",

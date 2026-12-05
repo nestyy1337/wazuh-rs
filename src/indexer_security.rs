@@ -1,4 +1,4 @@
-//! Native OpenSearch Security administration, independent of manager RBAC.
+//! Native `OpenSearch` Security administration, independent of manager RBAC.
 
 use crate::{Error, IndexerClient, Method, Result, SecretString, types::segment};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -219,6 +219,7 @@ pub struct Mutation {
     pub message: String,
 }
 
+#[derive(Debug)]
 pub struct IndexerSecurity<'a>(pub(crate) &'a IndexerClient);
 
 impl IndexerSecurity<'_> {
