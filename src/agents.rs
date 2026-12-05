@@ -1,7 +1,8 @@
 //! Agent listing, enrollment, removal, restarts, groups and per-agent configuration.
 
 use crate::{
-    AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result, SecretString, types::segment,
+    Acknowledgement, AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
+    SecretString, types::segment,
 };
 use futures_core::Stream;
 use reqwest::Method;
@@ -54,6 +55,30 @@ pub struct Group {
     pub name: String,
     #[serde(default)]
     pub count: Option<usize>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// One block of a group's `agent.conf`, with the filters that select agents.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct GroupConfiguration {
+    /// Agent name, OS family or profile selectors. Empty applies to all agents.
+    #[serde(default)]
+    pub filters: BTreeMap<String, Value>,
+    /// The block's settings; their shape depends on the configured modules.
+    #[serde(default)]
+    pub config: Value,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Whether an agent has received its groups' current shared configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ConfigurationSync {
+    pub id: AgentId,
+    pub synced: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -186,7 +211,7 @@ impl Agents<'_> {
         self.0
             .bounded_pages(vec!["groups".into()], query, max_pages)
     }
-    pub async fn create_group(&self, group: &str) -> Result<Value> {
+    pub async fn create_group(&self, group: &str) -> Result<Acknowledgement> {
         segment("group", group)?;
         self.0
             .acknowledged(
@@ -285,7 +310,7 @@ impl Agents<'_> {
             )
             .await
     }
-    pub async fn remove_from_group(&self, agent: &AgentId, group: &str) -> Result<Value> {
+    pub async fn remove_from_group(&self, agent: &AgentId, group: &str) -> Result<Acknowledgement> {
         agent.require_endpoint()?;
         segment("group", group)?;
         self.0
@@ -297,7 +322,11 @@ impl Agents<'_> {
             )
             .await
     }
-    pub async fn group_configuration(&self, group: &str, query: &Query) -> Result<Batch<Value>> {
+    pub async fn group_configuration(
+        &self,
+        group: &str,
+        query: &Query,
+    ) -> Result<Batch<GroupConfiguration>> {
         segment("group", group)?;
         self.0
             .batch(
@@ -308,7 +337,7 @@ impl Agents<'_> {
             )
             .await
     }
-    pub async fn configuration_sync(&self, agent: &AgentId) -> Result<Batch<Value>> {
+    pub async fn configuration_sync(&self, agent: &AgentId) -> Result<Batch<ConfigurationSync>> {
         self.0
             .batch(
                 Method::GET,

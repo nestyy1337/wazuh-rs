@@ -215,6 +215,18 @@ pub struct ApiFailure {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// A manager confirmation without item data, as returned when creating a group
+/// or replacing a configuration file. The API outcome code has already been
+/// checked; only a successful response produces this value.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Acknowledgement {
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
 /// Includes item failures even when the HTTP status was 200.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]

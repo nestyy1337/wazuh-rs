@@ -1,7 +1,7 @@
 //! Full-file configuration replacement. Activation is a separate observation.
 
 use crate::{
-    AgentId, Batch, Error, ManagerClient, Method, RequestBody, Result,
+    Acknowledgement, AgentId, Batch, Error, ManagerClient, Method, RequestBody, Result,
     poll::{self, Observation, WaitOptions, WaitOutcome},
     types::segment,
 };
@@ -176,7 +176,7 @@ impl Configuration<'_> {
     }
 
     /// Uploads complete ossec.conf content. No automatic restart is performed.
-    pub async fn replace_manager(&self, xml: &str) -> Result<Value> {
+    pub async fn replace_manager(&self, xml: &str) -> Result<Acknowledgement> {
         require_content(xml)?;
         self.0
             .acknowledged_body(
@@ -219,7 +219,7 @@ impl Configuration<'_> {
 
     /// Replaces the complete shared agent.conf. Concurrent writers can overwrite
     /// each other. Verify synchronization and active settings separately.
-    pub async fn replace_group(&self, group: &str, xml: &str) -> Result<Value> {
+    pub async fn replace_group(&self, group: &str, xml: &str) -> Result<Acknowledgement> {
         segment("group", group)?;
         require_content(xml)?;
         self.0

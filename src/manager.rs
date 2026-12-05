@@ -1,8 +1,8 @@
 //! Manager API client, authentication and shared request plumbing.
 
 use crate::{
-    Batch, ConnectionOptions, Error, HttpResponse, Query, RequestBody, RequestOptions, Result,
-    SecretString,
+    Acknowledgement, Batch, ConnectionOptions, Error, HttpResponse, Query, RequestBody,
+    RequestOptions, Result, SecretString,
     error::Delivery,
     http::Operation,
     transport::{JsonResponse, Transport, basic, bearer},
@@ -508,7 +508,7 @@ impl ManagerClient {
         path: &[&str],
         query: &[(String, String)],
         body: Option<&Value>,
-    ) -> Result<Value> {
+    ) -> Result<Acknowledgement> {
         self.acknowledged_body(method, path, query, body.map(RequestBody::Json))
             .await
     }
@@ -519,10 +519,20 @@ impl ManagerClient {
         path: &[&str],
         query: &[(String, String)],
         body: Option<RequestBody<'_>>,
-    ) -> Result<Value> {
-        let response = self.response_json(method, path, query, body).await?;
+    ) -> Result<Acknowledgement> {
+        let mut response = self.response_json(method, path, query, body).await?;
         api_code(&response.value, &response.metadata)?;
-        Ok(response.value)
+        if let Some(object) = response.value.as_object_mut() {
+            object.remove("error");
+        }
+        serde_json::from_value(response.value).map_err(|error| {
+            Error::decode_with_body(
+                error,
+                response.metadata,
+                response.excerpt,
+                response.truncated,
+            )
+        })
     }
 }
 

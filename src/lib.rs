@@ -38,4 +38,4 @@ pub use indexer::{IndexerAuth, IndexerClient};
 pub use manager::{ManagerAuth, ManagerClient};
 pub use reqwest::{Method, StatusCode, header::HeaderMap};
 pub use transport::ConnectionOptions;
-pub use types::{AgentId, AgentRef, AgentTargets, Batch, Query, SecretString};
+pub use types::{Acknowledgement, AgentId, AgentRef, AgentTargets, Batch, Query, SecretString};

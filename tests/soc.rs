@@ -502,7 +502,7 @@ async fn agent_management_and_detection_workflows_match_the_contract() {
         ("POST","/groups") => { assert_eq!(request.body,json!({"group_id":"soc"})); Reply::json(200,json!({"error":0,"message":"created"})) }
         ("PUT","/agents/001/group/soc") => { assert_eq!(request.query["force_single_group"],"false"); Reply::json(200,batch(json!(["001"]),1)) }
         ("DELETE","/agents/001/group/soc") => Reply::json(200,json!({"error":0,"message":"removed"})),
-        ("GET","/groups/soc/configuration") => Reply::json(200,batch(json!([{"config":{"localfile":[]}}]),1)),
+        ("GET","/groups/soc/configuration") => Reply::json(200,batch(json!([{"filters":{"os":"Linux"},"config":{"localfile":[]}}]),1)),
         ("GET","/agents/001/group/is_sync") => Reply::json(200,batch(json!([{"id":"001","synced":true}]),1)),
         ("DELETE","/agents") => { assert_eq!(request.query["agents_list"],"001"); assert_eq!(request.query["older_than"],"0s"); Reply::json(200,batch(json!(["001"]),1)) }
         ("PUT","/syscheck") => Reply::json(200,batch(json!(["001"]),1)),
@@ -517,19 +517,27 @@ async fn agent_management_and_detection_workflows_match_the_contract() {
     let agent = AgentId::new("001").unwrap();
     let targets = AgentTargets::one(agent.clone());
     client.agents().groups(&Query::new()).await.unwrap();
-    client.agents().create_group("soc").await.unwrap();
+    let created = client.agents().create_group("soc").await.unwrap();
+    assert_eq!(created.message.as_deref(), Some("created"));
+    assert!(created.extra.is_empty(), "{:?}", created.extra);
     client.agents().assign_group(&agent, "soc").await.unwrap();
     client
         .agents()
         .remove_from_group(&agent, "soc")
         .await
         .unwrap();
-    client
+    let configuration = client
         .agents()
         .group_configuration("soc", &Query::new())
         .await
         .unwrap();
-    client.agents().configuration_sync(&agent).await.unwrap();
+    assert_eq!(configuration.affected_items[0].filters["os"], "Linux");
+    assert_eq!(
+        configuration.affected_items[0].config,
+        json!({"localfile":[]})
+    );
+    let sync = client.agents().configuration_sync(&agent).await.unwrap();
+    assert!(sync.affected_items[0].synced);
     client.agents().remove(&targets, false).await.unwrap();
     client.fim().run_scan(&targets).await.unwrap();
     client.fim().last_scan(&agent).await.unwrap();
