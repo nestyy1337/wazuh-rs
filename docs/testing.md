@@ -76,7 +76,7 @@ The fixture needs `vm.max_map_count` of at least 262144; CI sets it on its dispo
 
 Each report records the crate commit/version, suite revision, timestamp, CI run, exact image/package tuple, observed versions and each case's result. A running test saves its progress atomically. A timeout or setup failure cannot become a successful empty test run.
 
-CI retains local HTTP/TLS tests and adds formatting, Clippy, dependency audit, script/workflow validation, report-generator checks and tests on the declared Rust 1.88 minimum. Each image row runs independently with fail-fast disabled. The final job publishes a Markdown capability matrix and machine-readable reports as artifacts and in the job summary. Follow the [workflow runs](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) for the current commit; an older green run is not evidence for a new revision.
+CI retains local HTTP/TLS tests and adds formatting, Clippy (pedantic, plus a non-blocking beta run), a warning-free docs build, cargo-deny advisory, license and source checks, a packaging check, script/workflow validation, report-generator checks and tests on the declared Rust 1.88 minimum. Each image row runs independently with fail-fast disabled. The final job publishes a Markdown capability matrix and machine-readable reports as artifacts and in the job summary. Follow the [workflow runs](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) for the current commit; an older green run is not evidence for a new revision.
 
 ## Result and regression policy
 

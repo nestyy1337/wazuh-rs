@@ -215,7 +215,9 @@ nix develop -c cargo fmt --all -- --check
 nix develop -c cargo clippy --locked --all-targets --all-features -- -D warnings
 nix develop -c cargo test --locked --all-targets --all-features
 nix develop -c cargo test --doc
-nix develop -c cargo audit
+RUSTDOCFLAGS='-D warnings' nix develop -c cargo doc --no-deps --all-features
+nix develop -c cargo deny check
+nix develop -c cargo package --locked
 nix develop -c uv run ci/check-contracts.py --self-test
 ```
 
