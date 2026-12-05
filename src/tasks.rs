@@ -3,6 +3,7 @@
 use crate::{
     AgentId, AgentTargets, Batch, Error, ManagerClient, Method, Query, Result,
     poll::{self, Observation, WaitOptions, WaitOutcome},
+    types::Deferred,
 };
 use futures_core::Stream;
 use serde::{Deserialize, Serialize};
@@ -89,6 +90,7 @@ pub struct UpgradeOptions {
     package_type: Option<PackageType>,
     repository: Option<String>,
     use_http: bool,
+    invalid: Deferred,
 }
 
 impl UpgradeOptions {
@@ -114,6 +116,7 @@ impl UpgradeOptions {
             package_type: None,
             repository: None,
             use_http: false,
+            invalid: Deferred::default(),
         })
     }
     pub fn force(mut self, force: bool) -> Self {
@@ -127,32 +130,41 @@ impl UpgradeOptions {
 
     /// HTTP requires explicit opt-in. Credentials, queries and fragments are
     /// rejected. WPK signatures remain subject to manager/agent verification.
-    pub fn repository(mut self, url: &str, allow_http: bool) -> Result<Self> {
-        let url =
-            url::Url::parse(url).map_err(|_| Error::invalid("repository", "is not a valid URL"))?;
-        if !matches!(url.scheme(), "https" | "http")
-            || (url.scheme() == "http" && !allow_http)
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(Error::invalid(
-                "repository",
-                "needs HTTPS or explicit HTTP opt-in, without credentials, query or fragment",
-            ));
+    /// An invalid repository fails `submit`.
+    pub fn repository(mut self, url: &str, allow_http: bool) -> Self {
+        if let Some(url) = self.invalid.record(wpk_repository(url, allow_http)) {
+            self.use_http = url.scheme() == "http";
+            self.repository = Some(url.to_string());
         }
-        self.use_http = url.scheme() == "http";
-        self.repository = Some(url.to_string());
-        Ok(self)
+        self
     }
 }
 
+fn wpk_repository(url: &str, allow_http: bool) -> Result<url::Url> {
+    let url =
+        url::Url::parse(url).map_err(|_| Error::invalid("repository", "is not a valid URL"))?;
+    if !matches!(url.scheme(), "https" | "http")
+        || (url.scheme() == "http" && !allow_http)
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(Error::invalid(
+            "repository",
+            "needs HTTPS or explicit HTTP opt-in, without credentials, query or fragment",
+        ));
+    }
+    Ok(url)
+}
+
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct CustomWpk {
     file_path: String,
     installer: Option<String>,
+    invalid: Deferred,
 }
 
 impl CustomWpk {
@@ -177,12 +189,19 @@ impl CustomWpk {
         Ok(Self {
             file_path: file_path.into(),
             installer: None,
+            invalid: Deferred::default(),
         })
     }
-    pub fn installer(mut self, installer: &str) -> Result<Self> {
-        crate::types::segment("installer", installer)?;
-        self.installer = Some(installer.into());
-        Ok(self)
+    /// An invalid installer name fails `submit_custom`.
+    pub fn installer(mut self, installer: &str) -> Self {
+        if self
+            .invalid
+            .record(crate::types::segment("installer", installer))
+            .is_some()
+        {
+            self.installer = Some(installer.into());
+        }
+        self
     }
 }
 
@@ -197,6 +216,7 @@ impl Upgrades<'_> {
         targets: &AgentTargets,
         options: &UpgradeOptions,
     ) -> Result<Batch<UpgradeTask>> {
+        options.invalid.check()?;
         let mut query = targets.query()?;
         query.extend([
             ("upgrade_version".into(), options.version.clone()),
@@ -226,6 +246,7 @@ impl Upgrades<'_> {
         targets: &AgentTargets,
         wpk: &CustomWpk,
     ) -> Result<Batch<UpgradeTask>> {
+        wpk.invalid.check()?;
         let mut query = targets.query()?;
         query.push(("file_path".into(), wpk.file_path.clone()));
         if let Some(installer) = &wpk.installer {

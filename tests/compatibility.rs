@@ -721,7 +721,7 @@ async fn image_compatibility() -> Result<()> {
         let alert_query = AlertQuery::new(time.clone())
             .agent(&agent)
             .minimum_level(10)
-            .indicator(&Indicator::Ip("192.0.2.10".parse()?))?
+            .indicator(&Indicator::Ip("192.0.2.10".parse()?))
             .page_size(1);
         let hits = indexer.search_alerts(&alert_query).await?;
         require(

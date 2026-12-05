@@ -271,11 +271,9 @@ async fn synchronization_waits_for_checksums_and_preserves_scoped_options() {
         )
     })
     .await;
-    let client = server.manager().with_request_options(
-        wazuh_rs::RequestOptions::new()
-            .header("x-opaque-id", "scoped-wait")
-            .unwrap(),
-    );
+    let client = server
+        .manager()
+        .with_request_options(wazuh_rs::RequestOptions::new().header("x-opaque-id", "scoped-wait"));
     let agent = AgentId::new("001").unwrap();
     let WaitOutcome::Ready(result) = client
         .configuration()

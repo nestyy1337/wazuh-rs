@@ -479,7 +479,7 @@ impl SocClient {
         let (evidence, total_hits, complete, truncated, description, aggregations) = match query {
             HuntQuery::Indicator { indicator, time } => {
                 let query = AlertQuery::new(time.clone())
-                    .indicator(indicator)?
+                    .indicator(indicator)
                     .page_size(page_size);
                 let response = self.indexer.search_alerts(&query).await?;
                 let meta = (

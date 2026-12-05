@@ -130,18 +130,24 @@ async fn file_mutations_preserve_item_failures_and_reject_unsafe_targets() {
             })
         ));
     }
-    assert!(
-        client
-            .content(ContentKind::Rules)
-            .directory("etc/../rules")
-            .is_err()
-    );
-    assert!(
-        client
-            .content(ContentKind::Lists)
-            .directory("etc/lists")
-            .is_err()
-    );
+    for kind in [ContentKind::Rules, ContentKind::Lists] {
+        let directory = if kind == ContentKind::Rules {
+            "etc/../rules"
+        } else {
+            "etc/lists"
+        };
+        assert!(matches!(
+            client
+                .content(kind)
+                .directory(directory)
+                .read("local.xml")
+                .await,
+            Err(Error::InvalidInput {
+                field: "directory",
+                ..
+            })
+        ));
+    }
     assert!(
         client
             .configuration()

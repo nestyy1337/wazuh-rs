@@ -39,7 +39,6 @@ async fn typed_queries_use_indexer_auth_and_preserve_evidence_fields() {
         .agent(&agent)
         .minimum_level(10)
         .indicator(&Indicator::file_hash("a".repeat(64)).unwrap())
-        .unwrap()
         .page_size(20);
     let alerts = client.search_alerts(&query).await.unwrap();
     assert_eq!(alerts.hits.hits[0].id, "a1");

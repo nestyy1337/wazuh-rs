@@ -4,7 +4,7 @@ mod common;
 use common::{Reply, Server, batch};
 use serde_json::json;
 use wazuh_rs::{
-    AgentId, AgentTargets, Query, SecretString,
+    AgentId, AgentTargets, Error, Query, SecretString,
     content::ContentKind,
     tasks::{CustomWpk, UpgradeOptions},
 };
@@ -240,8 +240,7 @@ async fn custom_wpk_sources_preserve_explicit_targets_and_receipts() {
             &targets,
             &UpgradeOptions::new("4.14.8")
                 .unwrap()
-                .repository("https://packages.example.test/custom/", false)
-                .unwrap(),
+                .repository("https://packages.example.test/custom/", false),
         )
         .await
         .unwrap();
@@ -253,7 +252,6 @@ async fn custom_wpk_sources_preserve_explicit_targets_and_receipts() {
                 &CustomWpk::new("/var/ossec/var/upgrade/fixture.wpk")
                     .unwrap()
                     .installer("upgrade.sh")
-                    .unwrap()
             )
             .await
             .unwrap()
@@ -262,18 +260,21 @@ async fn custom_wpk_sources_preserve_explicit_targets_and_receipts() {
             .get(),
         100
     );
-    assert!(
-        UpgradeOptions::new("4.14.8")
-            .unwrap()
-            .repository("http://packages.example.test/", false)
-            .is_err()
-    );
-    assert!(
-        UpgradeOptions::new("4.14.8")
-            .unwrap()
-            .repository("http://packages.example.test/", true)
-            .is_ok()
-    );
+    assert!(matches!(
+        client
+            .upgrades()
+            .submit(
+                &targets,
+                &UpgradeOptions::new("4.14.8")
+                    .unwrap()
+                    .repository("http://packages.example.test/", false),
+            )
+            .await,
+        Err(Error::InvalidInput {
+            field: "repository",
+            ..
+        })
+    ));
     assert!(CustomWpk::new("/var/ossec/../fixture.wpk").is_err());
     assert!(CustomWpk::new("relative.wpk").is_err());
     assert_eq!(server.requests().len(), 2);

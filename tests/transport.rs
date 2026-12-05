@@ -424,11 +424,8 @@ async fn local_validation_and_zero_budgets_send_no_login() {
 async fn scoped_headers_do_not_modify_other_clones_or_authentication() {
     let server = Server::start(|_| Reply::text(200, "ok")).await;
     let client = server.manager();
-    let scoped = client.with_request_options(
-        RequestOptions::new()
-            .header("x-opaque-id", "correlation")
-            .unwrap(),
-    );
+    let scoped =
+        client.with_request_options(RequestOptions::new().header("x-opaque-id", "correlation"));
     scoped
         .raw(Method::GET, &["probe"], &[], None)
         .await
@@ -448,8 +445,16 @@ async fn scoped_headers_do_not_modify_other_clones_or_authentication() {
     assert!(!requests[1].headers.contains_key("x-opaque-id"));
     assert_eq!(requests[0].authorization, "Bearer manager-secret");
     for header in ["authorization", "host", "content-length", "content-type"] {
-        assert!(RequestOptions::new().header(header, "override").is_err());
+        let scoped = client.with_request_options(RequestOptions::new().header(header, "override"));
+        assert!(matches!(
+            scoped.raw(Method::GET, &["probe"], &[], None).await,
+            Err(Error::InvalidInput {
+                field: "header_name",
+                ..
+            })
+        ));
     }
+    assert_eq!(server.requests().len(), 2);
 }
 
 #[tokio::test]
@@ -594,11 +599,9 @@ async fn per_attempt_limits_and_indexer_raw_readers_preserve_transport_rules() {
     );
     assert_eq!(server.requests().len(), 1);
 
-    let indexer = server.indexer().with_request_options(
-        RequestOptions::new()
-            .header("x-opaque-id", "indexer-correlation")
-            .unwrap(),
-    );
+    let indexer = server
+        .indexer()
+        .with_request_options(RequestOptions::new().header("x-opaque-id", "indexer-correlation"));
     let error = indexer
         .raw(Method::GET, &["bytes"], &[], None)
         .await

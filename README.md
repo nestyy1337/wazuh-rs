@@ -132,7 +132,7 @@ async fn upload_rule(manager: &ManagerClient) -> Result<(), Box<dyn std::error::
             .field("event.kind", Pattern::new("^known-event$", RegexType::Pcre2)))
         .to_xml()?;
     let receipt = manager.content(ContentKind::Rules)
-        .directory("etc/rules")?
+        .directory("etc/rules")
         .put("custom_json.xml", &xml, false).await?;
     if !receipt.is_success() {
         return Err("rule upload had item failures".into());

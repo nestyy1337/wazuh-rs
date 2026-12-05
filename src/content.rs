@@ -1,6 +1,9 @@
 //! File-based detection content. Upload acceptance does not activate a ruleset.
 
-use crate::{Batch, Error, ManagerClient, Method, Query, RequestBody, Result, types::segment};
+use crate::{
+    Batch, Error, ManagerClient, Method, Query, RequestBody, Result,
+    types::{Deferred, segment},
+};
 use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -41,6 +44,7 @@ pub struct ContentFiles<'a> {
     client: &'a ManagerClient,
     kind: ContentKind,
     directory: Option<String>,
+    invalid: Deferred,
 }
 
 impl<'a> ContentFiles<'a> {
@@ -49,23 +53,20 @@ impl<'a> ContentFiles<'a> {
             client,
             kind,
             directory: None,
+            invalid: Deferred::default(),
         }
     }
 
     /// Selects the rule/decoder directory for individual-file operations.
     /// Listing filters use Query. CDB file routes do not accept a directory.
-    pub fn directory(mut self, directory: &str) -> Result<Self> {
-        if self.kind == ContentKind::Lists || directory.starts_with('/') {
-            return Err(Error::invalid(
-                "directory",
-                "must be a relative rule or decoder directory",
-            ));
+    /// An invalid directory fails the individual-file operations.
+    #[must_use]
+    pub fn directory(mut self, directory: &str) -> Self {
+        let checked = self.invalid.record(content_directory(self.kind, directory));
+        if checked.is_some() {
+            self.directory = Some(directory.into());
         }
-        for part in directory.split('/') {
-            segment("directory", part)?;
-        }
-        self.directory = Some(directory.into());
-        Ok(self)
+        self
     }
 
     #[expect(
@@ -73,6 +74,7 @@ impl<'a> ContentFiles<'a> {
         reason = "only the lowercase .xml suffix is accepted"
     )]
     fn file_query(&self, filename: &str) -> Result<Vec<(String, String)>> {
+        self.invalid.check()?;
         segment("filename", filename)?;
         if self.kind != ContentKind::Lists && !filename.ends_with(".xml") {
             return Err(Error::invalid(
@@ -186,4 +188,17 @@ impl<'a> ContentFiles<'a> {
             )
             .await
     }
+}
+
+fn content_directory(kind: ContentKind, directory: &str) -> Result<()> {
+    if kind == ContentKind::Lists || directory.starts_with('/') {
+        return Err(Error::invalid(
+            "directory",
+            "must be a relative rule or decoder directory",
+        ));
+    }
+    for part in directory.split('/') {
+        segment("directory", part)?;
+    }
+    Ok(())
 }

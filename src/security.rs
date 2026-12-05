@@ -1,6 +1,6 @@
 //! Manager RBAC administration. Indexer permissions are a separate contract.
 
-use crate::{Batch, Error, ManagerClient, Method, Query, Result, SecretString};
+use crate::{Batch, Error, ManagerClient, Method, Query, Result, SecretString, types::Deferred};
 use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -99,6 +99,7 @@ pub struct PolicyEdit {
     id: SecurityId,
     name: String,
     policy: Value,
+    invalid: Deferred,
 }
 
 impl Policy {
@@ -107,6 +108,7 @@ impl Policy {
             id: self.id,
             name: self.name.clone(),
             policy: self.policy.clone(),
+            invalid: Deferred::default(),
         }
     }
 }
@@ -122,18 +124,14 @@ impl PolicyEdit {
         self
     }
 
-    pub fn actions(mut self, actions: impl IntoIterator<Item = impl Into<String>>) -> Result<Self> {
+    pub fn actions(self, actions: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.set(
             "actions",
             json!(actions.into_iter().map(Into::into).collect::<Vec<String>>()),
-        )?;
-        Ok(self)
+        )
     }
 
-    pub fn resources(
-        mut self,
-        resources: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Result<Self> {
+    pub fn resources(self, resources: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.set(
             "resources",
             json!(
@@ -142,21 +140,23 @@ impl PolicyEdit {
                     .map(Into::into)
                     .collect::<Vec<String>>()
             ),
-        )?;
-        Ok(self)
+        )
     }
 
-    pub fn effect(mut self, effect: Effect) -> Result<Self> {
-        self.set("effect", json!(effect))?;
-        Ok(self)
+    pub fn effect(self, effect: Effect) -> Self {
+        self.set("effect", json!(effect))
     }
 
-    fn set(&mut self, field: &str, value: Value) -> Result<()> {
-        self.policy
-            .as_object_mut()
-            .ok_or(Error::invalid("policy", "must be a JSON object"))?
-            .insert(field.into(), value);
-        Ok(())
+    /// Sets one policy field. A retrieved policy that is not a JSON object
+    /// fails `edit_policy`.
+    fn set(mut self, field: &str, value: Value) -> Self {
+        if let Some(policy) = self.policy.as_object_mut() {
+            policy.insert(field.into(), value);
+        } else {
+            self.invalid
+                .record::<()>(Err(Error::invalid("policy", "must be a JSON object")));
+        }
+        self
     }
 }
 
@@ -505,6 +505,7 @@ impl Security<'_> {
     /// Retains the retrieved policy object, including its unmodeled fields.
     /// Replaces the name and policy without changing associations or checking a revision.
     pub async fn edit_policy(&self, edit: &PolicyEdit) -> Result<Batch<Policy>> {
+        edit.invalid.check()?;
         name(&edit.name)?;
         let definition: PolicyFields = serde_json::from_value(edit.policy.clone())
             .map_err(|_| Error::invalid("policy", "needs actions, resources and effect"))?;

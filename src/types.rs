@@ -242,6 +242,33 @@ impl<T> Batch<T> {
     }
 }
 
+/// The first rejected builder setting, reported when the request is sent so
+/// that builder chains never need `?` part-way through.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Deferred(Option<(&'static str, &'static str)>);
+
+impl Deferred {
+    /// Keeps the value of a successful check and remembers the first failure.
+    pub(crate) fn record<T>(&mut self, result: Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                let (field, reason) = match error {
+                    Error::InvalidInput { field, reason } => (field, reason),
+                    _ => ("input", "was rejected"),
+                };
+                self.0.get_or_insert((field, reason));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn check(self) -> Result<()> {
+        self.0
+            .map_or(Ok(()), |(field, reason)| Err(Error::invalid(field, reason)))
+    }
+}
+
 /// Serializes a request body built from caller data. Failure means the data
 /// cannot be represented as JSON, such as a map with non-string keys.
 pub(crate) fn to_json(value: &impl Serialize) -> Result<Value> {

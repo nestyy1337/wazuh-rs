@@ -1,6 +1,6 @@
 //! Active-response dispatch to explicit agents.
 
-use crate::{AgentId, AgentTargets, Batch, Error, ManagerClient, Result};
+use crate::{AgentId, AgentTargets, Batch, Error, ManagerClient, Result, types::Deferred};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +14,8 @@ pub struct ResponseCommand {
     arguments: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     alert: Option<Value>,
+    #[serde(skip)]
+    invalid: Deferred,
 }
 
 impl ResponseCommand {
@@ -32,18 +34,22 @@ impl ResponseCommand {
             command,
             arguments: Vec::new(),
             alert: None,
+            invalid: Deferred::default(),
         })
     }
     pub fn arguments(mut self, args: impl IntoIterator<Item = String>) -> Self {
         self.arguments = args.into_iter().collect();
         self
     }
-    pub fn alert(mut self, alert: Value) -> Result<Self> {
-        if !alert.is_object() {
-            return Err(Error::invalid("alert", "must be a JSON object"));
+    /// The alert context passed to the command. A non-object fails dispatch.
+    pub fn alert(mut self, alert: Value) -> Self {
+        if alert.is_object() {
+            self.alert = Some(alert);
+        } else {
+            self.invalid
+                .record::<()>(Err(Error::invalid("alert", "must be a JSON object")));
         }
-        self.alert = Some(alert);
-        Ok(self)
+        self
     }
     pub fn name(&self) -> &str {
         &self.command
@@ -67,6 +73,7 @@ impl ActiveResponse<'_> {
         targets: &AgentTargets,
         command: &ResponseCommand,
     ) -> Result<DispatchReceipt> {
+        command.invalid.check()?;
         let query = targets.query()?;
         let body = crate::types::to_json(command)?;
         let requested_at = jiff::Timestamp::now();

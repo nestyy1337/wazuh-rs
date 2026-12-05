@@ -9,7 +9,7 @@ use crate::{
     AgentId, ConnectionOptions, Error, HttpResponse, RequestBody, RequestOptions, Result,
     SecretString,
     transport::{JsonResponse, Transport, basic, bearer},
-    types::segment,
+    types::{Deferred, segment},
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::HeaderValue};
@@ -256,6 +256,7 @@ pub struct AlertQuery {
     filters: Vec<Value>,
     size: usize,
     options: SearchOptions,
+    invalid: Deferred,
 }
 impl AlertQuery {
     pub fn new(time: TimeRange) -> Self {
@@ -264,6 +265,7 @@ impl AlertQuery {
             filters: Vec::new(),
             size: 100,
             options: SearchOptions::default(),
+            invalid: Deferred::default(),
         }
     }
     pub fn agent(mut self, agent: &AgentId) -> Self {
@@ -285,9 +287,11 @@ impl AlertQuery {
             .push(json!({"term": {"rule.mitre.id": id.into()}}));
         self
     }
-    pub fn indicator(mut self, indicator: &Indicator) -> Result<Self> {
-        self.filters.push(indicator.filter()?);
-        Ok(self)
+    pub fn indicator(mut self, indicator: &Indicator) -> Self {
+        if let Some(filter) = self.invalid.record(indicator.filter()) {
+            self.filters.push(filter);
+        }
+        self
     }
     pub fn filter(mut self, query_dsl: Value) -> Self {
         self.filters.push(query_dsl);
@@ -305,6 +309,7 @@ impl AlertQuery {
         self
     }
     fn body(&self) -> Result<Value> {
+        self.invalid.check()?;
         let mut filters = self.filters.clone();
         filters.push(self.time.filter()?);
         let mut body = search_body(&filters, self.size)?;

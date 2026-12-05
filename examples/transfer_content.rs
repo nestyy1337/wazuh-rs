@@ -52,8 +52,8 @@ async fn main() -> common::Result<()> {
     let mut source_files = source.content(kind);
     let mut target_files = target.content(kind);
     if let Some(directory) = directory {
-        source_files = source_files.directory(&directory)?;
-        target_files = target_files.directory(&directory)?;
+        source_files = source_files.directory(&directory);
+        target_files = target_files.directory(&directory);
     }
     let report = transfer(&source_files, &target_files, &filename, overwrite).await?;
     match &report.dispatch {
@@ -124,12 +124,10 @@ mod tests {
             let source_client = source.manager();
             let source_files = source_client
                 .content(ContentKind::Rules)
-                .directory("etc/rules")
-                .unwrap();
+                .directory("etc/rules");
             let target_files = target_client
                 .content(ContentKind::Rules)
-                .directory("etc/rules")
-                .unwrap();
+                .directory("etc/rules");
             let report = transfer(&source_files, &target_files, "custom.xml", false)
                 .await
                 .unwrap();

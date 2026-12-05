@@ -53,7 +53,7 @@ async fn retrieved_edits_bind_identity_and_preserve_writable_state() {
     assert!(!format!("{edit:?}").contains("RULE_SENTINEL"));
     security.edit_mapping_rule(&edit).await.unwrap();
 
-    let invalid = policy.edit().actions(Vec::<String>::new()).unwrap();
+    let invalid = policy.edit().actions(Vec::<String>::new());
     assert!(matches!(
         security.edit_policy(&invalid).await,
         Err(Error::InvalidInput {

@@ -3,6 +3,7 @@
 use crate::{
     Error, Result,
     error::{Delivery, ResponseMetadata},
+    types::Deferred,
 };
 use futures_core::Stream;
 use reqwest::{
@@ -64,6 +65,7 @@ pub struct RequestOptions {
     operation_timeout: Option<Duration>,
     deadline: Option<Instant>,
     pub(crate) response_observer: Option<Arc<dyn Fn(ResponseEvent) + Send + Sync>>,
+    invalid: Deferred,
 }
 
 /// Headers for one HTTP attempt, including successful named typed calls.
@@ -132,29 +134,17 @@ impl RequestOptions {
         self
     }
 
-    /// Authentication, routing and framing headers cannot be overridden.
-    pub fn header(mut self, name: &str, value: &str) -> Result<Self> {
-        let name = HeaderName::from_bytes(name.as_bytes())
-            .map_err(|_| Error::invalid("header_name", "is not a valid header name"))?;
-        if matches!(
-            name.as_str(),
-            "authorization"
-                | "proxy-authorization"
-                | "host"
-                | "content-length"
-                | "transfer-encoding"
-                | "connection"
-                | "content-type"
-        ) {
-            return Err(Error::invalid("header_name", "is managed by the transport"));
+    /// Authentication, routing and framing headers cannot be overridden. An
+    /// invalid or managed header fails every request made with these options.
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        if let Some((name, value)) = self.invalid.record(checked_header(name, value)) {
+            self.headers.insert(name, value);
         }
-        let value = HeaderValue::from_str(value)
-            .map_err(|_| Error::invalid("header_value", "is not a valid header value"))?;
-        self.headers.insert(name, value);
-        Ok(self)
+        self
     }
 
     pub(crate) fn operation(&self) -> Result<Operation> {
+        self.invalid.check()?;
         if self
             .request_timeout
             .is_some_and(|timeout| timeout.is_zero())
@@ -177,6 +167,26 @@ impl RequestOptions {
             },
         })
     }
+}
+
+fn checked_header(name: &str, value: &str) -> Result<(HeaderName, HeaderValue)> {
+    let name = HeaderName::from_bytes(name.as_bytes())
+        .map_err(|_| Error::invalid("header_name", "is not a valid header name"))?;
+    if matches!(
+        name.as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "host"
+            | "content-length"
+            | "transfer-encoding"
+            | "connection"
+            | "content-type"
+    ) {
+        return Err(Error::invalid("header_name", "is managed by the transport"));
+    }
+    let value = HeaderValue::from_str(value)
+        .map_err(|_| Error::invalid("header_value", "is not a valid header value"))?;
+    Ok((name, value))
 }
 
 impl fmt::Debug for RequestOptions {

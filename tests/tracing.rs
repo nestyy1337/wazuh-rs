@@ -43,9 +43,7 @@ async fn tracing_records_failure_metadata_without_request_or_response_secrets() 
         let client = server
             .manager_auth(ManagerAuth::bearer("AUTH_SENTINEL"))
             .with_request_options(
-                RequestOptions::new()
-                    .header("x-opaque-id", "CORRELATION_SENTINEL")
-                    .unwrap(),
+                RequestOptions::new().header("x-opaque-id", "CORRELATION_SENTINEL"),
             );
         let response = client
             .raw(
