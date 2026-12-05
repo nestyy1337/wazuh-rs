@@ -2,9 +2,8 @@
 
 use crate::{
     Acknowledgement, AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
-    SecretString, types::segment,
+    SecretString, pagination::Pages, types::segment,
 };
-use futures_core::Stream;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -124,28 +123,8 @@ impl Agents<'_> {
             .batch(Method::GET, &["agents"], &query.params()?, None)
             .await
     }
-    pub fn pages(&self, query: Query) -> impl Stream<Item = Result<Batch<Agent>>> + Send + 'static {
+    pub fn pages(&self, query: Query) -> Pages<Agent> {
         self.0.pages(vec!["agents".into()], query)
-    }
-
-    pub fn bounded_pages(
-        &self,
-        query: Query,
-        max_pages: usize,
-    ) -> impl Stream<Item = Result<Batch<Agent>>> + Send + 'static {
-        self.0
-            .bounded_pages(vec!["agents".into()], query, max_pages)
-    }
-    pub fn items(&self, query: Query) -> impl Stream<Item = Result<Agent>> + Send + 'static {
-        crate::pagination::items(self.pages(query))
-    }
-
-    pub fn bounded_items(
-        &self,
-        query: Query,
-        max_pages: usize,
-    ) -> impl Stream<Item = Result<Agent>> + Send + 'static {
-        crate::pagination::items(self.bounded_pages(query, max_pages))
     }
 
     pub async fn get(&self, id: &AgentId) -> Result<Batch<Agent>> {
@@ -200,21 +179,10 @@ impl Agents<'_> {
             .await
     }
 
-    pub fn groups_pages(
-        &self,
-        query: Query,
-    ) -> impl Stream<Item = Result<Batch<Group>>> + Send + 'static {
+    pub fn groups_pages(&self, query: Query) -> Pages<Group> {
         self.0.pages(vec!["groups".into()], query)
     }
 
-    pub fn groups_bounded_pages(
-        &self,
-        query: Query,
-        max_pages: usize,
-    ) -> impl Stream<Item = Result<Batch<Group>>> + Send + 'static {
-        self.0
-            .bounded_pages(vec!["groups".into()], query, max_pages)
-    }
     pub async fn create_group(&self, group: &str) -> Result<Acknowledgement> {
         segment("group", group)?;
         self.0

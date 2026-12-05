@@ -2,10 +2,10 @@
 
 use crate::{
     AgentId, AgentTargets, Batch, Error, ManagerClient, Method, Query, Result,
+    pagination::Pages,
     poll::{self, Observation, WaitOptions, WaitOutcome},
     types::Deferred,
 };
-use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -282,17 +282,8 @@ impl Tasks<'_> {
             .await
     }
 
-    pub fn pages(&self, query: Query) -> impl Stream<Item = Result<Batch<Task>>> + Send + 'static {
+    pub fn pages(&self, query: Query) -> Pages<Task> {
         self.0.pages(vec!["tasks".into(), "status".into()], query)
-    }
-
-    pub fn bounded_pages(
-        &self,
-        query: Query,
-        max_pages: usize,
-    ) -> impl Stream<Item = Result<Batch<Task>>> + Send + 'static {
-        self.0
-            .bounded_pages(vec!["tasks".into(), "status".into()], query, max_pages)
     }
 
     /// Binds both task and endpoint identity. Unknown statuses and partial

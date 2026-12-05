@@ -16,7 +16,9 @@ async fn item_streams_preserve_limits_partial_failures_and_lazy_fetching() {
     let stream = server
         .manager()
         .agents()
-        .bounded_items(Query::new().limit(1).filter("status", "active"), 2);
+        .pages(Query::new().limit(1).filter("status", "active"))
+        .max_pages(2)
+        .items();
     pin_mut!(stream);
     assert!(server.requests().is_empty());
     assert_eq!(stream.next().await.unwrap().unwrap().id.as_str(), "001");
@@ -33,7 +35,7 @@ async fn item_streams_preserve_limits_partial_failures_and_lazy_fetching() {
         "failed_items":[{"id":["002"],"error":{"code":1701,"message":"FAILURE_SENTINEL"}}],"total_failed_items":1,
         "future":"kept"
     }}))).await;
-    let stream = server.manager().agents().items(Query::new());
+    let stream = server.manager().agents().pages(Query::new()).items();
     pin_mut!(stream);
     assert_eq!(stream.next().await.unwrap().unwrap().id.as_str(), "001");
     let error = stream.next().await.unwrap().unwrap_err();
@@ -44,7 +46,12 @@ async fn item_streams_preserve_limits_partial_failures_and_lazy_fetching() {
     assert!(stream.next().await.is_none());
     assert_eq!(server.requests().len(), 1);
 
-    let stream = server.manager().agents().bounded_items(Query::new(), 0);
+    let stream = server
+        .manager()
+        .agents()
+        .pages(Query::new())
+        .max_pages(0)
+        .items();
     pin_mut!(stream);
     assert!(matches!(
         stream.next().await,

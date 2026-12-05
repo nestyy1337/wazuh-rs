@@ -1,7 +1,9 @@
 //! Manager RBAC administration. Indexer permissions are a separate contract.
 
-use crate::{Batch, Error, ManagerClient, Method, Query, Result, SecretString, types::Deferred};
-use futures_core::Stream;
+use crate::{
+    Batch, Error, ManagerClient, Method, Query, Result, SecretString, pagination::Pages,
+    types::Deferred,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt};
@@ -314,25 +316,14 @@ pub struct ResourceDescription {
 }
 
 macro_rules! list {
-    ($method:ident, $model:ty, $route:literal, $pages:ident, $bounded:ident) => {
+    ($method:ident, $model:ty, $route:literal, $pages:ident) => {
         pub async fn $method(&self, query: &Query) -> Result<Batch<$model>> {
             self.0
                 .batch(Method::GET, &["security", $route], &query.params()?, None)
                 .await
         }
-        pub fn $pages(
-            &self,
-            query: Query,
-        ) -> impl Stream<Item = Result<Batch<$model>>> + Send + 'static {
+        pub fn $pages(&self, query: Query) -> Pages<$model> {
             self.0.pages(vec!["security".into(), $route.into()], query)
-        }
-        pub fn $bounded(
-            &self,
-            query: Query,
-            max_pages: usize,
-        ) -> impl Stream<Item = Result<Batch<$model>>> + Send + 'static {
-            self.0
-                .bounded_pages(vec!["security".into(), $route.into()], query, max_pages)
         }
     };
 }
@@ -380,22 +371,10 @@ impl Security<'_> {
             .data(Method::GET, &["security", "resources"], &query, None)
             .await
     }
-    list!(users, User, "users", users_pages, users_bounded_pages);
-    list!(roles, Role, "roles", roles_pages, roles_bounded_pages);
-    list!(
-        policies,
-        Policy,
-        "policies",
-        policies_pages,
-        policies_bounded_pages
-    );
-    list!(
-        mapping_rules,
-        MappingRule,
-        "rules",
-        mapping_rules_pages,
-        mapping_rules_bounded_pages
-    );
+    list!(users, User, "users", users_pages);
+    list!(roles, Role, "roles", roles_pages);
+    list!(policies, Policy, "policies", policies_pages);
+    list!(mapping_rules, MappingRule, "rules", mapping_rules_pages);
 
     pub async fn create_user(
         &self,

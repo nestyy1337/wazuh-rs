@@ -48,7 +48,7 @@ async fn file_lifecycles_preserve_content_and_use_upstream_content_types() {
                 .is_success()
         );
         assert!(files.delete(filename).await.unwrap().is_success());
-        let pages = files.bounded_pages(Query::new(), 1);
+        let pages = files.pages(Query::new()).max_pages(1);
         pin_mut!(pages);
         assert!(pages.next().await.unwrap().unwrap().is_success());
         assert!(pages.next().await.is_none());

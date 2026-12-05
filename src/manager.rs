@@ -5,6 +5,7 @@ use crate::{
     RequestOptions, Result, SecretString,
     error::Delivery,
     http::Operation,
+    pagination::Pages,
     transport::{JsonResponse, Transport, basic, bearer},
 };
 use base64::Engine;
@@ -434,45 +435,12 @@ impl ManagerClient {
         Ok(batch)
     }
 
-    /// Lazily fetch pages, preserving every page's partial-failure metadata.
-    /// A partial/failed batch is yielded once and ends the stream.
-    pub fn pages<T: DeserializeOwned + Send + 'static>(
-        &self,
-        path: Vec<String>,
-        query: Query,
-    ) -> impl Stream<Item = Result<Batch<T>>> + Send + 'static {
-        self.page_stream(path, query, None)
+    /// Pages through any manager collection that uses `offset` and `limit`.
+    pub fn pages<T>(&self, path: Vec<String>, query: Query) -> Pages<T> {
+        Pages::new(self.clone(), path, query)
     }
 
-    /// Yields `PageLimit` after the last allowed page if more items remain.
-    /// A zero bound sends nothing. Partial batches remain intact and terminate.
-    pub fn bounded_pages<T: DeserializeOwned + Send + 'static>(
-        &self,
-        path: Vec<String>,
-        query: Query,
-        max_pages: usize,
-    ) -> impl Stream<Item = Result<Batch<T>>> + Send + 'static {
-        self.page_stream(path, query, Some(max_pages))
-    }
-
-    pub fn items<T: DeserializeOwned + Send + 'static>(
-        &self,
-        path: Vec<String>,
-        query: Query,
-    ) -> impl Stream<Item = Result<T>> + Send + 'static {
-        crate::pagination::items(self.pages(path, query))
-    }
-
-    pub fn bounded_items<T: DeserializeOwned + Send + 'static>(
-        &self,
-        path: Vec<String>,
-        query: Query,
-        max_pages: usize,
-    ) -> impl Stream<Item = Result<T>> + Send + 'static {
-        crate::pagination::items(self.bounded_pages(path, query, max_pages))
-    }
-
-    fn page_stream<T: DeserializeOwned + Send + 'static>(
+    pub(crate) fn page_stream<T: DeserializeOwned + Send + 'static>(
         &self,
         path: Vec<String>,
         mut query: Query,

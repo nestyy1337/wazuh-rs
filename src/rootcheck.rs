@@ -34,18 +34,6 @@ impl Rootcheck<'_> {
             )
             .await
     }
-    pub fn findings_bounded_pages(
-        &self,
-        agent: &AgentId,
-        query: Query,
-        max_pages: usize,
-    ) -> impl futures_core::Stream<Item = Result<Batch<Finding>>> + Send + 'static {
-        self.0.bounded_pages(
-            vec!["rootcheck".into(), agent.to_string()],
-            query,
-            max_pages,
-        )
-    }
     pub async fn last_scan(&self, agent: &AgentId) -> Result<Batch<LastScan>> {
         self.0
             .batch(

@@ -60,12 +60,4 @@ impl Mitre<'_> {
             .batch(Method::GET, &["mitre", "software"], &query.params()?, None)
             .await
     }
-    pub fn techniques_bounded_pages(
-        &self,
-        query: Query,
-        max_pages: usize,
-    ) -> impl futures_core::Stream<Item = Result<Batch<Entry>>> + Send + 'static {
-        self.0
-            .bounded_pages(vec!["mitre".into(), "techniques".into()], query, max_pages)
-    }
 }

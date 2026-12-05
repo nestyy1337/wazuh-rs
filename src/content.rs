@@ -2,9 +2,9 @@
 
 use crate::{
     Batch, Error, ManagerClient, Method, Query, RequestBody, Result,
+    pagination::Pages,
     types::{Deferred, segment},
 };
-use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -101,24 +101,9 @@ impl<'a> ContentFiles<'a> {
             .await
     }
 
-    pub fn pages(
-        &self,
-        query: Query,
-    ) -> impl Stream<Item = Result<Batch<ContentFile>>> + Send + 'static {
+    pub fn pages(&self, query: Query) -> Pages<ContentFile> {
         self.client
             .pages(vec![self.kind.route().into(), "files".into()], query)
-    }
-
-    pub fn bounded_pages(
-        &self,
-        query: Query,
-        max_pages: usize,
-    ) -> impl Stream<Item = Result<Batch<ContentFile>>> + Send + 'static {
-        self.client.bounded_pages(
-            vec![self.kind.route().into(), "files".into()],
-            query,
-            max_pages,
-        )
     }
 
     /// Raw XML or CDB text, with response-size limits still enforced.

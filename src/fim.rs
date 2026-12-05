@@ -2,9 +2,9 @@
 
 use crate::{
     AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
+    pagination::Pages,
     poll::{self, Observation, WaitOptions, WaitOutcome},
 };
-use futures_core::Stream;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,24 +50,11 @@ pub struct LastScan {
 #[derive(Debug)]
 pub struct Fim<'a>(pub(crate) &'a ManagerClient);
 impl Fim<'_> {
-    pub fn files_pages(
-        &self,
-        agent: &AgentId,
-        query: Query,
-    ) -> impl Stream<Item = Result<Batch<FileRecord>>> + Send + 'static {
+    pub fn files_pages(&self, agent: &AgentId, query: Query) -> Pages<FileRecord> {
         self.0
             .pages(vec!["syscheck".into(), agent.to_string()], query)
     }
 
-    pub fn files_bounded_pages(
-        &self,
-        agent: &AgentId,
-        query: Query,
-        max_pages: usize,
-    ) -> impl Stream<Item = Result<Batch<FileRecord>>> + Send + 'static {
-        self.0
-            .bounded_pages(vec!["syscheck".into(), agent.to_string()], query, max_pages)
-    }
     pub async fn files(&self, agent: &AgentId, query: &Query) -> Result<Batch<FileRecord>> {
         self.0
             .batch(

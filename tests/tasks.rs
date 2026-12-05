@@ -228,7 +228,8 @@ async fn bounded_pages_preserve_partial_batches_and_report_remaining_work() {
     let stream = server
         .manager()
         .agents()
-        .bounded_pages(Query::new().limit(1), 1);
+        .pages(Query::new().limit(1))
+        .max_pages(1);
     futures_util::pin_mut!(stream);
     assert!(stream.next().await.unwrap().unwrap().is_success());
     assert!(matches!(
@@ -238,11 +239,11 @@ async fn bounded_pages_preserve_partial_batches_and_report_remaining_work() {
     assert!(stream.next().await.is_none());
     assert_eq!(server.requests().len(), 1);
 
-    let stream = server.manager().inventory().packages_bounded_pages(
-        &AgentId::new("001").unwrap(),
-        Query::new(),
-        0,
-    );
+    let stream = server
+        .manager()
+        .inventory()
+        .packages_pages(&AgentId::new("001").unwrap(), Query::new())
+        .max_pages(0);
     futures_util::pin_mut!(stream);
     assert!(matches!(
         stream.next().await,
@@ -251,7 +252,7 @@ async fn bounded_pages_preserve_partial_batches_and_report_remaining_work() {
     assert_eq!(server.requests().len(), 1);
 
     let server=Server::start(|_|Reply::json(200,json!({"error":2,"data":{"affected_items":[{"id":"001"}],"total_affected_items":10,"failed_items":[{"id":["002"],"error":{"code":1,"message":"failed"}}],"total_failed_items":1}}))).await;
-    let stream = server.manager().agents().bounded_pages(Query::new(), 1);
+    let stream = server.manager().agents().pages(Query::new()).max_pages(1);
     futures_util::pin_mut!(stream);
     assert_eq!(stream.next().await.unwrap().unwrap().failed_items.len(), 1);
     assert!(stream.next().await.is_none());
