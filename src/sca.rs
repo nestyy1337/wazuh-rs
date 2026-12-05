@@ -119,7 +119,7 @@ impl Sca<'_> {
         policy: &str,
         query: &Query,
     ) -> Result<Batch<Check>> {
-        segment(policy)?;
+        segment("policy", policy)?;
         self.0
             .batch(
                 Method::GET,

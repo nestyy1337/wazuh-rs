@@ -3,7 +3,7 @@ mod common;
 use common::{Reply, Server, batch};
 use serde_json::json;
 use wazuh_rs::{
-    Error, Query, SecretString,
+    Error, Query, SecretString, StatusCode,
     security::{Effect, Policy, PolicyDefinition, SecurityId},
 };
 
@@ -56,7 +56,10 @@ async fn retrieved_edits_bind_identity_and_preserve_writable_state() {
     let invalid = policy.edit().actions(Vec::<String>::new()).unwrap();
     assert!(matches!(
         security.edit_policy(&invalid).await,
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidInput {
+            field: "policy",
+            ..
+        })
     ));
     let malformed: Policy = serde_json::from_value(
         json!({"id":104,"name":"malformed","policy":{"actions":"agent:read","effect":"allow"}}),
@@ -64,7 +67,10 @@ async fn retrieved_edits_bind_identity_and_preserve_writable_state() {
     .unwrap();
     assert!(matches!(
         security.edit_policy(&malformed.edit()).await,
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidInput {
+            field: "policy",
+            ..
+        })
     ));
     assert!(
         security
@@ -294,7 +300,10 @@ async fn denied_administration_remains_an_error() {
             .security()
             .create_role("fixture-role")
             .await,
-        Err(Error::Http { status: 403, .. })
+        Err(Error::Http {
+            status: StatusCode::FORBIDDEN,
+            ..
+        })
     ));
     assert_eq!(server.requests().len(), 1);
 }

@@ -61,7 +61,7 @@ impl LogtestResult {
         self.output
             .as_ref()
             .filter(|value| !value.is_null())
-            .map(|value| serde_json::from_value(value.clone()).map_err(Error::from))
+            .map(|value| serde_json::from_value(value.clone()).map_err(Error::decode))
             .transpose()
     }
 }
@@ -156,7 +156,7 @@ impl std::fmt::Debug for ClosedSession {
 
 impl Detection<'_> {
     pub async fn close_logtest_session(&self, token: &SecretString) -> Result<ClosedSession> {
-        crate::types::segment(token.expose_secret())?;
+        crate::types::segment("session", token.expose_secret())?;
         self.0
             .data(
                 Method::DELETE,
@@ -215,10 +215,14 @@ impl Detection<'_> {
         log_format: &str,
         session: Option<&SecretString>,
     ) -> Result<LogtestResult> {
-        if event.is_empty() || location.is_empty() || log_format.is_empty() {
-            return Err(Error::InvalidInput(
-                "event, location and log format are required",
-            ));
+        for (field, value) in [
+            ("event", event),
+            ("location", location),
+            ("log_format", log_format),
+        ] {
+            if value.is_empty() {
+                return Err(Error::invalid(field, "cannot be empty"));
+            }
         }
         let mut body = json!({"event": event, "location": location, "log_format": log_format});
         if let Some(session) = session {

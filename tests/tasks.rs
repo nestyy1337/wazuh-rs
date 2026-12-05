@@ -100,7 +100,7 @@ async fn task_waits_bind_identity_and_stop_on_unknown_or_partial_results() {
             .tasks()
             .wait_for_upgrade(&receipt(), wait())
             .await,
-        Err(Error::Protocol(_))
+        Err(Error::Protocol { .. })
     ));
     let server=Server::start(|_|Reply::json(200,json!({"error":2,"data":{"affected_items":[],"total_affected_items":0,"failed_items":[{"id":[9],"error":{"code":1817,"message":"missing"}}],"total_failed_items":1}}))).await;
     assert!(
@@ -297,13 +297,16 @@ async fn synchronization_waits_for_checksums_and_preserves_scoped_options() {
             .configuration()
             .wait_for_synchronization(&agent, wait())
             .await,
-        Err(Error::Protocol(_))
+        Err(Error::Protocol { .. })
     ));
     assert!(matches!(
         client
             .configuration()
             .wait_for_synchronization(&AgentId::new("000").unwrap(), wait())
             .await,
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidInput {
+            field: "agent_id",
+            ..
+        })
     ));
 }

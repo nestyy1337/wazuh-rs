@@ -134,8 +134,11 @@ impl Agents<'_> {
             .await
     }
     pub async fn register(&self, name: &str, ip: &str) -> Result<Registration> {
-        if name.is_empty() || ip.is_empty() {
-            return Err(Error::InvalidInput("agent name and IP cannot be empty"));
+        if name.is_empty() {
+            return Err(Error::invalid("name", "cannot be empty"));
+        }
+        if ip.is_empty() {
+            return Err(Error::invalid("ip", "cannot be empty"));
         }
         self.0
             .data(
@@ -184,7 +187,7 @@ impl Agents<'_> {
             .bounded_pages(vec!["groups".into()], query, max_pages)
     }
     pub async fn create_group(&self, group: &str) -> Result<Value> {
-        segment(group)?;
+        segment("group", group)?;
         self.0
             .acknowledged(
                 Method::POST,
@@ -196,10 +199,11 @@ impl Agents<'_> {
     }
 
     pub async fn delete_group(&self, group: &str) -> Result<Batch<String>> {
-        segment(group)?;
+        segment("group", group)?;
         if group == "default" || group.contains(',') {
-            return Err(Error::InvalidInput(
-                "delete_group requires one non-default group",
+            return Err(Error::invalid(
+                "group",
+                "must be one group other than default",
             ));
         }
         self.0
@@ -229,7 +233,7 @@ impl Agents<'_> {
         group: &str,
         mode: GroupAssignment,
     ) -> Result<Batch<AgentId>> {
-        segment(group)?;
+        segment("group", group)?;
         let mut query = targets.query()?;
         query.extend([
             ("group_id".into(), group.into()),
@@ -248,7 +252,7 @@ impl Agents<'_> {
         targets: &AgentTargets,
         group: &str,
     ) -> Result<Batch<AgentId>> {
-        segment(group)?;
+        segment("group", group)?;
         let mut query = targets.query()?;
         query.push(("group_id".into(), group.into()));
         self.0
@@ -268,7 +272,7 @@ impl Agents<'_> {
         mode: GroupAssignment,
     ) -> Result<Batch<AgentId>> {
         agent.require_endpoint()?;
-        segment(group)?;
+        segment("group", group)?;
         self.0
             .batch(
                 Method::PUT,
@@ -283,7 +287,7 @@ impl Agents<'_> {
     }
     pub async fn remove_from_group(&self, agent: &AgentId, group: &str) -> Result<Value> {
         agent.require_endpoint()?;
-        segment(group)?;
+        segment("group", group)?;
         self.0
             .acknowledged(
                 Method::DELETE,
@@ -294,7 +298,7 @@ impl Agents<'_> {
             .await
     }
     pub async fn group_configuration(&self, group: &str, query: &Query) -> Result<Batch<Value>> {
-        segment(group)?;
+        segment("group", group)?;
         self.0
             .batch(
                 Method::GET,
@@ -320,8 +324,8 @@ impl Agents<'_> {
         component: &str,
         configuration: &str,
     ) -> Result<Value> {
-        segment(component)?;
-        segment(configuration)?;
+        segment("component", component)?;
+        segment("configuration", configuration)?;
         self.0
             .data(
                 Method::GET,

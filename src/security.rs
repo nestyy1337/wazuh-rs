@@ -13,7 +13,7 @@ pub struct SecurityId(u64);
 impl SecurityId {
     pub fn new(value: u64) -> Result<Self> {
         if value == 0 {
-            return Err(Error::InvalidInput("security ID must be positive"));
+            return Err(Error::invalid("id", "must be positive"));
         }
         Ok(Self(value))
     }
@@ -154,7 +154,7 @@ impl PolicyEdit {
     fn set(&mut self, field: &str, value: Value) -> Result<()> {
         self.policy
             .as_object_mut()
-            .ok_or(Error::InvalidInput("policy must be an object"))?
+            .ok_or(Error::invalid("policy", "must be a JSON object"))?
             .insert(field.into(), value);
         Ok(())
     }
@@ -248,8 +248,9 @@ impl PolicyDefinition {
                 .chain(&definition.resources)
                 .any(|value| value.is_empty() || value.chars().any(char::is_control))
         {
-            return Err(Error::InvalidInput(
-                "policy needs nonempty actions and resources",
+            return Err(Error::invalid(
+                "policy",
+                "needs nonempty actions and resources",
             ));
         }
         Ok(definition)
@@ -506,7 +507,7 @@ impl Security<'_> {
     pub async fn edit_policy(&self, edit: &PolicyEdit) -> Result<Batch<Policy>> {
         name(&edit.name)?;
         let definition: PolicyFields = serde_json::from_value(edit.policy.clone())
-            .map_err(|_| Error::InvalidInput("policy needs actions, resources and effect"))?;
+            .map_err(|_| Error::invalid("policy", "needs actions, resources and effect"))?;
         PolicyDefinition::new(definition.effect, definition.actions, definition.resources)?;
         self.0
             .batch(
@@ -673,30 +674,31 @@ impl Security<'_> {
 
 fn name(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > 64 || value.chars().any(char::is_control) {
-        return Err(Error::InvalidInput("invalid security resource name"));
+        return Err(Error::invalid(
+            "name",
+            "must be nonempty without control characters",
+        ));
     }
     Ok(())
 }
 
 fn password_nonempty(value: &SecretString) -> Result<()> {
     if value.expose_secret().is_empty() {
-        return Err(Error::InvalidInput("password cannot be empty"));
+        return Err(Error::invalid("password", "cannot be empty"));
     }
     Ok(())
 }
 
 fn mapping(value: &Value) -> Result<()> {
     if value.as_object().is_none_or(serde_json::Map::is_empty) {
-        return Err(Error::InvalidInput(
-            "mapping rule must be a nonempty object",
-        ));
+        return Err(Error::invalid("rule", "must be a nonempty JSON object"));
     }
     Ok(())
 }
 
 fn ids(parameter: &str, ids: &[SecurityId]) -> Result<Vec<(String, String)>> {
     if ids.is_empty() {
-        return Err(Error::InvalidInput("security target list cannot be empty"));
+        return Err(Error::invalid("ids", "cannot be empty"));
     }
     Ok(vec![(
         parameter.into(),

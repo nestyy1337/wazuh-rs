@@ -54,11 +54,11 @@ where
     Fut: Future<Output = Result<Option<T>>>,
 {
     if options.interval.is_zero() {
-        return Err(Error::InvalidInput("poll interval must be positive"));
+        return Err(Error::invalid("interval", "must be positive"));
     }
     let deadline = Instant::now()
         .checked_add(options.timeout)
-        .ok_or(Error::InvalidInput("wait timeout is too large"))?;
+        .ok_or(Error::invalid("timeout", "is too large"))?;
     let mut last = None;
     loop {
         if Instant::now() >= deadline {

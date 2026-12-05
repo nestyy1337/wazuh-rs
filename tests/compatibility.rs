@@ -2,14 +2,14 @@
 
 use std::{collections::BTreeSet, env, future::Future, path::PathBuf, time::Instant};
 
-use jiff::{SignedDuration, Timestamp};
 use futures_util::{StreamExt, pin_mut};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use wazuh_rs::{
     AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
-    ManagerAuth, ManagerClient, Method, Query,
+    ManagerAuth, ManagerClient, Method, Query, StatusCode,
     health::Daemon,
     indexer::{
         Aggregation, AlertQuery, CveId, DateHistogramAggregation, Indicator, InventoryKind,
@@ -60,7 +60,10 @@ impl Report {
                 let unavailable = absent_on_this_version
                     && matches!(
                         error.downcast_ref::<Error>(),
-                        Some(Error::Http { status: 404, .. })
+                        Some(Error::Http {
+                            status: StatusCode::NOT_FOUND,
+                            ..
+                        })
                     );
                 (
                     if unavailable { "unavailable" } else { "failed" },
@@ -888,7 +891,10 @@ async fn image_compatibility() -> Result<()> {
         eventually(|| async {
             let hits = match ingestion.search_alerts(&query).await {
                 Ok(hits) => hits,
-                Err(Error::Http { status: 404, .. }) => return Ok(false),
+                Err(Error::Http {
+                    status: StatusCode::NOT_FOUND,
+                    ..
+                }) => return Ok(false),
                 Err(error) => return Err(error.into()),
             };
             Ok(hits.is_complete()

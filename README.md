@@ -115,7 +115,7 @@ Configuration and content uploads submit complete files. Overwrite is explicit f
 
 The optional `tracing` feature records route templates, operation/request IDs, methods, attempts, status, timing and body-failure metadata. Dispatch and body events share these IDs. URLs, dynamic path identifiers, queries, headers, bodies and credentials remain absent from ordinary traces.
 
-Manager policies and mapping rules have `edit()` helpers that bind their IDs and retain the submitted policy/rule object. Change selected policy fields or replace its definition, then call `security().edit_policy(&edit)` or `edit_mapping_rule(&edit)`. Indexer roles and mappings retrieved through named or collection reads also bind their names; mutate the edit's `definition` and submit with `edit_role` or `edit_role_mapping`. Indexer edits exclude top-level read metadata and retain permission extensions. Extension fields cannot repeat modeled permission fields. These are full replacements without atomic concurrency checks; concurrent writers can overwrite one another.
+Manager policies and mapping rules have `edit()` helpers that bind their IDs and retain the submitted policy/rule object. Change selected policy fields or replace its definition, then call `security().edit_policy(&edit)` or `edit_mapping_rule(&edit)`. Indexer roles and mappings retrieved through named or collection reads also bind their names; mutate the edit's `definition` and submit with `edit_role` or `edit_role_mapping`. Indexer edits keep descriptions and permission extensions and exclude read-only flags such as `reserved`. Extension fields cannot repeat modeled permission fields. These are full replacements without atomic concurrency checks; concurrent writers can overwrite one another.
 
 `LogtestResult::typed_output()` decodes matched rule IDs, levels, firing counts and decoder names while retaining unmodeled fields and the original output. Numeric and string rule IDs are accepted. Missing/null decoders and the documented `"None"` value mean no decoder. Typed output Debug omits event data.
 
@@ -125,7 +125,7 @@ Manager policies and mapping rules have `edit()` helpers that bind their IDs and
 use wazuh_rs::{ManagerClient, content::ContentKind,
     rule_authoring::{CustomRule, Pattern, RegexType, RuleFile}};
 
-async fn upload_rule(manager: &ManagerClient) -> wazuh_rs::Result<()> {
+async fn upload_rule(manager: &ManagerClient) -> Result<(), Box<dyn std::error::Error>> {
     let xml = RuleFile::new("custom_json")
         .rule(CustomRule::new(110001, 5, "Known JSON event.")
             .decoded_as("json")
@@ -135,7 +135,7 @@ async fn upload_rule(manager: &ManagerClient) -> wazuh_rs::Result<()> {
         .directory("etc/rules")?
         .put("custom_json.xml", &xml, false).await?;
     if !receipt.is_success() {
-        return Err(wazuh_rs::Error::InvalidInput("rule upload had item failures"));
+        return Err("rule upload had item failures".into());
     }
     Ok(())
 }

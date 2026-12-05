@@ -96,10 +96,10 @@ impl IndexerBuilder {
         self
     }
     pub fn build(self) -> Result<IndexerClient> {
-        segment(&self.alerts)?;
-        segment(&self.vulnerabilities)?;
+        segment("alert_indices", &self.alerts)?;
+        segment("vulnerability_indices", &self.vulnerabilities)?;
         for pattern in self.inventory.values() {
-            segment(pattern)?;
+            segment("inventory_indices", pattern)?;
         }
         let auth = match self.auth {
             IndexerAuth::Basic { username, password } => {
@@ -130,7 +130,7 @@ pub struct TimeRange {
 impl TimeRange {
     pub fn new(start: Timestamp, end: Timestamp) -> Result<Self> {
         if start > end {
-            return Err(Error::InvalidInput("time range starts after it ends"));
+            return Err(Error::invalid("time_range", "starts after it ends"));
         }
         Ok(Self { start, end })
     }
@@ -142,7 +142,7 @@ impl TimeRange {
     }
     fn filter(&self) -> Result<Value> {
         if self.start > self.end {
-            return Err(Error::InvalidInput("time range starts after it ends"));
+            return Err(Error::invalid("time_range", "starts after it ends"));
         }
         Ok(
             json!({"range": {"timestamp": {"gte": self.start.to_string(), "lte": self.end.to_string()}}}),
@@ -165,7 +165,7 @@ impl CveId {
                 .iter()
                 .all(|v| v.bytes().all(|b| b.is_ascii_digit()))
         {
-            return Err(Error::InvalidInput("invalid CVE identifier"));
+            return Err(Error::invalid("cve", "must look like CVE-YYYY-NNNN"));
         }
         Ok(Self(id))
     }
@@ -197,8 +197,9 @@ impl Indicator {
     pub fn file_hash(hash: impl Into<String>) -> Result<Self> {
         let hash = hash.into();
         if !matches!(hash.len(), 32 | 40 | 64) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(Error::InvalidInput(
-                "expected an MD5, SHA1 or SHA256 hex digest",
+            return Err(Error::invalid(
+                "hash",
+                "must be an MD5, SHA-1 or SHA-256 hex digest",
             ));
         }
         Ok(Self::FileHash(hash.to_ascii_lowercase()))
@@ -221,7 +222,7 @@ impl Indicator {
                 ],
                 user.clone(),
             ),
-            Self::User(_) => return Err(Error::InvalidInput("empty user indicator")),
+            Self::User(_) => return Err(Error::invalid("user", "cannot be empty")),
             Self::FileHash(hash) => {
                 Self::file_hash(hash)?;
                 let algorithm = match hash.len() {
@@ -405,10 +406,10 @@ impl VulnerabilityQuery {
 
 pub(crate) fn search_body(filters: &[Value], size: usize) -> Result<Value> {
     if !(1..=5000).contains(&size) {
-        return Err(Error::InvalidInput("search page size must be 1 to 5000"));
+        return Err(Error::invalid("page_size", "must be 1 to 5000"));
     }
     if filters.iter().any(|filter| !filter.is_object()) {
-        return Err(Error::InvalidInput("query filters must be JSON objects"));
+        return Err(Error::invalid("filter", "must be a JSON object"));
     }
     Ok(json!({"size": size, "track_total_hits": true, "query": {"bool": {"filter": filters}}}))
 }
@@ -553,8 +554,8 @@ impl<T> SearchResponse<T> {
         let value = self
             .aggregations
             .get(name)
-            .ok_or(Error::Protocol("requested aggregation is missing"))?;
-        Ok(serde_json::from_value(value.clone())?)
+            .ok_or(Error::protocol("requested aggregation is missing"))?;
+        serde_json::from_value(value.clone()).map_err(Error::decode)
     }
     pub fn is_complete(&self) -> bool {
         !self.timed_out && self.shards.failed == 0
@@ -741,9 +742,7 @@ impl IndexerClient {
         preserve_sort: bool,
     ) -> Result<Scroll<T>> {
         if !(1..=300).contains(&keep_alive.as_secs()) {
-            return Err(Error::InvalidInput(
-                "scroll lifetime must be 1 to 300 seconds",
-            ));
+            return Err(Error::invalid("keep_alive", "must be 1 to 300 seconds"));
         }
         let keep_alive = format!("{}s", keep_alive.as_secs());
         if !preserve_sort {
@@ -768,7 +767,7 @@ impl IndexerClient {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map(SecretString::new)
-            .ok_or(Error::Protocol("missing scroll identifier"))?;
+            .ok_or(Error::protocol("missing scroll identifier"))?;
         let first: SearchResponse<T> = match response.decode() {
             Ok(first) => first,
             Err(error) => {
@@ -796,7 +795,7 @@ impl IndexerClient {
             )
             .await?;
         if response.value.get("succeeded").and_then(Value::as_bool) != Some(true) {
-            return Err(Error::Protocol("indexer did not confirm scroll cleanup"));
+            return Err(Error::protocol("indexer did not confirm scroll cleanup"));
         }
         Ok(())
     }

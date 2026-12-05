@@ -6,7 +6,7 @@ use std::{env, path::PathBuf};
 use tokio::time::{Duration, sleep};
 use wazuh_rs::{
     AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
-    ManagerAuth, ManagerClient, Query, SecretString,
+    ManagerAuth, ManagerClient, Query, SecretString, StatusCode,
     agents::GroupAssignment,
     content::ContentKind,
     health::Daemon,
@@ -53,10 +53,15 @@ async fn eventually(mut observe: impl AsyncFnMut() -> Result<bool>) -> Result<()
 fn restarting(error: &Error) -> bool {
     match error {
         Error::Transport { .. }
-        | Error::Http { status: 503, .. }
+        | Error::Http {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            ..
+        }
         | Error::Api { code: 1017, .. } => true,
         Error::Http {
-            status: 500, body, ..
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            body,
+            ..
         } => body["error"] == 1017,
         _ => false,
     }
@@ -248,7 +253,10 @@ impl Fixture {
             client.security().effective_policies().await?;
             if !matches!(
                 client.security().create_role("catchup-denied").await,
-                Err(Error::Http { status: 403, .. } | Error::Api { code: 4000, .. })
+                Err(Error::Http {
+                    status: StatusCode::FORBIDDEN,
+                    ..
+                } | Error::Api { code: 4000, .. })
             ) {
                 return Err("unprivileged role administration was not denied".into());
             }
@@ -286,7 +294,10 @@ impl Fixture {
             }
             if !matches!(
                 restricted()?.security().create_role("catchup-denied").await,
-                Err(Error::Http { status: 403, .. } | Error::Api { code: 4000, .. })
+                Err(Error::Http {
+                    status: StatusCode::FORBIDDEN,
+                    ..
+                } | Error::Api { code: 4000, .. })
             ) {
                 return Err("agent-only identity can administer roles".into());
             }
@@ -322,7 +333,13 @@ impl Fixture {
                     return Err("removed grant still exposes the agent".into());
                 }
                 Ok(batch) if batch.is_success() && batch.affected_items.is_empty() => {}
-                Err(Error::Http { status: 403, .. } | Error::Api { code: 4000, .. }) => {}
+                Err(
+                    Error::Http {
+                        status: StatusCode::FORBIDDEN,
+                        ..
+                    }
+                    | Error::Api { code: 4000, .. },
+                ) => {}
                 result => return Err(format!("unexpected revocation result: {result:?}").into()),
             }
             successful(security.change_password(user.id, &password).await?)?;
@@ -417,13 +434,19 @@ impl Fixture {
                 restricted
                     .search_vulnerabilities(&VulnerabilityQuery::new())
                     .await,
-                Err(Error::Http { status: 403, .. })
+                Err(Error::Http {
+                    status: StatusCode::FORBIDDEN,
+                    ..
+                })
             ) {
                 return Err("existing vulnerability fixture index was not denied".into());
             }
             if !matches!(
                 restricted.security().users().await,
-                Err(Error::Http { status: 403, .. })
+                Err(Error::Http {
+                    status: StatusCode::FORBIDDEN,
+                    ..
+                })
             ) {
                 return Err("alert-only indexer identity can administer users".into());
             }
@@ -438,7 +461,10 @@ impl Fixture {
                             Timestamp::now()
                         )?))
                         .await,
-                    Err(Error::Http { status: 403, .. })
+                    Err(Error::Http {
+                        status: StatusCode::FORBIDDEN,
+                        ..
+                    })
                 ))
             })
             .await?;
@@ -499,7 +525,9 @@ impl Fixture {
                             && hit.source.wazuh.is_some()
                     })),
                 Err(Error::Http {
-                    status: 404, body, ..
+                    status: StatusCode::NOT_FOUND,
+                    body,
+                    ..
                 }) if body["error"]["type"] == "index_not_found_exception" => Ok(false),
                 Err(error) => Err(error.into()),
             }
@@ -593,7 +621,9 @@ impl Fixture {
                                 })
                     })),
                 Err(Error::Http {
-                    status: 404, body, ..
+                    status: StatusCode::NOT_FOUND,
+                    body,
+                    ..
                 }) if body["error"]["type"] == "index_not_found_exception" => Ok(false),
                 Err(error) => Err(error.into()),
             },
@@ -787,7 +817,9 @@ impl Fixture {
             {
                 Ok(value) => Ok(value.to_string().contains("/fixtures/catchup.log")),
                 Err(Error::Http {
-                    status: 400, body, ..
+                    status: StatusCode::BAD_REQUEST,
+                    body,
+                    ..
                 }) if body["error"] == 1740 => Ok(false),
                 Err(error) if restarting(&error) => Ok(false),
                 Err(error) => Err(error.into()),
@@ -847,7 +879,10 @@ impl Fixture {
                 .rule("110010");
             match self.indexer.search_alerts(&query).await {
                 Ok(response) => Ok(response.is_complete() && !response.hits.hits.is_empty()),
-                Err(Error::Http { status: 404, .. }) => Ok(false),
+                Err(Error::Http {
+                    status: StatusCode::NOT_FOUND,
+                    ..
+                }) => Ok(false),
                 Err(error) => Err(error.into()),
             }
         })

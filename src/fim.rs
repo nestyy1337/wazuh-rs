@@ -103,10 +103,10 @@ impl Fim<'_> {
     ) -> Result<WaitOutcome<Batch<LastScan>>> {
         let baseline_start = scan_time(baseline.start.as_deref())
             .transpose()
-            .map_err(|_| Error::InvalidInput("baseline start must be RFC3339"))?;
+            .map_err(|_| Error::invalid("baseline.start", "must be an RFC 3339 timestamp"))?;
         let baseline_end = scan_time(baseline.end.as_deref())
             .transpose()
-            .map_err(|_| Error::InvalidInput("baseline end must be RFC3339"))?;
+            .map_err(|_| Error::invalid("baseline.end", "must be an RFC 3339 timestamp"))?;
         poll::poll(
             options,
             |deadline| {
@@ -153,8 +153,6 @@ impl Fim<'_> {
     }
 }
 
-fn scan_time(
-    value: Option<&str>,
-) -> Option<std::result::Result<jiff::Timestamp, jiff::Error>> {
+fn scan_time(value: Option<&str>) -> Option<std::result::Result<jiff::Timestamp, jiff::Error>> {
     value.map(str::parse)
 }

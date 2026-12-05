@@ -136,7 +136,7 @@ fn daemon_query(daemons: &[Daemon]) -> Vec<(String, String)> {
 
 fn logs_query(query: &Query) -> Result<Vec<(String, String)>> {
     if query.limit > 2000 {
-        return Err(Error::InvalidInput("log page limit must be 1 to 2000"));
+        return Err(Error::invalid("limit", "must be 1 to 2000 for logs"));
     }
     query.params()
 }
@@ -174,7 +174,8 @@ impl Health<'_> {
         daemons: &[Daemon],
     ) -> Result<Batch<DaemonStats>> {
         if daemons.contains(&Daemon::Db) {
-            return Err(Error::InvalidInput(
+            return Err(Error::invalid(
+                "daemons",
                 "agent statistics support analysisd and remoted only",
             ));
         }
@@ -229,9 +230,9 @@ impl Health<'_> {
     /// permission failures are returned as errors, never as healthy empty data.
     pub async fn cluster_health(&self, nodes: &[&str]) -> Result<Batch<NodeHealth>> {
         for node in nodes {
-            segment(node)?;
+            segment("node", node)?;
             if node.contains(',') {
-                return Err(Error::InvalidInput("node name cannot contain a comma"));
+                return Err(Error::invalid("node", "cannot contain a comma"));
             }
         }
         let query = if nodes.is_empty() {
@@ -245,7 +246,7 @@ impl Health<'_> {
     }
 
     pub async fn node_status(&self, node: &str) -> Result<Batch<DaemonStatus>> {
-        segment(node)?;
+        segment("node", node)?;
         self.0
             .batch(Method::GET, &["cluster", node, "status"], &[], None)
             .await
@@ -256,7 +257,7 @@ impl Health<'_> {
         node: &str,
         daemons: &[Daemon],
     ) -> Result<Batch<DaemonStats>> {
-        segment(node)?;
+        segment("node", node)?;
         self.0
             .batch(
                 Method::GET,
@@ -269,7 +270,7 @@ impl Health<'_> {
 
     /// Wazuh exposes only the node's last 2000 log entries.
     pub async fn node_logs(&self, node: &str, query: &Query) -> Result<Batch<LogEntry>> {
-        segment(node)?;
+        segment("node", node)?;
         self.0
             .batch(
                 Method::GET,

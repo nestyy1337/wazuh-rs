@@ -37,7 +37,10 @@ impl RequestBody<'_> {
         if let Self::Bytes { content_type, .. } = self
             && (content_type.is_empty() || HeaderValue::from_str(content_type).is_err())
         {
-            return Err(Error::InvalidInput("invalid content type"));
+            return Err(Error::invalid(
+                "content_type",
+                "must be a nonempty header value",
+            ));
         }
         Ok(())
     }
@@ -132,7 +135,7 @@ impl RequestOptions {
     /// Authentication, routing and framing headers cannot be overridden.
     pub fn header(mut self, name: &str, value: &str) -> Result<Self> {
         let name = HeaderName::from_bytes(name.as_bytes())
-            .map_err(|_| Error::InvalidInput("invalid header name"))?;
+            .map_err(|_| Error::invalid("header_name", "is not a valid header name"))?;
         if matches!(
             name.as_str(),
             "authorization"
@@ -143,10 +146,10 @@ impl RequestOptions {
                 | "connection"
                 | "content-type"
         ) {
-            return Err(Error::InvalidInput("header is managed by the transport"));
+            return Err(Error::invalid("header_name", "is managed by the transport"));
         }
         let value = HeaderValue::from_str(value)
-            .map_err(|_| Error::InvalidInput("invalid header value"))?;
+            .map_err(|_| Error::invalid("header_value", "is not a valid header value"))?;
         self.headers.insert(name, value);
         Ok(self)
     }
@@ -156,14 +159,14 @@ impl RequestOptions {
             .request_timeout
             .is_some_and(|timeout| timeout.is_zero())
         {
-            return Err(Error::InvalidInput("request timeout must be positive"));
+            return Err(Error::invalid("request_timeout", "must be positive"));
         }
         let relative = self
             .operation_timeout
             .map(|timeout| {
                 Instant::now()
                     .checked_add(timeout)
-                    .ok_or(Error::InvalidInput("operation timeout is too large"))
+                    .ok_or(Error::invalid("operation_timeout", "is too large"))
             })
             .transpose()?;
         Ok(Operation {
@@ -325,7 +328,7 @@ impl HttpResponse {
         #[cfg(feature = "tracing")]
         tracing::debug!(target: "wazuh_rs", operation = self.operation_name, operation_id = self.operation.id, request_id = self.request_id, status = metadata.status.as_u16(), bytes = bytes.len(), body_truncated, body_incomplete, "HTTP error response");
         Error::Http {
-            status: metadata.status.as_u16(),
+            status: metadata.status,
             headers: Box::new(metadata.headers),
             body,
             body_truncated,

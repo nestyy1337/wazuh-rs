@@ -23,8 +23,9 @@ impl ResponseCommand {
             || command.starts_with('!')
             || command.chars().any(|c| c.is_control() || c.is_whitespace())
         {
-            return Err(Error::InvalidInput(
-                "a configured active-response command name is required",
+            return Err(Error::invalid(
+                "command",
+                "must name a configured active-response command",
             ));
         }
         Ok(Self {
@@ -39,7 +40,7 @@ impl ResponseCommand {
     }
     pub fn alert(mut self, alert: Value) -> Result<Self> {
         if !alert.is_object() {
-            return Err(Error::InvalidInput("alert must be an object"));
+            return Err(Error::invalid("alert", "must be a JSON object"));
         }
         self.alert = Some(alert);
         Ok(self)
@@ -67,7 +68,7 @@ impl ActiveResponse<'_> {
         command: &ResponseCommand,
     ) -> Result<DispatchReceipt> {
         let query = targets.query()?;
-        let body = serde_json::to_value(command)?;
+        let body = crate::types::to_json(command)?;
         let requested_at = jiff::Timestamp::now();
         let dispatch = self
             .0

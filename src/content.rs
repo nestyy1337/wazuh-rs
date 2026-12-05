@@ -56,10 +56,13 @@ impl<'a> ContentFiles<'a> {
     /// Listing filters use Query. CDB file routes do not accept a directory.
     pub fn directory(mut self, directory: &str) -> Result<Self> {
         if self.kind == ContentKind::Lists || directory.starts_with('/') {
-            return Err(Error::InvalidInput("invalid content directory"));
+            return Err(Error::invalid(
+                "directory",
+                "must be a relative rule or decoder directory",
+            ));
         }
         for part in directory.split('/') {
-            segment(part)?;
+            segment("directory", part)?;
         }
         self.directory = Some(directory.into());
         Ok(self)
@@ -70,10 +73,11 @@ impl<'a> ContentFiles<'a> {
         reason = "only the lowercase .xml suffix is accepted"
     )]
     fn file_query(&self, filename: &str) -> Result<Vec<(String, String)>> {
-        segment(filename)?;
+        segment("filename", filename)?;
         if self.kind != ContentKind::Lists && !filename.ends_with(".xml") {
-            return Err(Error::InvalidInput(
-                "rule and decoder filenames must end in .xml",
+            return Err(Error::invalid(
+                "filename",
+                "must end in .xml for rules and decoders",
             ));
         }
         Ok(self
@@ -134,7 +138,10 @@ impl<'a> ContentFiles<'a> {
     /// is preferable to splitting the raw text in client code.
     pub async fn read_cdb(&self, filename: &str) -> Result<Batch<BTreeMap<String, String>>> {
         if self.kind != ContentKind::Lists {
-            return Err(Error::InvalidInput("parsed CDB reads require list content"));
+            return Err(Error::invalid(
+                "kind",
+                "parsed CDB reads require list content",
+            ));
         }
         let query = self.file_query(filename)?;
         self.client
@@ -152,7 +159,7 @@ impl<'a> ContentFiles<'a> {
     ) -> Result<Batch<String>> {
         let mut query = self.file_query(filename)?;
         if content.is_empty() {
-            return Err(Error::InvalidInput("content cannot be empty"));
+            return Err(Error::invalid("content", "cannot be empty"));
         }
         query.push(("overwrite".into(), overwrite.to_string()));
         self.client

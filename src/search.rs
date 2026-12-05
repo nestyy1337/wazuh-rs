@@ -46,7 +46,7 @@ impl Aggregation {
             Self::Terms { field, size } => {
                 field_name(field)?;
                 if !(1..=5000).contains(size) {
-                    return Err(Error::InvalidInput("terms bucket limit must be 1 to 5000"));
+                    return Err(Error::invalid("size", "must be 1 to 5000"));
                 }
                 Ok(json!({"terms":{"field":field,"size":size,"show_term_doc_count_error":true}}))
             }
@@ -63,8 +63,9 @@ impl Aggregation {
                 if !number.parse::<u64>().is_ok_and(|n| n > 0)
                     || !["ms", "s", "m", "h", "d"].contains(&unit)
                 {
-                    return Err(Error::InvalidInput(
-                        "fixed histogram interval must be positive with unit ms, s, m, h or d",
+                    return Err(Error::invalid(
+                        "interval",
+                        "must be positive with unit ms, s, m, h or d",
                     ));
                 }
                 Ok(json!({"date_histogram":{"field":field,"fixed_interval":fixed_interval}}))
@@ -74,8 +75,9 @@ impl Aggregation {
             {
                 Ok(value.clone())
             }
-            Self::Raw(_) => Err(Error::InvalidInput(
-                "aggregation must be a nonempty JSON object",
+            Self::Raw(_) => Err(Error::invalid(
+                "aggregation",
+                "must be a nonempty JSON object",
             )),
         }
     }
@@ -83,8 +85,9 @@ impl Aggregation {
 
 fn field_name(field: &str) -> Result<()> {
     if field.trim().is_empty() || field.chars().any(char::is_control) {
-        return Err(Error::InvalidInput(
-            "search field must be nonempty without control characters",
+        return Err(Error::invalid(
+            "field",
+            "must be nonempty without control characters",
         ));
     }
     Ok(())
@@ -145,7 +148,7 @@ impl SearchOptions {
             let mut aggregations = BTreeMap::new();
             for (name, aggregation) in &self.aggregations {
                 if name.trim().is_empty() {
-                    return Err(Error::InvalidInput("aggregation name must be nonempty"));
+                    return Err(Error::invalid("aggregation_name", "cannot be empty"));
                 }
                 aggregations.insert(name, aggregation.body()?);
             }
@@ -159,8 +162,9 @@ impl SearchOptions {
                 .as_u64()
                 .map_or(0, |size| usize::try_from(size).unwrap_or(usize::MAX));
             if self.from.saturating_add(size) > 10_000 {
-                return Err(Error::InvalidInput(
-                    "from plus page size must not exceed 10000; scroll deeper results",
+                return Err(Error::invalid(
+                    "from",
+                    "plus page size cannot exceed 10000; scroll deeper results",
                 ));
             }
             body["from"] = json!(self.from);
@@ -170,11 +174,12 @@ impl SearchOptions {
 
     pub(crate) fn scroll_sort(&self) -> Result<bool> {
         if self.from > 0 {
-            return Err(Error::InvalidInput("scrolling starts at the first hit"));
+            return Err(Error::invalid("from", "must be zero when scrolling"));
         }
         if self.aggregations_only || !self.aggregations.is_empty() {
-            return Err(Error::InvalidInput(
-                "run aggregations as a separate search before scrolling hits",
+            return Err(Error::invalid(
+                "aggregations",
+                "run them as a separate search before scrolling",
             ));
         }
         Ok(!self.sort.is_empty())

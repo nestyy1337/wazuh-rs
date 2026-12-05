@@ -4,7 +4,7 @@ mod common;
 
 use common::{Reply, Server};
 use std::sync::Arc;
-use wazuh_rs::{Error, ManagerAuth, Method, RequestBody, RequestOptions};
+use wazuh_rs::{Error, ManagerAuth, Method, RequestBody, RequestOptions, StatusCode};
 
 #[cfg(feature = "tracing")]
 #[tokio::test]
@@ -62,7 +62,7 @@ async fn tracing_records_failure_metadata_without_request_or_response_secrets() 
         assert!(matches!(
             response.text().await,
             Err(Error::Http {
-                status: 403,
+                status: StatusCode::FORBIDDEN,
                 body_incomplete: true,
                 ..
             })

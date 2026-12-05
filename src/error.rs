@@ -91,8 +91,15 @@ impl std::error::Error for DecodeError {}
 #[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    #[error("invalid input: {0}")]
-    InvalidInput(&'static str),
+    /// A caller-supplied value was rejected before any request was sent.
+    /// `field` names the argument or builder setting; the value itself is
+    /// never retained because it can be a credential.
+    #[error("invalid {field}: {reason}")]
+    #[non_exhaustive]
+    InvalidInput {
+        field: &'static str,
+        reason: &'static str,
+    },
     #[error("HTTP transport failed; request delivery: {delivery:?}")]
     #[non_exhaustive]
     Transport {
@@ -103,7 +110,7 @@ pub enum Error {
     #[error("server returned HTTP {status}")]
     #[non_exhaustive]
     Http {
-        status: u16,
+        status: StatusCode,
         headers: Box<HeaderMap>,
         body: serde_json::Value,
         body_truncated: bool,
@@ -147,13 +154,13 @@ pub enum Error {
     #[error("pagination stopped after {pages} pages with more results remaining")]
     #[non_exhaustive]
     PageLimit { pages: usize },
-    #[error("invalid server response: {0}")]
-    Protocol(&'static str),
+    /// The server answered in a shape this client cannot act on, such as a
+    /// missing identifier or a page that made no progress.
     #[error("invalid server response: {message}")]
     #[non_exhaustive]
-    ResponseProtocol {
+    Protocol {
         message: &'static str,
-        response: Box<ResponseMetadata>,
+        response: Option<Box<ResponseMetadata>>,
     },
     #[error("item traversal stopped on a failed batch, API code {code}")]
     #[non_exhaustive]
@@ -181,6 +188,12 @@ pub enum Error {
 #[non_exhaustive]
 pub struct ErrorDiagnostics {
     pub kind: &'static str,
+    /// The rejected input for `invalid_input`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<&'static str>,
+    /// The client's static explanation for `invalid_input` and `protocol`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,28 +211,111 @@ pub struct ErrorDiagnostics {
     pub cause: Option<Box<ErrorDiagnostics>>,
 }
 
+/// Shows the variant and its non-sensitive fields. Bodies, API details, server
+/// messages and header values are omitted; header names are kept.
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, f)
-    }
-}
-
-impl From<serde_json::Error> for Error {
-    fn from(source: serde_json::Error) -> Self {
-        Self::Decode(DecodeError {
-            source,
-            response: None,
-            body: None,
-            body_truncated: false,
-        })
+        fn names(headers: &HeaderMap) -> Vec<&str> {
+            headers
+                .keys()
+                .map(reqwest::header::HeaderName::as_str)
+                .collect()
+        }
+        match self {
+            Self::InvalidInput { field, reason } => f
+                .debug_struct("InvalidInput")
+                .field("field", field)
+                .field("reason", reason)
+                .finish(),
+            Self::Transport { delivery, source } => f
+                .debug_struct("Transport")
+                .field("delivery", delivery)
+                .field("source", source)
+                .finish(),
+            Self::Http {
+                status,
+                headers,
+                body_truncated,
+                body_incomplete,
+                body_error,
+                ..
+            } => f
+                .debug_struct("Http")
+                .field("status", status)
+                .field("headers", &names(headers))
+                .field("body_truncated", body_truncated)
+                .field("body_incomplete", body_incomplete)
+                .field("body_error", body_error)
+                .finish_non_exhaustive(),
+            Self::Api { code, response, .. } => f
+                .debug_struct("Api")
+                .field("code", code)
+                .field("response", response)
+                .finish_non_exhaustive(),
+            Self::ResponseTooLarge {
+                response,
+                received,
+                limit,
+            } => f
+                .debug_struct("ResponseTooLarge")
+                .field("response", response)
+                .field("received", received)
+                .field("limit", limit)
+                .finish(),
+            Self::Body {
+                response,
+                received,
+                source,
+            } => f
+                .debug_struct("Body")
+                .field("response", response)
+                .field("received", received)
+                .field("source", source)
+                .finish(),
+            Self::Deadline { delivery, response } => f
+                .debug_struct("Deadline")
+                .field("delivery", delivery)
+                .field("response", response)
+                .finish(),
+            Self::Decode(error) => f.debug_tuple("Decode").field(error).finish(),
+            Self::Text { response } => f.debug_struct("Text").field("response", response).finish(),
+            Self::PageLimit { pages } => f.debug_struct("PageLimit").field("pages", pages).finish(),
+            Self::Protocol { message, response } => f
+                .debug_struct("Protocol")
+                .field("message", message)
+                .field("response", response)
+                .finish(),
+            Self::PartialBatch {
+                code,
+                total_failed_items,
+                failed_items,
+                ..
+            } => f
+                .debug_struct("PartialBatch")
+                .field("code", code)
+                .field("total_failed_items", total_failed_items)
+                .field("retained_failed_items", &failed_items.len())
+                .finish_non_exhaustive(),
+            Self::UnsupportedVersion { version } => f
+                .debug_struct("UnsupportedVersion")
+                .field("version", version)
+                .finish(),
+            Self::UnsupportedOperation { operation, version } => f
+                .debug_struct("UnsupportedOperation")
+                .field("operation", operation)
+                .field("version", version)
+                .finish(),
+        }
     }
 }
 
 impl Error {
     pub fn diagnostics(&self) -> ErrorDiagnostics {
         let mut diagnostics = ErrorDiagnostics {
+            field: None,
+            reason: None,
             kind: match self {
-                Self::InvalidInput(_) => "invalid_input",
+                Self::InvalidInput { .. } => "invalid_input",
                 Self::Transport { .. } => "transport",
                 Self::Http { .. } => "http",
                 Self::Api { .. } => "api",
@@ -229,7 +325,7 @@ impl Error {
                 Self::Decode(_) => "decode",
                 Self::Text { .. } => "text",
                 Self::PageLimit { .. } => "page_limit",
-                Self::Protocol(_) | Self::ResponseProtocol { .. } => "protocol",
+                Self::Protocol { .. } => "protocol",
                 Self::PartialBatch { .. } => "partial_batch",
                 Self::UnsupportedVersion { .. } => "unsupported_version",
                 Self::UnsupportedOperation { .. } => "unsupported_operation",
@@ -244,6 +340,11 @@ impl Error {
             cause: None,
         };
         match self {
+            Self::InvalidInput { field, reason } => {
+                diagnostics.field = Some(field);
+                diagnostics.reason = Some(reason);
+            }
+            Self::Protocol { message, .. } => diagnostics.reason = Some(message),
             Self::Transport { delivery, source } => {
                 diagnostics.delivery = Some(*delivery);
                 diagnostics.timed_out = source.is_timeout();
@@ -287,13 +388,14 @@ impl Error {
 
     pub fn status(&self) -> Option<StatusCode> {
         match self {
-            Self::Http { status, .. } => StatusCode::from_u16(*status).ok(),
+            Self::Http { status, .. } => Some(*status),
             Self::Body { response, .. }
             | Self::ResponseTooLarge { response, .. }
             | Self::Api { response, .. }
-            | Self::ResponseProtocol { response, .. }
             | Self::Text { response } => Some(response.status),
-            Self::Deadline { response, .. } => response.as_ref().map(|r| r.status),
+            Self::Deadline { response, .. } | Self::Protocol { response, .. } => {
+                response.as_ref().map(|r| r.status)
+            }
             Self::Decode(error) => error.response.as_ref().map(|r| r.status),
             _ => None,
         }
@@ -305,9 +407,10 @@ impl Error {
             Self::Body { response, .. }
             | Self::ResponseTooLarge { response, .. }
             | Self::Api { response, .. }
-            | Self::ResponseProtocol { response, .. }
             | Self::Text { response } => Some(&response.headers),
-            Self::Deadline { response, .. } => response.as_ref().map(|r| &r.headers),
+            Self::Deadline { response, .. } | Self::Protocol { response, .. } => {
+                response.as_ref().map(|r| &r.headers)
+            }
             Self::Decode(error) => error.response.as_ref().map(|r| &r.headers),
             _ => None,
         }
@@ -331,11 +434,32 @@ impl Error {
         })
     }
 
-    pub(crate) fn response_protocol(message: &'static str, response: ResponseMetadata) -> Self {
-        Self::ResponseProtocol {
+    pub(crate) fn invalid(field: &'static str, reason: &'static str) -> Self {
+        Self::InvalidInput { field, reason }
+    }
+
+    pub(crate) fn protocol(message: &'static str) -> Self {
+        Self::Protocol {
             message,
-            response: Box::new(response),
+            response: None,
         }
+    }
+
+    pub(crate) fn response_protocol(message: &'static str, response: ResponseMetadata) -> Self {
+        Self::Protocol {
+            message,
+            response: Some(Box::new(response)),
+        }
+    }
+
+    /// A typed value could not be read from JSON the server already returned.
+    pub(crate) fn decode(source: serde_json::Error) -> Self {
+        Self::Decode(DecodeError {
+            source,
+            response: None,
+            body: None,
+            body_truncated: false,
+        })
     }
 
     pub(crate) fn transport(source: reqwest::Error) -> Self {

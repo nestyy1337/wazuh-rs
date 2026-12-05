@@ -141,31 +141,30 @@ impl CustomRule {
 
     fn validate(&self) -> Result<()> {
         if !(100000..=120000).contains(&self.id) {
-            return Err(Error::InvalidInput(
-                "custom rule ID must be between 100000 and 120000",
-            ));
+            return Err(Error::invalid("id", "must be between 100000 and 120000"));
         }
         if self.level > 16 {
-            return Err(Error::InvalidInput("rule level must be between 0 and 16"));
+            return Err(Error::invalid("level", "must be between 0 and 16"));
         }
-        text(&self.description)?;
+        text("description", &self.description)?;
         if let Some(decoder) = &self.decoded_as {
-            token(decoder)?;
+            token("decoded_as", decoder)?;
         }
         if self
             .parents
             .iter()
             .any(|id| !(1..=999999).contains(id) || *id == self.id)
         {
-            return Err(Error::InvalidInput(
-                "parent rule ID must be 1..=999999 and differ from this rule",
+            return Err(Error::invalid(
+                "parent",
+                "must be 1 to 999999 and differ from the rule ID",
             ));
         }
         for group in &self.groups {
-            token(group)?;
+            token("group", group)?;
         }
         for (name, pattern) in &self.fields {
-            token(name)?;
+            token("field", name)?;
             if matches!(
                 name.to_ascii_lowercase().as_str(),
                 "srcip"
@@ -186,34 +185,34 @@ impl CustomRule {
                     | "extra_data"
                     | "system_name"
             ) {
-                return Err(Error::InvalidInput(
+                return Err(Error::invalid(
+                    "field",
                     "static fields require dedicated Wazuh elements",
                 ));
             }
-            text(&pattern.text)?;
+            text("pattern", &pattern.text)?;
         }
         let mut seen = HashSet::new();
         for (name, pattern) in &self.patterns {
             if !seen.insert(name) {
-                return Err(Error::InvalidInput(
-                    "repeated pattern elements concatenate in Wazuh; use one explicit pattern",
+                return Err(Error::invalid(
+                    "pattern",
+                    "repeated elements concatenate in Wazuh; use one pattern",
                 ));
             }
-            text(&pattern.text)?;
+            text("pattern", &pattern.text)?;
         }
         for (field, path, _) in &self.lists {
-            token(field)?;
+            token("list", field)?;
             if !path.starts_with("etc/lists/")
                 || path
                     .split('/')
                     .any(|part| part.is_empty() || part == "." || part == "..")
                 || path.contains('\\')
             {
-                return Err(Error::InvalidInput(
-                    "CDB list path must be beneath etc/lists",
-                ));
+                return Err(Error::invalid("list", "path must be beneath etc/lists"));
             }
-            token(path)?;
+            token("list", path)?;
         }
         if self.decoded_as.is_none()
             && self.parents.is_empty()
@@ -221,7 +220,7 @@ impl CustomRule {
             && self.patterns.is_empty()
             && self.lists.is_empty()
         {
-            return Err(Error::InvalidInput("rule must have a matching condition"));
+            return Err(Error::invalid("rule", "must have a matching condition"));
         }
         Ok(())
     }
@@ -295,20 +294,18 @@ impl RuleFile {
     }
 
     pub fn to_xml(&self) -> Result<String> {
-        text(&(self.groups.join(",") + ","))?;
+        text("groups", &(self.groups.join(",") + ","))?;
         for group in &self.groups {
-            token(group)?;
+            token("group", group)?;
         }
         if self.rules.is_empty() {
-            return Err(Error::InvalidInput(
-                "rule file must contain at least one rule",
-            ));
+            return Err(Error::invalid("rules", "must contain at least one rule"));
         }
         let mut ids = HashSet::new();
         for rule in &self.rules {
             rule.validate()?;
             if !ids.insert(rule.id) {
-                return Err(Error::InvalidInput("duplicate rule ID in file"));
+                return Err(Error::invalid("rules", "contain a duplicate rule ID"));
             }
         }
         let mut preceding = HashSet::new();
@@ -318,12 +315,14 @@ impl RuleFile {
                 .iter()
                 .any(|id| ids.contains(id) && !preceding.contains(id))
             {
-                return Err(Error::InvalidInput(
-                    "parent rules in this file must precede their children",
+                return Err(Error::invalid(
+                    "rules",
+                    "parents in this file must precede their children",
                 ));
             }
             if !rule.parents.is_empty() {
                 text(
+                    "parent",
                     &rule
                         .parents
                         .iter()
@@ -333,7 +332,7 @@ impl RuleFile {
                 )?;
             }
             if !rule.groups.is_empty() {
-                text(&(rule.groups.join(",") + ","))?;
+                text("groups", &(rule.groups.join(",") + ","))?;
             }
             preceding.insert(rule.id);
         }
@@ -346,33 +345,36 @@ impl RuleFile {
     }
 }
 
-fn text(value: &str) -> Result<()> {
+fn text(field: &'static str, value: &str) -> Result<()> {
     if value.len() >= 20480 {
-        return Err(Error::InvalidInput(
-            "rule text exceeds Wazuh's XML element size limit",
+        return Err(Error::invalid(
+            field,
+            "exceeds Wazuh's XML element size limit",
         ));
     }
     if value.trim().is_empty() || !value.chars().all(|c| matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
-        return Err(Error::InvalidInput("rule text must be nonempty and contain only XML 1.0 characters"));
+        return Err(Error::invalid(field, "must be nonempty and contain only XML 1.0 characters"));
     }
     if value.contains(['<', '&'])
         || value.bytes().rev().take_while(|b| *b == b'\\').count() % 2 != 0
     {
-        return Err(Error::InvalidInput(
-            "rule text cannot contain < or & or end in an odd number of backslashes",
+        return Err(Error::invalid(
+            field,
+            "cannot contain < or & or end in an odd number of backslashes",
         ));
     }
     Ok(())
 }
 
-fn token(value: &str) -> Result<()> {
-    text(value)?;
+fn token(field: &'static str, value: &str) -> Result<()> {
+    text(field, value)?;
     if !value
         .bytes()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'/'))
     {
-        return Err(Error::InvalidInput(
-            "rule names and paths must use ASCII letters, digits, _, -, . or /",
+        return Err(Error::invalid(
+            field,
+            "must use ASCII letters, digits, _, -, . or /",
         ));
     }
     Ok(())

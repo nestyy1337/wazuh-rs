@@ -11,7 +11,8 @@ use std::{
     time::Duration,
 };
 use wazuh_rs::{
-    Error, ManagerAuth, ManagerClient, Method, Query, RequestBody, RequestOptions, error::Delivery,
+    Error, ManagerAuth, ManagerClient, Method, Query, RequestBody, RequestOptions, StatusCode,
+    error::Delivery,
 };
 
 #[tokio::test]
@@ -67,7 +68,12 @@ async fn errors_keep_headers_bounded_excerpts_and_decode_context() {
     assert!(
         matches!(&error, Error::Http { body_truncated: true, body, .. } if body.as_str().unwrap().len() == 64)
     );
-    assert!(!format!("{error:?}").contains("SENTINEL"));
+    let debug = format!("{error:?}");
+    assert!(!debug.contains("SENTINEL") && !debug.contains("header-secret"));
+    assert!(
+        debug.starts_with("Http {") && debug.contains("x-evidence"),
+        "{debug}"
+    );
 
     let server = Server::start(|_| {
         Reply::json(200, batch(json!([{"id":100,"level":"DECODE_SENTINEL"}]), 1))
@@ -194,7 +200,7 @@ async fn error_body_deadlines_retain_the_underlying_cause() {
     assert_eq!(diagnostics.cause.as_ref().unwrap().kind, "deadline");
     assert!(diagnostics.cause.as_ref().unwrap().timed_out);
     assert!(
-        matches!(error, Error::Http {status:403,body_error:Some(cause),body_incomplete:true,..} if matches!(cause.as_ref(),Error::Deadline {response:Some(_),..}))
+        matches!(error, Error::Http {status:StatusCode::FORBIDDEN,body_error:Some(cause),body_incomplete:true,..} if matches!(cause.as_ref(),Error::Deadline {response:Some(_),..}))
     );
 }
 
@@ -367,9 +373,23 @@ async fn operation_deadline_bounds_queueing_retries_and_body_reads() {
 async fn local_validation_and_zero_budgets_send_no_login() {
     let server = Server::start(|_| panic!("invalid request reached the server")).await;
     let client = server.manager_auth(ManagerAuth::credentials("user", "password"));
+    let error = client
+        .raw_json(Method::GET, &["SEGMENT_SENTINEL/.."], &[], None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid path: is not a valid path segment"
+    );
+    let diagnostics = error.diagnostics();
+    assert_eq!(
+        (diagnostics.kind, diagnostics.field),
+        ("invalid_input", Some("path"))
+    );
+    assert!(!format!("{error:?}").contains("SENTINEL"));
     assert!(matches!(
         client.raw_json(Method::GET, &[".."], &[], None).await,
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidInput { field: "path", .. })
     ));
     assert!(matches!(
         client
@@ -383,7 +403,10 @@ async fn local_validation_and_zero_budgets_send_no_login() {
                 })
             )
             .await,
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidInput {
+            field: "content_type",
+            ..
+        })
     ));
     let client =
         client.with_request_options(RequestOptions::new().operation_timeout(Duration::ZERO));

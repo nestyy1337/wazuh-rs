@@ -301,7 +301,7 @@ async fn invalid_triage_pages_fail_before_any_network_request() {
     for options in invalid {
         assert!(matches!(
             client.triage(&AgentId::new("001").unwrap(), &options).await,
-            Err(Error::InvalidInput(_))
+            Err(Error::InvalidInput { .. })
         ));
     }
     assert!(manager.requests().is_empty());

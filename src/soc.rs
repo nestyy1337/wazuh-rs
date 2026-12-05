@@ -14,8 +14,8 @@ use crate::{
     sca::{Check, Policy},
     search::SearchOptions,
 };
-use jiff::Timestamp;
 use futures_util::{StreamExt, stream};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -92,9 +92,7 @@ impl Page {
     fn validate(self, search: bool) -> Result<()> {
         self.query().params()?;
         if search && self.offset.saturating_add(self.limit) > 10_000 {
-            return Err(Error::InvalidInput(
-                "triage search offset plus limit must not exceed 10000",
-            ));
+            return Err(Error::invalid("offset", "plus limit cannot exceed 10000"));
         }
         Ok(())
     }
@@ -289,7 +287,7 @@ impl SocClient {
     ) -> Result<Self> {
         let deployment = deployment.into();
         if deployment.trim().is_empty() {
-            return Err(Error::InvalidInput("deployment name cannot be empty"));
+            return Err(Error::invalid("deployment", "cannot be empty"));
         }
         Ok(Self {
             deployment,
@@ -309,13 +307,11 @@ impl SocClient {
         reason = "one sequential evidence collection; split by evidence source when it next changes"
     )]
     async fn triage_inner(&self, agent: &AgentId, options: &TriageOptions) -> Result<TriageReport> {
-        if options.max_policies == 0
-            || options.max_policies > 100
-            || options.minimum_alert_level > 16
-        {
-            return Err(Error::InvalidInput(
-                "max_policies must be 1 to 100 and alert level 0 to 16",
-            ));
+        if !(1..=100).contains(&options.max_policies) {
+            return Err(Error::invalid("max_policies", "must be 1 to 100"));
+        }
+        if options.minimum_alert_level > 16 {
+            return Err(Error::invalid("minimum_alert_level", "must be 0 to 16"));
         }
         Page {
             offset: 0,
@@ -329,7 +325,7 @@ impl SocClient {
             ))?;
         }
         for (policy_id, page) in &options.checks_pages {
-            crate::types::segment(policy_id)?;
+            crate::types::segment("policy_id", policy_id)?;
             page.validate(false)?;
         }
 

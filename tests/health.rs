@@ -2,7 +2,7 @@ mod common;
 
 use common::{Reply, Server, batch};
 use serde_json::json;
-use wazuh_rs::{AgentId, Error, Query, health::Daemon};
+use wazuh_rs::{AgentId, Error, Query, StatusCode, health::Daemon};
 
 #[tokio::test]
 async fn collection_health_preserves_counters_timestamps_and_unknown_metrics() {
@@ -175,7 +175,10 @@ async fn health_errors_are_not_converted_to_empty_healthy_results() {
     ));
     assert!(matches!(
         health.manager_status().await,
-        Err(Error::Http { status: 403, .. })
+        Err(Error::Http {
+            status: StatusCode::FORBIDDEN,
+            ..
+        })
     ));
     assert!(health.node_status("../manager").await.is_err());
     assert!(health.cluster_health(&["node,other"]).await.is_err());

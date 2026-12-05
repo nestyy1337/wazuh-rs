@@ -105,32 +105,38 @@ impl Transport {
     }
 
     pub(crate) fn new(base: &str, options: ConnectionOptions) -> Result<Self> {
-        let mut base = Url::parse(base).map_err(|_| Error::InvalidInput("invalid base URL"))?;
+        let mut base =
+            Url::parse(base).map_err(|_| Error::invalid("base_url", "is not a valid URL"))?;
         if !base.username().is_empty()
             || base.password().is_some()
             || base.query().is_some()
             || base.fragment().is_some()
         {
-            return Err(Error::InvalidInput(
-                "base URL cannot contain credentials, query or fragment",
+            return Err(Error::invalid(
+                "base_url",
+                "cannot contain credentials, query or fragment",
             ));
         }
         if base.host_str().is_none()
             || !(base.scheme() == "https" || options.allow_http && base.scheme() == "http")
         {
-            return Err(Error::InvalidInput(
-                "HTTPS is required unless HTTP is explicitly enabled",
+            return Err(Error::invalid(
+                "base_url",
+                "must use HTTPS unless HTTP is explicitly allowed",
             ));
         }
-        if options.max_in_flight == 0
-            || options.max_response_bytes == 0
-            || options.timeout.is_zero()
-            || options.connect_timeout.is_zero()
-            || options.read_retries > 5
-        {
-            return Err(Error::InvalidInput(
-                "connection limits must be positive and read retries at most 5",
-            ));
+        for (field, zero) in [
+            ("max_in_flight", options.max_in_flight == 0),
+            ("max_response_bytes", options.max_response_bytes == 0),
+            ("timeout", options.timeout.is_zero()),
+            ("connect_timeout", options.connect_timeout.is_zero()),
+        ] {
+            if zero {
+                return Err(Error::invalid(field, "must be positive"));
+            }
+        }
+        if options.read_retries > 5 {
+            return Err(Error::invalid("read_retries", "must be at most 5"));
         }
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
@@ -149,14 +155,21 @@ impl Transport {
                 builder = builder.no_proxy();
             }
             Proxy::Explicit(secret) => {
-                let proxy = Url::parse(secret.expose_secret())
-                    .map_err(|_| Error::InvalidInput("invalid proxy URL"))?;
+                let proxy = Url::parse(secret.expose_secret()).map_err(|_| {
+                    Error::invalid(
+                        "proxy",
+                        "must be an HTTP or HTTPS URL without query or fragment",
+                    )
+                })?;
                 if !matches!(proxy.scheme(), "http" | "https")
                     || proxy.host_str().is_none()
                     || proxy.query().is_some()
                     || proxy.fragment().is_some()
                 {
-                    return Err(Error::InvalidInput("invalid proxy URL"));
+                    return Err(Error::invalid(
+                        "proxy",
+                        "must be an HTTP or HTTPS URL without query or fragment",
+                    ));
                 }
                 builder = builder
                     .no_proxy()
@@ -167,7 +180,10 @@ impl Transport {
             let certificates =
                 reqwest::Certificate::from_pem_bundle(pem).map_err(Error::transport)?;
             if certificates.is_empty() {
-                return Err(Error::InvalidInput("empty CA certificate bundle"));
+                return Err(Error::invalid(
+                    "root_certificate_pem",
+                    "contains no certificates",
+                ));
             }
             for cert in certificates {
                 builder = builder.add_root_certificate(cert);
@@ -188,10 +204,10 @@ impl Transport {
         {
             let mut segments = url
                 .path_segments_mut()
-                .map_err(|()| Error::InvalidInput("base URL cannot contain path segments"))?;
+                .map_err(|()| Error::invalid("base_url", "cannot be used as a base for paths"))?;
             segments.pop_if_empty();
             for part in path {
-                segment(part)?;
+                segment("path", part)?;
                 segments.push(part);
             }
         }
@@ -253,7 +269,7 @@ impl Transport {
                             .clone()
                             .acquire_owned()
                             .await
-                            .map_err(|_| Error::Protocol("connection pool closed"))
+                            .map_err(|_| Error::protocol("connection pool closed"))
                     },
                     delivery,
                 )
@@ -359,10 +375,10 @@ impl Transport {
 
 pub(crate) fn bearer(value: &str) -> Result<HeaderValue> {
     if value.is_empty() {
-        return Err(Error::InvalidInput("empty bearer token"));
+        return Err(Error::invalid("token", "cannot be empty"));
     }
     let mut value = HeaderValue::from_str(&format!("Bearer {value}"))
-        .map_err(|_| Error::InvalidInput("invalid bearer token"))?;
+        .map_err(|_| Error::invalid("token", "is not a valid header value"))?;
     value.set_sensitive(true);
     Ok(value)
 }
@@ -370,12 +386,15 @@ pub(crate) fn bearer(value: &str) -> Result<HeaderValue> {
 pub(crate) fn basic(username: &str, password: &str) -> Result<HeaderValue> {
     use base64::Engine;
     if username.is_empty() || username.contains(':') {
-        return Err(Error::InvalidInput("invalid basic-auth username"));
+        return Err(Error::invalid(
+            "username",
+            "cannot be empty or contain a colon",
+        ));
     }
     let encoded =
         base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
     let mut value = HeaderValue::from_str(&format!("Basic {encoded}"))
-        .map_err(|_| Error::InvalidInput("invalid basic credentials"))?;
+        .map_err(|_| Error::invalid("password", "is not a valid header value"))?;
     value.set_sensitive(true);
     Ok(value)
 }

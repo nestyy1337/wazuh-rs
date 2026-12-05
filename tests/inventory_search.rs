@@ -4,7 +4,7 @@ use common::{Reply, Server, interval, search};
 use serde_json::{Value, json};
 use std::time::Duration;
 use wazuh_rs::{
-    AgentId, Error, IndexerAuth, IndexerClient,
+    AgentId, Error, IndexerAuth, IndexerClient, StatusCode,
     indexer::{
         Aggregation, AlertQuery, DateHistogramAggregation, InventoryKind, InventoryQuery,
         SearchOptions, SortOrder, TermsAggregation, VulnerabilityQuery,
@@ -203,7 +203,10 @@ async fn invalid_searches_fail_before_io_and_missing_indices_remain_errors() {
         client
             .search_inventory(&InventoryQuery::new(InventoryKind::Packages))
             .await,
-        Err(Error::Http { status: 404, .. })
+        Err(Error::Http {
+            status: StatusCode::NOT_FOUND,
+            ..
+        })
     ));
 }
 

@@ -124,7 +124,10 @@ async fn file_mutations_preserve_item_failures_and_reject_unsafe_targets() {
                 .content(ContentKind::Rules)
                 .put(name, "data", true)
                 .await,
-            Err(Error::InvalidInput(_))
+            Err(Error::InvalidInput {
+                field: "filename",
+                ..
+            })
         ));
     }
     assert!(

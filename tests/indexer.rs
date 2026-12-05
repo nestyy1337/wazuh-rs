@@ -3,7 +3,7 @@ use common::{Reply, Server, interval, search};
 use serde_json::json;
 use std::time::Duration;
 use wazuh_rs::{
-    AgentId, Error,
+    AgentId, Error, StatusCode,
     indexer::{AlertQuery, CveId, Indicator, VulnerabilityQuery},
 };
 
@@ -157,7 +157,10 @@ async fn failed_scroll_advance_is_never_retried_and_can_be_closed() {
     cursor.next_page().await.unwrap();
     assert!(matches!(
         cursor.next_page().await,
-        Err(Error::Http { status: 503, .. })
+        Err(Error::Http {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            ..
+        })
     ));
     assert!(cursor.next_page().await.unwrap().is_none());
     cursor.close().await.unwrap();

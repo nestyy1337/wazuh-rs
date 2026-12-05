@@ -16,7 +16,7 @@ pub struct TaskId(u64);
 impl TaskId {
     pub fn new(value: u64) -> Result<Self> {
         if value == 0 {
-            return Err(Error::InvalidInput("task ID must be positive"));
+            return Err(Error::invalid("task_id", "must be positive"));
         }
         Ok(Self(value))
     }
@@ -103,8 +103,9 @@ impl UpgradeOptions {
                 .iter()
                 .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
         {
-            return Err(Error::InvalidInput(
-                "upgrade version must be a stable major.minor.patch",
+            return Err(Error::invalid(
+                "version",
+                "must be a stable major.minor.patch",
             ));
         }
         Ok(Self {
@@ -128,7 +129,7 @@ impl UpgradeOptions {
     /// rejected. WPK signatures remain subject to manager/agent verification.
     pub fn repository(mut self, url: &str, allow_http: bool) -> Result<Self> {
         let url =
-            url::Url::parse(url).map_err(|_| Error::InvalidInput("invalid WPK repository URL"))?;
+            url::Url::parse(url).map_err(|_| Error::invalid("repository", "is not a valid URL"))?;
         if !matches!(url.scheme(), "https" | "http")
             || (url.scheme() == "http" && !allow_http)
             || url.host_str().is_none()
@@ -137,8 +138,9 @@ impl UpgradeOptions {
             || url.query().is_some()
             || url.fragment().is_some()
         {
-            return Err(Error::InvalidInput(
-                "WPK repository needs HTTPS or explicit HTTP opt-in, without credentials, query or fragment",
+            return Err(Error::invalid(
+                "repository",
+                "needs HTTPS or explicit HTTP opt-in, without credentials, query or fragment",
             ));
         }
         self.use_http = url.scheme() == "http";
@@ -167,8 +169,9 @@ impl CustomWpk {
             || file_path.contains('\\')
             || file_path.chars().any(char::is_control)
         {
-            return Err(Error::InvalidInput(
-                "custom WPK needs an absolute non-traversing .wpk path",
+            return Err(Error::invalid(
+                "file_path",
+                "must be an absolute .wpk path without traversal",
             ));
         }
         Ok(Self {
@@ -177,7 +180,7 @@ impl CustomWpk {
         })
     }
     pub fn installer(mut self, installer: &str) -> Result<Self> {
-        crate::types::segment(installer)?;
+        crate::types::segment("installer", installer)?;
         self.installer = Some(installer.into());
         Ok(self)
     }
@@ -295,7 +298,7 @@ impl Tasks<'_> {
                                 .as_ref()
                                 .is_some_and(|agent| agent != &receipt.agent)
                     }) {
-                        return Err(Error::Protocol(
+                        return Err(Error::protocol(
                             "task lookup returned another task or endpoint",
                         ));
                     }

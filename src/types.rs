@@ -42,8 +42,9 @@ impl AgentId {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         if !(3..=32).contains(&value.len()) || !value.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(Error::InvalidInput(
-                "agent ID must contain 3 to 32 ASCII digits",
+            return Err(Error::invalid(
+                "agent_id",
+                "must contain 3 to 32 ASCII digits",
             ));
         }
         Ok(Self(value))
@@ -53,7 +54,8 @@ impl AgentId {
     }
     pub(crate) fn require_endpoint(&self) -> Result<()> {
         if self.as_str() == "000" {
-            return Err(Error::InvalidInput(
+            return Err(Error::invalid(
+                "agent_id",
                 "manager agent 000 cannot be an endpoint mutation target",
             ));
         }
@@ -102,7 +104,7 @@ impl AgentTargets {
         ids.sort();
         ids.dedup();
         if ids.is_empty() {
-            return Err(Error::InvalidInput("at least one agent is required"));
+            return Err(Error::invalid("agents", "cannot be empty"));
         }
         for id in &ids {
             id.require_endpoint()?;
@@ -175,11 +177,12 @@ impl Query {
     }
     pub(crate) fn params(&self) -> Result<Vec<(String, String)>> {
         if !(1..=5000).contains(&self.limit) {
-            return Err(Error::InvalidInput("page limit must be 1 to 5000"));
+            return Err(Error::invalid("limit", "must be 1 to 5000"));
         }
         if self.filters.contains_key("offset") || self.filters.contains_key("limit") {
-            return Err(Error::InvalidInput(
-                "use offset/limit methods for pagination",
+            return Err(Error::invalid(
+                "filter",
+                "use the offset and limit methods for pagination",
             ));
         }
         let mut params: Vec<_> = self
@@ -239,14 +242,20 @@ impl<T> Batch<T> {
     }
 }
 
-pub(crate) fn segment(value: &str) -> Result<()> {
+/// Serializes a request body built from caller data. Failure means the data
+/// cannot be represented as JSON, such as a map with non-string keys.
+pub(crate) fn to_json(value: &impl Serialize) -> Result<Value> {
+    serde_json::to_value(value).map_err(|_| Error::invalid("body", "cannot be serialized as JSON"))
+}
+
+pub(crate) fn segment(field: &'static str, value: &str) -> Result<()> {
     if value.is_empty()
         || value == "."
         || value == ".."
         || value.contains(['/', '\\', '%', '?', '#'])
         || value.chars().any(char::is_control)
     {
-        return Err(Error::InvalidInput("invalid path segment"));
+        return Err(Error::invalid(field, "is not a valid path segment"));
     }
     Ok(())
 }

@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 use wazuh_rs::{
-    AgentId, AgentTargets, Error, ManagerAuth, ManagerClient, Method, Query,
+    AgentId, AgentTargets, Error, ManagerAuth, ManagerClient, Method, Query, StatusCode,
     agents::GroupAssignment,
     poll::{WaitOptions, WaitOutcome},
     response::ResponseCommand,
@@ -132,7 +132,10 @@ async fn api_errors_and_auth_errors_are_not_successful_empty_results() {
     let server = Server::start(|_| Reply::json(401, json!({"error":6002}))).await;
     assert!(matches!(
         server.manager().agents().list(&Query::new()).await,
-        Err(Error::Http { status: 401, .. })
+        Err(Error::Http {
+            status: StatusCode::UNAUTHORIZED,
+            ..
+        })
     ));
     assert_eq!(server.requests().len(), 1);
 }
@@ -254,7 +257,10 @@ async fn pagination_refuses_no_progress() {
     let server = Server::start(|_| Reply::json(200, batch(json!([]), 10))).await;
     let pages = server.manager().agents().pages(Query::new());
     pin_mut!(pages);
-    assert!(matches!(pages.next().await, Some(Err(Error::Protocol(_)))));
+    assert!(matches!(
+        pages.next().await,
+        Some(Err(Error::Protocol { .. }))
+    ));
     assert!(pages.next().await.is_none());
 }
 
@@ -268,7 +274,10 @@ async fn mutations_are_not_replayed_on_503_or_timeout() {
             .response()
             .dispatch(&targets, &ResponseCommand::new("firewall-drop").unwrap())
             .await,
-        Err(Error::Http { status: 503, .. })
+        Err(Error::Http {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            ..
+        })
     ));
     assert_eq!(server.requests().len(), 1);
 
@@ -316,7 +325,10 @@ async fn redirects_never_forward_credentials() {
     let server = Server::start(move |_| Reply::json(302, json!({})).header("location", &url)).await;
     assert!(matches!(
         server.manager().agents().list(&Query::new()).await,
-        Err(Error::Http { status: 302, .. })
+        Err(Error::Http {
+            status: StatusCode::FOUND,
+            ..
+        })
     ));
     assert!(destination.requests().is_empty());
 }
@@ -358,7 +370,7 @@ async fn prefix_paths_are_preserved_and_unsafe_segments_rejected() {
     for path in ["..", "%2e%2e", "//elsewhere", "a/b", "a\\b"] {
         assert!(matches!(
             client.raw_json(Method::GET, &[path], &[], None).await,
-            Err(Error::InvalidInput(_))
+            Err(Error::InvalidInput { field: "path", .. })
         ));
     }
     assert_eq!(server.requests().len(), 1);

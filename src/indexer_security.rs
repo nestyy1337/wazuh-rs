@@ -1,6 +1,9 @@
 //! Native `OpenSearch` Security administration, independent of manager RBAC.
 
-use crate::{Error, IndexerClient, Method, Result, SecretString, types::segment};
+use crate::{
+    Error, IndexerClient, Method, Result, SecretString,
+    types::{segment, to_json},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt};
@@ -50,7 +53,7 @@ pub struct UserDefinition {
 impl UserDefinition {
     pub fn new(password: SecretString) -> Result<Self> {
         if password.expose_secret().is_empty() {
-            return Err(Error::InvalidInput("password cannot be empty"));
+            return Err(Error::invalid("password", "cannot be empty"));
         }
         Ok(Self {
             password,
@@ -157,7 +160,8 @@ pub struct RoleEdit {
 impl Role {
     pub fn edit(&self) -> Result<RoleEdit> {
         Ok(RoleEdit {
-            name: self.name.clone().ok_or(Error::InvalidInput(
+            name: self.name.clone().ok_or(Error::invalid(
+                "role",
                 "fetch the named role before editing it",
             ))?,
             definition: self.definition.clone(),
@@ -188,7 +192,8 @@ pub struct RoleMappingEdit {
 impl RoleMapping {
     pub fn edit(&self) -> Result<RoleMappingEdit> {
         Ok(RoleMappingEdit {
-            name: self.name.clone().ok_or(Error::InvalidInput(
+            name: self.name.clone().ok_or(Error::invalid(
+                "role_mapping",
                 "fetch the named role mapping before editing it",
             ))?,
             definition: self.definition.clone(),
@@ -260,13 +265,13 @@ impl IndexerSecurity<'_> {
             .await?;
         users
             .remove(name)
-            .ok_or(Error::Protocol("requested indexer user is missing"))
+            .ok_or(Error::protocol("requested indexer user is missing"))
     }
 
     pub async fn put_user(&self, name: &str, user: &UserDefinition) -> Result<Mutation> {
         name_valid(name)?;
-        strings(&user.backend_roles)?;
-        strings(&user.opendistro_security_roles)?;
+        strings("backend_roles", &user.backend_roles)?;
+        strings("opendistro_security_roles", &user.opendistro_security_roles)?;
         let mut body = json!({"password":user.password.expose_secret(), "backend_roles":user.backend_roles, "opendistro_security_roles":user.opendistro_security_roles, "attributes":user.attributes});
         if let Some(description) = &user.description {
             body["description"] = json!(description);
@@ -314,14 +319,14 @@ impl IndexerSecurity<'_> {
             .await?;
         let mut role = roles
             .remove(name)
-            .ok_or(Error::Protocol("requested indexer role is missing"))?;
+            .ok_or(Error::protocol("requested indexer role is missing"))?;
         role.name = Some(name.into());
         Ok(role)
     }
 
     pub async fn put_role(&self, name: &str, role: &RoleDefinition) -> Result<Mutation> {
         name_valid(name)?;
-        strings(&role.cluster_permissions)?;
+        strings("cluster_permissions", &role.cluster_permissions)?;
         for permission in &role.index_permissions {
             reserved_fields(
                 &permission.extra,
@@ -333,25 +338,25 @@ impl IndexerSecurity<'_> {
                     "masked_fields",
                 ],
             )?;
-            nonempty(&permission.index_patterns)?;
-            nonempty(&permission.allowed_actions)?;
-            strings(&permission.fls)?;
-            strings(&permission.masked_fields)?;
+            nonempty("index_patterns", &permission.index_patterns)?;
+            nonempty("allowed_actions", &permission.allowed_actions)?;
+            strings("fls", &permission.fls)?;
+            strings("masked_fields", &permission.masked_fields)?;
             if !permission.dls.is_empty()
-                && !serde_json::from_str::<Value>(&permission.dls)?.is_object()
+                && !serde_json::from_str::<Value>(&permission.dls).is_ok_and(|dls| dls.is_object())
             {
-                return Err(Error::InvalidInput("document filter must be a JSON object"));
+                return Err(Error::invalid("dls", "must be a JSON object"));
             }
         }
         for permission in &role.tenant_permissions {
             reserved_fields(&permission.extra, &["tenant_patterns", "allowed_actions"])?;
-            nonempty(&permission.tenant_patterns)?;
-            nonempty(&permission.allowed_actions)?;
+            nonempty("tenant_patterns", &permission.tenant_patterns)?;
+            nonempty("allowed_actions", &permission.allowed_actions)?;
         }
         self.read(
             Method::PUT,
             &["_plugins", "_security", "api", "roles", name],
-            Some(&serde_json::to_value(role)?),
+            Some(&to_json(role)?),
         )
         .await
     }
@@ -395,7 +400,7 @@ impl IndexerSecurity<'_> {
             .await?;
         let mut mapping = mappings
             .remove(name)
-            .ok_or(Error::Protocol("requested indexer role mapping is missing"))?;
+            .ok_or(Error::protocol("requested indexer role mapping is missing"))?;
         mapping.name = Some(name.into());
         Ok(mapping)
     }
@@ -406,14 +411,14 @@ impl IndexerSecurity<'_> {
         mapping: &RoleMappingDefinition,
     ) -> Result<Mutation> {
         name_valid(name)?;
-        strings(&mapping.backend_roles)?;
-        strings(&mapping.and_backend_roles)?;
-        strings(&mapping.hosts)?;
-        strings(&mapping.users)?;
+        strings("backend_roles", &mapping.backend_roles)?;
+        strings("and_backend_roles", &mapping.and_backend_roles)?;
+        strings("hosts", &mapping.hosts)?;
+        strings("users", &mapping.users)?;
         self.read(
             Method::PUT,
             &["_plugins", "_security", "api", "rolesmapping", name],
-            Some(&serde_json::to_value(mapping)?),
+            Some(&to_json(mapping)?),
         )
         .await
     }
@@ -448,36 +453,41 @@ impl IndexerSecurity<'_> {
 
 fn reserved_fields(extra: &BTreeMap<String, Value>, fields: &[&str]) -> Result<()> {
     if extra.keys().any(|name| fields.contains(&name.as_str())) {
-        return Err(Error::InvalidInput(
-            "extension fields repeat a modeled permission field",
+        return Err(Error::invalid(
+            "extra",
+            "repeats a modeled permission field",
         ));
     }
     Ok(())
 }
 
 fn name_valid(name: &str) -> Result<()> {
-    segment(name)?;
+    segment("name", name)?;
     if name.contains('*') || name.chars().any(char::is_control) {
-        return Err(Error::InvalidInput("invalid indexer security name"));
-    }
-    Ok(())
-}
-
-fn strings(values: &[String]) -> Result<()> {
-    if values
-        .iter()
-        .any(|value| value.is_empty() || value.chars().any(char::is_control))
-    {
-        return Err(Error::InvalidInput(
-            "security values must be nonempty and contain no controls",
+        return Err(Error::invalid(
+            "name",
+            "cannot contain wildcards or control characters",
         ));
     }
     Ok(())
 }
 
-fn nonempty(values: &[String]) -> Result<()> {
-    if values.is_empty() {
-        return Err(Error::InvalidInput("permission needs patterns and actions"));
+fn strings(field: &'static str, values: &[String]) -> Result<()> {
+    if values
+        .iter()
+        .any(|value| value.is_empty() || value.chars().any(char::is_control))
+    {
+        return Err(Error::invalid(
+            field,
+            "must be nonempty without control characters",
+        ));
     }
-    strings(values)
+    Ok(())
+}
+
+fn nonempty(field: &'static str, values: &[String]) -> Result<()> {
+    if values.is_empty() {
+        return Err(Error::invalid(field, "cannot be empty"));
+    }
+    strings(field, values)
 }

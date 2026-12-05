@@ -134,7 +134,7 @@ impl Configuration<'_> {
                         )
                         .await?;
                     if batch.affected_items.iter().any(|item| item.id != *agent) {
-                        return Err(Error::Protocol("synchronization returned another endpoint"));
+                        return Err(Error::protocol("synchronization returned another endpoint"));
                     }
                     if batch.is_success()
                         && batch.total_affected_items == 0
@@ -204,7 +204,7 @@ impl Configuration<'_> {
     }
 
     pub async fn group(&self, group: &str) -> Result<String> {
-        segment(group)?;
+        segment("group", group)?;
         self.0
             .raw(
                 Method::GET,
@@ -220,7 +220,7 @@ impl Configuration<'_> {
     /// Replaces the complete shared agent.conf. Concurrent writers can overwrite
     /// each other. Verify synchronization and active settings separately.
     pub async fn replace_group(&self, group: &str, xml: &str) -> Result<Value> {
-        segment(group)?;
+        segment("group", group)?;
         require_content(xml)?;
         self.0
             .acknowledged_body(
@@ -245,12 +245,10 @@ impl Configuration<'_> {
         expected: &Value,
         options: WaitOptions,
     ) -> Result<WaitOutcome<Value>> {
-        segment(component)?;
-        segment(configuration)?;
+        segment("component", component)?;
+        segment("configuration", configuration)?;
         if !expected.is_object() {
-            return Err(Error::InvalidInput(
-                "expected active configuration must be an object",
-            ));
+            return Err(Error::invalid("expected", "must be a JSON object"));
         }
         poll::poll(
             options,
@@ -279,9 +277,9 @@ impl Configuration<'_> {
 
 fn nodes_query(nodes: &[&str]) -> Result<Vec<(String, String)>> {
     for node in nodes {
-        segment(node)?;
+        segment("node", node)?;
         if node.contains(',') {
-            return Err(Error::InvalidInput("node name cannot contain a comma"));
+            return Err(Error::invalid("node", "cannot contain a comma"));
         }
     }
     Ok(if nodes.is_empty() {
@@ -293,7 +291,7 @@ fn nodes_query(nodes: &[&str]) -> Result<Vec<(String, String)>> {
 
 fn require_content(content: &str) -> Result<()> {
     if content.trim().is_empty() {
-        return Err(Error::InvalidInput("configuration cannot be empty"));
+        return Err(Error::invalid("configuration", "cannot be empty"));
     }
     Ok(())
 }

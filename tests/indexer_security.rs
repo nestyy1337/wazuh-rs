@@ -3,7 +3,7 @@ mod common;
 use common::{Reply, Server};
 use serde_json::json;
 use wazuh_rs::{
-    Error, SecretString,
+    Error, SecretString, StatusCode,
     indexer_security::{IndexPermission, RoleDefinition, RoleMappingDefinition, UserDefinition},
 };
 
@@ -156,11 +156,14 @@ async fn validation_and_permission_failures_do_not_become_empty_results() {
     let security = client.security();
     assert!(matches!(
         security.users().await,
-        Err(Error::Http { status: 403, .. })
+        Err(Error::Http {
+            status: StatusCode::FORBIDDEN,
+            ..
+        })
     ));
     assert!(matches!(
         security.role("../admin").await,
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidInput { field: "name", .. })
     ));
     assert!(
         security

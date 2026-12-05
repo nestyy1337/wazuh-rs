@@ -36,6 +36,6 @@ pub use error::{Error, Result};
 pub use http::{HttpResponse, RequestBody, RequestOptions, ResponseEvent};
 pub use indexer::{IndexerAuth, IndexerClient};
 pub use manager::{ManagerAuth, ManagerClient};
-pub use reqwest::Method;
+pub use reqwest::{Method, StatusCode, header::HeaderMap};
 pub use transport::ConnectionOptions;
 pub use types::{AgentId, AgentRef, AgentTargets, Batch, Query, SecretString};

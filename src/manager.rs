@@ -490,9 +490,9 @@ impl ManagerClient {
                 let count = batch.affected_items.len();
                 let more = batch.is_success() && batch.has_more(query.offset);
                 if more && count == 0 {
-                    Err(Error::Protocol("pagination made no progress"))?;
+                    Err(Error::protocol("pagination made no progress"))?;
                 }
-                query.offset = query.offset.checked_add(count).ok_or(Error::Protocol("pagination offset overflow"))?;
+                query.offset = query.offset.checked_add(count).ok_or(Error::protocol("pagination offset overflow"))?;
                 pages += 1;
                 yield batch;
                 if !more {
