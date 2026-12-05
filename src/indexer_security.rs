@@ -14,6 +14,8 @@ pub struct User {
     #[serde(default)]
     pub attributes: BTreeMap<String, String>,
     #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
     pub reserved: bool,
     #[serde(default)]
     pub hidden: bool,
@@ -42,6 +44,7 @@ pub struct UserDefinition {
     pub backend_roles: Vec<String>,
     pub opendistro_security_roles: Vec<String>,
     pub attributes: BTreeMap<String, String>,
+    pub description: Option<String>,
 }
 
 impl UserDefinition {
@@ -54,6 +57,7 @@ impl UserDefinition {
             backend_roles: Vec::new(),
             opendistro_security_roles: Vec::new(),
             attributes: BTreeMap::new(),
+            description: None,
         })
     }
 }
@@ -263,7 +267,10 @@ impl IndexerSecurity<'_> {
         name_valid(name)?;
         strings(&user.backend_roles)?;
         strings(&user.opendistro_security_roles)?;
-        let body = json!({"password":user.password.expose_secret(), "backend_roles":user.backend_roles, "opendistro_security_roles":user.opendistro_security_roles, "attributes":user.attributes});
+        let mut body = json!({"password":user.password.expose_secret(), "backend_roles":user.backend_roles, "opendistro_security_roles":user.opendistro_security_roles, "attributes":user.attributes});
+        if let Some(description) = &user.description {
+            body["description"] = json!(description);
+        }
         self.read(
             Method::PUT,
             &["_plugins", "_security", "api", "internalusers", name],

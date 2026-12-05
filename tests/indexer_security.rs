@@ -63,7 +63,7 @@ async fn native_security_routes_separate_reads_from_full_replacements() {
         let resource = request.path.split('/').nth(4).unwrap();
         if request.method == "PUT" {
             let expected = match resource {
-                "internalusers" => json!({"password":"PASSWORD_SENTINEL", "backend_roles":[], "opendistro_security_roles":[], "attributes":{}}),
+                "internalusers" => json!({"password":"PASSWORD_SENTINEL", "backend_roles":[], "opendistro_security_roles":[], "attributes":{}, "description":"reader"}),
                 "roles" => json!({"cluster_permissions":[], "index_permissions":[{"index_patterns":["wazuh-alerts-*"],"allowed_actions":["read"],"fls":[],"masked_fields":[]}],"tenant_permissions":[]}),
                 "rolesmapping" => json!({"backend_roles":[],"and_backend_roles":[],"hosts":[],"users":["reader"]}),
                 _ => panic!("unexpected PUT"),
@@ -77,7 +77,7 @@ async fn native_security_routes_separate_reads_from_full_replacements() {
         assert_eq!(request.method,"GET");
         Reply::json(200, match resource {
             "account" => json!({"user_name":"reader","roles":["read-alerts"],"backend_roles":[],"is_internal_user":true}),
-            "internalusers" => json!({"reader":{"backend_roles":[],"reserved":false,"static":false,"hash":"HASH_SENTINEL","attributes":{"secret":"ATTRIBUTE_SENTINEL"}}}),
+            "internalusers" => json!({"reader":{"description":"reader","backend_roles":[],"reserved":false,"static":false,"hash":"HASH_SENTINEL","attributes":{"secret":"ATTRIBUTE_SENTINEL"}}}),
             "roles" => json!({"read-alerts":{"index_permissions":[{"index_patterns":["wazuh-alerts-*"],"allowed_actions":["read"]}],"reserved":false,"description":"retained"}}),
             "rolesmapping" => json!({"read-alerts":{"users":["reader"],"reserved":false,"extra":true}}),
             _ => panic!("unexpected GET"),
@@ -89,8 +89,10 @@ async fn native_security_routes_separate_reads_from_full_replacements() {
     assert_eq!(security.users().await.unwrap().len(), 1);
     let user = security.user("reader").await.unwrap();
     assert_eq!(user.extra["hash"], "HASH_SENTINEL");
+    assert_eq!(user.description.as_deref(), Some("reader"));
     assert!(!format!("{user:?}").contains("SENTINEL"));
-    let definition = UserDefinition::new(SecretString::new("PASSWORD_SENTINEL")).unwrap();
+    let mut definition = UserDefinition::new(SecretString::new("PASSWORD_SENTINEL")).unwrap();
+    definition.description = Some("reader".into());
     assert!(!format!("{definition:?}").contains("PASSWORD_SENTINEL"));
     assert_eq!(
         security
