@@ -10,8 +10,8 @@ use wazuh_rs::{
 #[tokio::test]
 async fn retrieved_roles_and_mappings_keep_their_names_and_editable_settings() {
     let server = Server::start(|request| {
-        let role = json!({"cluster_permissions":["cluster_composite_ops_ro"],"index_permissions":[{"index_patterns":["wazuh-alerts-*"],"allowed_actions":["read"],"dls":"{\"term\":{\"agent.id\":\"001\"}}","fls":["agent.*"],"masked_fields":["data.secret"],"future":{"keep":true}}],"tenant_permissions":[]});
-        let mapping = json!({"backend_roles":["soc"],"and_backend_roles":[],"hosts":["127.0.0.1"],"users":["reader"]});
+        let role = json!({"description":"alert readers","cluster_permissions":["cluster_composite_ops_ro"],"index_permissions":[{"index_patterns":["wazuh-alerts-*"],"allowed_actions":["read"],"dls":"{\"term\":{\"agent.id\":\"001\"}}","fls":["agent.*"],"masked_fields":["data.secret"],"future":{"keep":true}}],"tenant_permissions":[]});
+        let mapping = json!({"description":"soc analysts","backend_roles":["soc"],"and_backend_roles":[],"hosts":["127.0.0.1"],"users":["reader"]});
         let is_role = request.path.contains("/roles/") || request.path.ends_with("/roles");
         let mut definition = if is_role { role } else { mapping };
         if request.method == "PUT" {
@@ -26,7 +26,6 @@ async fn retrieved_roles_and_mappings_keep_their_names_and_editable_settings() {
         } else {
             definition["reserved"] = json!(false);
             definition["hidden"] = json!(false);
-            definition["description"] = json!("response metadata");
             Reply::json(200, json!({"bound-name":definition}))
         }
     }).await;
@@ -104,7 +103,7 @@ async fn native_security_routes_separate_reads_from_full_replacements() {
     security.delete_user("reader").await.unwrap();
     assert_eq!(security.roles().await.unwrap().len(), 1);
     let role = security.role("read-alerts").await.unwrap();
-    assert_eq!(role.extra["description"], "retained");
+    assert_eq!(role.definition.description.as_deref(), Some("retained"));
     assert_eq!(
         role.definition.index_permissions[0].allowed_actions,
         ["read"]

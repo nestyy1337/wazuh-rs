@@ -94,6 +94,8 @@ pub struct RoleDefinition {
     pub index_permissions: Vec<IndexPermission>,
     #[serde(default)]
     pub tenant_permissions: Vec<TenantPermission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -122,6 +124,8 @@ pub struct RoleMappingDefinition {
     pub hosts: Vec<String>,
     #[serde(default)]
     pub users: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -138,8 +142,8 @@ pub struct RoleMapping {
     pub extra: BTreeMap<String, Value>,
 }
 
-/// Modeled writable settings bound to an indexer role's returned map key.
-/// Top-level response metadata is excluded. PUT has no atomic concurrency check.
+/// Writable settings bound to an indexer role's returned map key. Read-only
+/// flags such as `reserved` are excluded. PUT has no atomic concurrency check.
 #[derive(Clone)]
 pub struct RoleEdit {
     name: String,
