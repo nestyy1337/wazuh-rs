@@ -98,6 +98,33 @@ impl Page {
     }
 }
 
+/// One hunt search, before its hits are grouped by endpoint.
+struct Found {
+    evidence: Vec<Evidence>,
+    total_hits: usize,
+    complete: bool,
+    truncated: bool,
+    query: Value,
+    aggregations: BTreeMap<String, Value>,
+}
+
+impl Found {
+    fn new<T>(
+        response: SearchResponse<T>,
+        evidence: impl FnMut(SearchHit<T>) -> Evidence,
+        query: Value,
+    ) -> Self {
+        Self {
+            total_hits: response.hits.total.value(),
+            complete: response.is_complete(),
+            truncated: response.is_truncated(),
+            evidence: response.hits.hits.into_iter().map(evidence).collect(),
+            query,
+            aggregations: response.aggregations,
+        }
+    }
+}
+
 async fn batch_section<T>(
     future: impl Future<Output = Result<Batch<T>>>,
     page: Option<Page>,
@@ -191,6 +218,55 @@ impl TriageOptions {
         self.checks_pages
             .insert(policy_id.into(), Page { offset, limit });
         self
+    }
+
+    /// The indexer queries for alerts, file changes and vulnerabilities.
+    fn searches(&self, agent: &AgentId) -> (AlertQuery, AlertQuery, VulnerabilityQuery) {
+        let alerts = self.page(TriageSection::Alerts);
+        let changes = self.page(TriageSection::FileChanges);
+        let vulnerabilities = self.page(TriageSection::Vulnerabilities);
+        (
+            AlertQuery::new(self.time.clone())
+                .agent(agent)
+                .minimum_level(self.minimum_alert_level)
+                .page_size(alerts.limit)
+                .options(SearchOptions::new().from(alerts.offset)),
+            AlertQuery::new(self.time.clone())
+                .agent(agent)
+                .filter(json!({"exists": {"field": "syscheck.path"}}))
+                .page_size(changes.limit)
+                .options(SearchOptions::new().from(changes.offset)),
+            VulnerabilityQuery::new()
+                .agent(agent)
+                .page_size(vulnerabilities.limit)
+                .priority_order()
+                .options(SearchOptions::new().from(vulnerabilities.offset)),
+        )
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !(1..=100).contains(&self.max_policies) {
+            return Err(Error::invalid("max_policies", "must be 1 to 100"));
+        }
+        if self.minimum_alert_level > 16 {
+            return Err(Error::invalid("minimum_alert_level", "must be 0 to 16"));
+        }
+        Page {
+            offset: 0,
+            limit: self.page_size,
+        }
+        .validate(false)?;
+        for (section, page) in &self.pages {
+            page.validate(matches!(
+                section,
+                TriageSection::Alerts | TriageSection::FileChanges | TriageSection::Vulnerabilities
+            ))?;
+        }
+        for (policy_id, page) in &self.checks_pages {
+            crate::types::segment("policy_id", policy_id)?;
+            page.validate(false)?;
+        }
+        Ok(())
     }
 
     fn page(&self, section: TriageSection) -> Page {
@@ -308,33 +384,8 @@ impl SocClient {
         Box::pin(self.triage_inner(agent, options)).await
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one sequential evidence collection; split by evidence source when it next changes"
-    )]
     async fn triage_inner(&self, agent: &AgentId, options: &TriageOptions) -> Result<TriageReport> {
-        if !(1..=100).contains(&options.max_policies) {
-            return Err(Error::invalid("max_policies", "must be 1 to 100"));
-        }
-        if options.minimum_alert_level > 16 {
-            return Err(Error::invalid("minimum_alert_level", "must be 0 to 16"));
-        }
-        Page {
-            offset: 0,
-            limit: options.page_size,
-        }
-        .validate(false)?;
-        for (section, page) in &options.pages {
-            page.validate(matches!(
-                section,
-                TriageSection::Alerts | TriageSection::FileChanges | TriageSection::Vulnerabilities
-            ))?;
-        }
-        for (policy_id, page) in &options.checks_pages {
-            crate::types::segment("policy_id", policy_id)?;
-            page.validate(false)?;
-        }
-
+        options.validate()?;
         let packages_page = options.page(TriageSection::Packages);
         let processes_page = options.page(TriageSection::Processes);
         let ports_page = options.page(TriageSection::Ports);
@@ -356,21 +407,7 @@ impl SocClient {
         let agents = self.manager.agents();
         let sca = self.manager.sca();
         let fim = self.manager.fim();
-        let alerts_query = AlertQuery::new(options.time.clone())
-            .agent(agent)
-            .minimum_level(options.minimum_alert_level)
-            .page_size(alerts_page.limit)
-            .options(SearchOptions::new().from(alerts_page.offset));
-        let changes_query = AlertQuery::new(options.time.clone())
-            .agent(agent)
-            .filter(json!({"exists": {"field": "syscheck.path"}}))
-            .page_size(changes_page.limit)
-            .options(SearchOptions::new().from(changes_page.offset));
-        let vulnerabilities_query = VulnerabilityQuery::new()
-            .agent(agent)
-            .page_size(vulnerabilities_page.limit)
-            .priority_order()
-            .options(SearchOptions::new().from(vulnerabilities_page.offset));
+        let (alerts_query, changes_query, vulnerabilities_query) = options.searches(agent);
         let (
             identity,
             os,
@@ -412,46 +449,7 @@ impl SocClient {
                 vulnerabilities_page
             )
         );
-        let failed_checks = match &policies {
-            Section::Available { data, limited, .. } => {
-                let limited = *limited || data.affected_items.len() > options.max_policies;
-                let policy_ids: Vec<_> = data
-                    .affected_items
-                    .iter()
-                    .take(options.max_policies)
-                    .map(|policy| policy.policy_id.clone())
-                    .collect();
-                let mut checks: Vec<_> = stream::iter(policy_ids)
-                    .map(|policy_id| {
-                        let sca = &sca;
-                        let page = options.checks_page(&policy_id);
-                        let checks_query = page.query().filter("result", "failed");
-                        async move {
-                            let checks = batch_section(
-                                sca.checks(agent, &policy_id, &checks_query),
-                                Some(page),
-                            )
-                            .await;
-                            PolicyChecks { policy_id, checks }
-                        }
-                    })
-                    .buffer_unordered(4)
-                    .collect()
-                    .await;
-                checks.sort_by(|a, b| a.policy_id.cmp(&b.policy_id));
-                let limited = limited
-                    || checks
-                        .iter()
-                        .any(|c| !matches!(c.checks, Section::Available { limited: false, .. }));
-                Section::Available {
-                    retrieved_at: Timestamp::now(),
-                    limited,
-                    pagination: None,
-                    data: checks,
-                }
-            }
-            Section::Unavailable { source, .. } => Section::unavailable(source.clone()),
-        };
+        let failed_checks = self.failed_checks(agent, &policies, options).await;
         Ok(TriageReport {
             agent: AgentRef {
                 deployment: self.deployment.clone(),
@@ -475,90 +473,88 @@ impl SocClient {
         })
     }
 
+    /// Failed checks for the first `max_policies` policies, four at a time.
+    async fn failed_checks(
+        &self,
+        agent: &AgentId,
+        policies: &Section<Batch<Policy>>,
+        options: &TriageOptions,
+    ) -> Section<Vec<PolicyChecks>> {
+        let (data, limited) = match policies {
+            Section::Available { data, limited, .. } => (data, *limited),
+            Section::Unavailable { source, .. } => return Section::unavailable(source.clone()),
+        };
+        let limited = limited || data.affected_items.len() > options.max_policies;
+        let policy_ids: Vec<_> = data
+            .affected_items
+            .iter()
+            .take(options.max_policies)
+            .map(|policy| policy.policy_id.clone())
+            .collect();
+        let sca = self.manager.sca();
+        let mut checks: Vec<_> = stream::iter(policy_ids)
+            .map(|policy_id| {
+                let sca = &sca;
+                let page = options.checks_page(&policy_id);
+                let checks_query = page.query().filter("result", "failed");
+                async move {
+                    let checks =
+                        batch_section(sca.checks(agent, &policy_id, &checks_query), Some(page))
+                            .await;
+                    PolicyChecks { policy_id, checks }
+                }
+            })
+            .buffer_unordered(4)
+            .collect()
+            .await;
+        checks.sort_by(|a, b| a.policy_id.cmp(&b.policy_id));
+        let limited = limited
+            || checks
+                .iter()
+                .any(|c| !matches!(c.checks, Section::Available { limited: false, .. }));
+        Section::Available {
+            retrieved_at: Timestamp::now(),
+            limited,
+            pagination: None,
+            data: checks,
+        }
+    }
+
     /// A bounded first page grouped by endpoint. Use indexer scroll methods to
     /// exhaust large result sets. Missing agent identities remain unattributed.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one query, grouping and attribution pass"
-    )]
     pub async fn hunt(&self, query: &HuntQuery, page_size: usize) -> Result<HuntReport> {
-        let (evidence, total_hits, complete, truncated, description, aggregations) = match query {
+        let found = match query {
             HuntQuery::Indicator { indicator, time } => {
-                let query = AlertQuery::new(time.clone())
+                let search = AlertQuery::new(time.clone())
                     .indicator(indicator)
                     .page_size(page_size);
-                let response = self.indexer.search_alerts(&query).await?;
-                let meta = (
-                    response.hits.total.value(),
-                    response.is_complete(),
-                    response.is_truncated(),
-                );
-                (
-                    response
-                        .hits
-                        .hits
-                        .into_iter()
-                        .map(Evidence::Alert)
-                        .collect::<Vec<_>>(),
-                    meta.0,
-                    meta.1,
-                    meta.2,
+                Found::new(
+                    self.indexer.search_alerts(&search).await?,
+                    Evidence::Alert,
                     json!({"indicator": format!("{indicator:?}"), "time": time}),
-                    response.aggregations,
                 )
             }
             HuntQuery::Cve(cve) => {
-                let response = self
-                    .indexer
-                    .search_vulnerabilities(
-                        &VulnerabilityQuery::new().cve(cve).page_size(page_size),
-                    )
-                    .await?;
-                let meta = (
-                    response.hits.total.value(),
-                    response.is_complete(),
-                    response.is_truncated(),
-                );
-                (
-                    response
-                        .hits
-                        .hits
-                        .into_iter()
-                        .map(Evidence::Vulnerability)
-                        .collect::<Vec<_>>(),
-                    meta.0,
-                    meta.1,
-                    meta.2,
+                let search = VulnerabilityQuery::new().cve(cve).page_size(page_size);
+                Found::new(
+                    self.indexer.search_vulnerabilities(&search).await?,
+                    Evidence::Vulnerability,
                     json!({"cve": cve}),
-                    response.aggregations,
                 )
             }
             HuntQuery::Inventory(query) => {
-                let query = query.clone().page_size(page_size);
-                let response = self.indexer.search_inventory(&query).await?;
-                let meta = (
-                    response.hits.total.value(),
-                    response.is_complete(),
-                    response.is_truncated(),
-                );
-                (
-                    response
-                        .hits
-                        .hits
-                        .into_iter()
-                        .map(|hit| Evidence::Inventory(Box::new(hit)))
-                        .collect::<Vec<_>>(),
-                    meta.0,
-                    meta.1,
-                    meta.2,
-                    json!({"inventory":query.kind(), "search":query.body()?}),
-                    response.aggregations,
+                let search = query.clone().page_size(page_size);
+                let description = json!({"inventory": search.kind(), "search": search.body()?});
+                Found::new(
+                    self.indexer.search_inventory(&search).await?,
+                    |hit| Evidence::Inventory(Box::new(hit)),
+                    description,
                 )
             }
         };
         let mut endpoints: BTreeMap<AgentId, Vec<Evidence>> = BTreeMap::new();
         let mut unattributed = Vec::new();
-        for item in evidence {
+        for item in found.evidence {
             let agent = match &item {
                 Evidence::Alert(hit) => &hit.source.agent,
                 Evidence::Vulnerability(hit) => &hit.source.agent,
@@ -572,22 +568,19 @@ impl SocClient {
         Ok(HuntReport {
             deployment: self.deployment.clone(),
             retrieved_at: Timestamp::now(),
-            query: description,
-            total_hits,
-            complete,
-            truncated,
+            query: found.query,
+            total_hits: found.total_hits,
+            complete: found.complete,
+            truncated: found.truncated,
             endpoints: endpoints
                 .into_iter()
                 .map(|(agent_id, evidence)| EndpointEvidence {
-                    agent: AgentRef {
-                        deployment: self.deployment.clone(),
-                        agent_id,
-                    },
+                    agent: AgentRef::new(self.deployment.clone(), agent_id),
                     evidence,
                 })
                 .collect(),
             unattributed,
-            aggregations,
+            aggregations: found.aggregations,
         })
     }
 

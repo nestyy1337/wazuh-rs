@@ -234,8 +234,7 @@ impl Transport {
     /// Only callers that know an operation is replay-safe may enable retries.
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "single retry loop around one HTTP attempt"
+        reason = "the request parts and the per-client authentication and options"
     )]
     pub(crate) async fn send(
         &self,
@@ -275,25 +274,7 @@ impl Transport {
                 )
                 .await?;
 
-            let mut request = self
-                .client
-                .request(method.clone(), url.clone())
-                .headers(request_options.headers.clone())
-                .header(AUTHORIZATION, auth.clone());
-            if let Some(timeout) = request_options.request_timeout {
-                request = request.timeout(timeout);
-            }
-            if let Some(body) = body {
-                request = match body {
-                    RequestBody::Json(value) => request.json(value),
-                    RequestBody::Bytes {
-                        bytes,
-                        content_type,
-                    } => request
-                        .header(CONTENT_TYPE, content_type)
-                        .body(bytes.to_vec()),
-                };
-            }
+            let request = self.request(&method, &url, body, auth, request_options);
             #[cfg(feature = "tracing")]
             let started = std::time::Instant::now();
             let request_id = next_id();
@@ -311,16 +292,7 @@ impl Transport {
                     if attempt < retries && (source.is_connect() || source.is_timeout()) =>
                 {
                     drop(permit);
-                    operation
-                        .run(
-                            async {
-                                tokio::time::sleep(Duration::from_millis(100 * (1 << attempt)))
-                                    .await;
-                                Ok(())
-                            },
-                            Delivery::Unknown,
-                        )
-                        .await?;
+                    backoff(operation, Duration::from_millis(100 * (1 << attempt))).await?;
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -349,15 +321,7 @@ impl Transport {
             {
                 drop(response);
                 drop(permit);
-                operation
-                    .run(
-                        async {
-                            tokio::time::sleep(delay).await;
-                            Ok(())
-                        },
-                        Delivery::Unknown,
-                    )
-                    .await?;
+                backoff(operation, delay).await?;
                 continue;
             }
             return Ok(HttpResponse {
@@ -371,6 +335,47 @@ impl Transport {
         }
         unreachable!("the final attempt always returns")
     }
+
+    fn request(
+        &self,
+        method: &Method,
+        url: &Url,
+        body: Option<RequestBody<'_>>,
+        auth: &HeaderValue,
+        options: &RequestOptions,
+    ) -> reqwest::RequestBuilder {
+        let mut request = self
+            .client
+            .request(method.clone(), url.clone())
+            .headers(options.headers.clone())
+            .header(AUTHORIZATION, auth.clone());
+        if let Some(timeout) = options.request_timeout {
+            request = request.timeout(timeout);
+        }
+        match body {
+            Some(RequestBody::Json(value)) => request.json(value),
+            Some(RequestBody::Bytes {
+                bytes,
+                content_type,
+            }) => request
+                .header(CONTENT_TYPE, content_type)
+                .body(bytes.to_vec()),
+            None => request,
+        }
+    }
+}
+
+/// Waits before a retry, within the operation deadline.
+async fn backoff(operation: Operation, delay: Duration) -> Result<()> {
+    operation
+        .run(
+            async {
+                tokio::time::sleep(delay).await;
+                Ok(())
+            },
+            Delivery::Unknown,
+        )
+        .await
 }
 
 pub(crate) fn bearer(value: &str) -> Result<HeaderValue> {
@@ -619,7 +624,13 @@ mod tests {
                 let path: Vec<&str> = template
                     .split('/')
                     .filter(|part| !part.is_empty())
-                    .map(|part| if part.starts_with('{') { "sample" } else { part })
+                    .map(|part| {
+                        if part.starts_with('{') {
+                            "sample"
+                        } else {
+                            part
+                        }
+                    })
                     .collect();
                 let name = operation_name(&path);
                 if name != template {
