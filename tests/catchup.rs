@@ -371,24 +371,12 @@ impl Fixture {
             security
                 .put_role(
                     role,
-                    &RoleDefinition {
-                        index_permissions: vec![IndexPermission {
-                            index_patterns: vec!["wazuh-alerts-*".into()],
-                            allowed_actions: vec!["read".into()],
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    },
+                    &RoleDefinition::default()
+                        .index_permission(IndexPermission::new(["wazuh-alerts-*"], ["read"])),
                 )
                 .await?;
             security
-                .put_role_mapping(
-                    role,
-                    &RoleMappingDefinition {
-                        users: vec![user.into()],
-                        ..Default::default()
-                    },
-                )
+                .put_role_mapping(role, &RoleMappingDefinition::default().user(user))
                 .await?;
             if security.user(user).await?.reserved
                 || security

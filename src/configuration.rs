@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Validation {
     pub name: String,
     pub status: String,
@@ -18,6 +19,7 @@ pub struct Validation {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct Synchronization {
     pub id: AgentId,
     pub synced: bool,
@@ -29,6 +31,7 @@ pub struct Synchronization {
 pub struct Configuration<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct ReloadReceipt {
     pub name: String,
     pub msg: String,
@@ -37,6 +40,7 @@ pub struct ReloadReceipt {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct RulesetSynchronization {
     pub name: String,
     pub synced: bool,

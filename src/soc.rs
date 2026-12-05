@@ -153,6 +153,7 @@ pub enum TriageSection {
 
 #[derive(Debug, Clone)]
 #[must_use]
+#[non_exhaustive]
 pub struct TriageOptions {
     pub time: TimeRange,
     pub page_size: usize,
@@ -208,12 +209,14 @@ impl TriageOptions {
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct PolicyChecks {
     pub policy_id: String,
     pub checks: Section<Batch<Check>>,
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct TriageReport {
     pub agent: AgentRef,
     pub time: TimeRange,
@@ -254,12 +257,14 @@ pub enum Evidence {
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct EndpointEvidence {
     pub agent: AgentRef,
     pub evidence: Vec<Evidence>,
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct HuntReport {
     pub deployment: String,
     pub retrieved_at: Timestamp,
@@ -273,6 +278,7 @@ pub struct HuntReport {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct SocClient {
     deployment: String,
     pub manager: ManagerClient,

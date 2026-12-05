@@ -86,9 +86,19 @@ impl std::str::FromStr for AgentId {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AgentRef {
     pub deployment: String,
     pub agent_id: AgentId,
+}
+
+impl AgentRef {
+    pub fn new(deployment: impl Into<String>, agent_id: AgentId) -> Self {
+        Self {
+            deployment: deployment.into(),
+            agent_id,
+        }
+    }
 }
 
 /// Explicit mutation targets. An empty list can never mean the entire fleet.
@@ -197,6 +207,7 @@ impl Query {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ItemFailure {
     #[serde(default)]
     pub id: Vec<Value>,
@@ -206,6 +217,7 @@ pub struct ItemFailure {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ApiFailure {
     pub code: u64,
     pub message: String,
@@ -230,6 +242,7 @@ pub struct Acknowledgement {
 /// Includes item failures even when the HTTP status was 200.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
+#[non_exhaustive]
 pub struct Batch<T> {
     pub affected_items: Vec<T>,
     pub total_affected_items: usize,

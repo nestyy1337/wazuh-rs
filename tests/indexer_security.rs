@@ -113,14 +113,8 @@ async fn native_security_routes_separate_reads_from_full_replacements() {
     security
         .put_role(
             "read-alerts",
-            &RoleDefinition {
-                index_permissions: vec![IndexPermission {
-                    index_patterns: vec!["wazuh-alerts-*".into()],
-                    allowed_actions: vec!["read".into()],
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
+            &RoleDefinition::default()
+                .index_permission(IndexPermission::new(["wazuh-alerts-*"], ["read"])),
         )
         .await
         .unwrap();
@@ -138,10 +132,7 @@ async fn native_security_routes_separate_reads_from_full_replacements() {
     security
         .put_role_mapping(
             "read-alerts",
-            &RoleMappingDefinition {
-                users: vec!["reader".into()],
-                ..Default::default()
-            },
+            &RoleMappingDefinition::default().user("reader"),
         )
         .await
         .unwrap();
@@ -169,10 +160,7 @@ async fn validation_and_permission_failures_do_not_become_empty_results() {
         security
             .put_role(
                 "reader",
-                &RoleDefinition {
-                    index_permissions: vec![IndexPermission::default()],
-                    ..Default::default()
-                }
+                &RoleDefinition::default().index_permission(IndexPermission::default())
             )
             .await
             .is_err()
@@ -181,15 +169,8 @@ async fn validation_and_permission_failures_do_not_become_empty_results() {
         security
             .put_role(
                 "reader",
-                &RoleDefinition {
-                    index_permissions: vec![IndexPermission {
-                        index_patterns: vec!["*".into()],
-                        allowed_actions: vec!["read".into()],
-                        dls: "[]".into(),
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }
+                &RoleDefinition::default()
+                    .index_permission(IndexPermission::new(["*"], ["read"]).dls("[]"))
             )
             .await
             .is_err()

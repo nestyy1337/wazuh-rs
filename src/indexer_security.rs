@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt};
 
 #[derive(Clone, Deserialize)]
+#[non_exhaustive]
 pub struct User {
     #[serde(default)]
     pub backend_roles: Vec<String>,
@@ -42,6 +43,7 @@ impl fmt::Debug for User {
 /// PUT replaces a user's writable configuration. Read metadata and hashes are
 /// deliberately excluded from this request type.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct UserDefinition {
     password: SecretString,
     pub backend_roles: Vec<String>,
@@ -72,6 +74,8 @@ impl fmt::Debug for UserDefinition {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+#[must_use]
 pub struct IndexPermission {
     pub index_patterns: Vec<String>,
     pub allowed_actions: Vec<String>,
@@ -85,7 +89,40 @@ pub struct IndexPermission {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl IndexPermission {
+    /// Grants `allowed_actions` on indices matching `index_patterns`, without
+    /// document- or field-level restrictions.
+    pub fn new(
+        index_patterns: impl IntoIterator<Item = impl Into<String>>,
+        allowed_actions: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        Self {
+            index_patterns: index_patterns.into_iter().map(Into::into).collect(),
+            allowed_actions: allowed_actions.into_iter().map(Into::into).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// A document-level security query, as JSON text.
+    pub fn dls(mut self, query: impl Into<String>) -> Self {
+        self.dls = query.into();
+        self
+    }
+
+    pub fn fls(mut self, fields: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.fls = fields.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn masked_fields(mut self, fields: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.masked_fields = fields.into_iter().map(Into::into).collect();
+        self
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+#[must_use]
 pub struct TenantPermission {
     pub tenant_patterns: Vec<String>,
     pub allowed_actions: Vec<String>,
@@ -93,7 +130,22 @@ pub struct TenantPermission {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl TenantPermission {
+    pub fn new(
+        tenant_patterns: impl IntoIterator<Item = impl Into<String>>,
+        allowed_actions: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        Self {
+            tenant_patterns: tenant_patterns.into_iter().map(Into::into).collect(),
+            allowed_actions: allowed_actions.into_iter().map(Into::into).collect(),
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+#[must_use]
 pub struct RoleDefinition {
     #[serde(default)]
     pub cluster_permissions: Vec<String>,
@@ -105,7 +157,30 @@ pub struct RoleDefinition {
     pub description: Option<String>,
 }
 
+impl RoleDefinition {
+    pub fn cluster_permission(mut self, permission: impl Into<String>) -> Self {
+        self.cluster_permissions.push(permission.into());
+        self
+    }
+
+    pub fn index_permission(mut self, permission: IndexPermission) -> Self {
+        self.index_permissions.push(permission);
+        self
+    }
+
+    pub fn tenant_permission(mut self, permission: TenantPermission) -> Self {
+        self.tenant_permissions.push(permission);
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct Role {
     #[serde(skip)]
     name: Option<String>,
@@ -122,6 +197,8 @@ pub struct Role {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+#[must_use]
 pub struct RoleMappingDefinition {
     #[serde(default)]
     pub backend_roles: Vec<String>,
@@ -135,7 +212,35 @@ pub struct RoleMappingDefinition {
     pub description: Option<String>,
 }
 
+impl RoleMappingDefinition {
+    pub fn backend_role(mut self, role: impl Into<String>) -> Self {
+        self.backend_roles.push(role.into());
+        self
+    }
+
+    pub fn and_backend_role(mut self, role: impl Into<String>) -> Self {
+        self.and_backend_roles.push(role.into());
+        self
+    }
+
+    pub fn host(mut self, host: impl Into<String>) -> Self {
+        self.hosts.push(host.into());
+        self
+    }
+
+    pub fn user(mut self, user: impl Into<String>) -> Self {
+        self.users.push(user.into());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct RoleMapping {
     #[serde(skip)]
     name: Option<String>,
@@ -152,6 +257,7 @@ pub struct RoleMapping {
 /// Writable settings bound to an indexer role's returned map key. Read-only
 /// flags such as `reserved` are excluded. PUT has no atomic concurrency check.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct RoleEdit {
     name: String,
     pub definition: RoleDefinition,
@@ -184,6 +290,7 @@ impl fmt::Debug for RoleEdit {
 }
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct RoleMappingEdit {
     name: String,
     pub definition: RoleMappingDefinition,
@@ -216,6 +323,7 @@ impl fmt::Debug for RoleMappingEdit {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct Account {
     pub user_name: String,
     #[serde(default)]
@@ -227,6 +335,7 @@ pub struct Account {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct Mutation {
     pub status: String,
     pub message: String,

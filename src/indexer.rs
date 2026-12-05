@@ -420,6 +420,7 @@ pub(crate) fn search_body(filters: &[Value], size: usize) -> Result<Value> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EventAgent {
     #[serde(default)]
     pub id: Option<AgentId>,
@@ -432,6 +433,7 @@ pub struct EventAgent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Alert {
     #[serde(default)]
     pub timestamp: Option<String>,
@@ -450,6 +452,7 @@ pub struct Alert {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Vulnerability {
     #[serde(default)]
     pub agent: Option<EventAgent>,
@@ -462,6 +465,7 @@ pub struct Vulnerability {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AffectedPackage {
     #[serde(default)]
     pub name: Option<String>,
@@ -474,6 +478,7 @@ pub struct AffectedPackage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct VulnerabilityDetails {
     #[serde(default)]
     pub id: Option<String>,
@@ -492,6 +497,7 @@ pub struct VulnerabilityDetails {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SearchHit<T> {
     #[serde(rename = "_index")]
     pub index: String,
@@ -526,12 +532,14 @@ impl TotalHits {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Hits<T> {
     pub total: TotalHits,
     pub hits: Vec<SearchHit<T>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Shards {
     pub failed: usize,
     #[serde(flatten)]
@@ -539,6 +547,7 @@ pub struct Shards {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SearchResponse<T> {
     pub hits: Hits<T>,
     pub timed_out: bool,

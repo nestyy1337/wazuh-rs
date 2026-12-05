@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Agent {
     pub id: AgentId,
     #[serde(default)]
@@ -37,6 +38,7 @@ pub struct Agent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct OperatingSystem {
     #[serde(default)]
     pub name: Option<String>,
@@ -51,6 +53,7 @@ pub struct OperatingSystem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Group {
     pub name: String,
     #[serde(default)]
@@ -84,6 +87,7 @@ pub struct ConfigurationSync {
 }
 
 #[derive(Debug, Deserialize)]
+#[non_exhaustive]
 pub struct Registration {
     pub id: AgentId,
     pub key: SecretString,

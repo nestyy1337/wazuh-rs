@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FileRecord {
     pub file: String,
     #[serde(default)]
@@ -36,6 +37,7 @@ pub struct FileRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LastScan {
     #[serde(default)]
     pub start: Option<String>,

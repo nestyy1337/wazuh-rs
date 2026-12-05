@@ -34,6 +34,7 @@ impl From<SecurityId> for u64 {
 }
 
 #[derive(Clone, Deserialize)]
+#[non_exhaustive]
 pub struct User {
     pub id: SecurityId,
     pub username: String,
@@ -56,6 +57,7 @@ impl fmt::Debug for User {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct Role {
     pub id: SecurityId,
     pub name: String,
@@ -70,6 +72,7 @@ pub struct Role {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct Policy {
     pub id: SecurityId,
     pub name: String,
@@ -82,6 +85,7 @@ pub struct Policy {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct MappingRule {
     pub id: SecurityId,
     pub name: String,
@@ -261,6 +265,7 @@ impl PolicyDefinition {
 pub struct Security<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct CurrentUser {
     pub id: SecurityId,
     pub username: String,
@@ -271,6 +276,7 @@ pub struct CurrentUser {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct EffectiveRole {
     pub id: SecurityId,
     pub name: String,
@@ -281,6 +287,7 @@ pub struct EffectiveRole {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct EffectivePolicies {
     pub rbac_mode: String,
     #[serde(flatten)]
@@ -288,6 +295,7 @@ pub struct EffectivePolicies {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct ActionDescription {
     pub description: String,
     pub resources: Vec<String>,
@@ -298,6 +306,7 @@ pub struct ActionDescription {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct ResourceDescription {
     pub description: String,
     #[serde(flatten)]

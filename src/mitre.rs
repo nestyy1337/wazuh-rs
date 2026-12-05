@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct Entry {
     pub id: String,
     #[serde(default)]

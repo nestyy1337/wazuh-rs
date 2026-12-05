@@ -6,6 +6,7 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 #[derive(Debug, Clone, Copy)]
 #[must_use]
+#[non_exhaustive]
 pub struct WaitOptions {
     pub timeout: Duration,
     pub interval: Duration,

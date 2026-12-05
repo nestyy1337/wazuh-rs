@@ -187,6 +187,7 @@ impl SearchOptions {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TermsBucket {
     pub key: Value,
     pub doc_count: u64,
@@ -197,6 +198,7 @@ pub struct TermsBucket {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TermsAggregation {
     pub buckets: Vec<TermsBucket>,
     #[serde(default)]
@@ -221,6 +223,7 @@ impl TermsAggregation {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DateHistogramBucket {
     /// Unix epoch milliseconds.
     pub key: i64,
@@ -232,6 +235,7 @@ pub struct DateHistogramBucket {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DateHistogramAggregation {
     pub buckets: Vec<DateHistogramBucket>,
     #[serde(flatten)]

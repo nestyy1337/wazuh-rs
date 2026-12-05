@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Rule {
     pub id: NumericId,
     #[serde(default)]
@@ -23,6 +24,7 @@ pub struct Rule {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Decoder {
     pub name: String,
     #[serde(default)]
@@ -34,6 +36,7 @@ pub struct Decoder {
 }
 
 #[derive(Deserialize)]
+#[non_exhaustive]
 pub struct LogtestResult {
     #[serde(default)]
     pub token: Option<SecretString>,
@@ -67,6 +70,7 @@ impl LogtestResult {
 }
 
 #[derive(Clone, Deserialize)]
+#[non_exhaustive]
 pub struct LogtestOutput {
     #[serde(default)]
     pub rule: Option<LogtestRule>,
@@ -77,6 +81,7 @@ pub struct LogtestOutput {
 }
 
 #[derive(Clone, Deserialize)]
+#[non_exhaustive]
 pub struct LogtestRule {
     pub id: NumericId,
     #[serde(default)]
@@ -92,6 +97,7 @@ pub struct LogtestRule {
 }
 
 #[derive(Clone, Deserialize)]
+#[non_exhaustive]
 pub struct LogtestDecoder {
     #[serde(default)]
     pub name: Option<String>,
@@ -140,6 +146,7 @@ impl std::fmt::Debug for LogtestDecoder {
 pub struct Detection<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Clone, Deserialize)]
+#[non_exhaustive]
 pub struct ClosedSession {
     pub codemsg: u64,
     #[serde(default)]

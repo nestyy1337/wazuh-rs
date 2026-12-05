@@ -71,6 +71,7 @@ pub struct RequestOptions {
 /// Headers for one HTTP attempt, including successful named typed calls.
 /// Authentication and retries emit their own events with the same operation ID.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct ResponseEvent {
     pub operation_id: u64,
     pub request_id: u64,

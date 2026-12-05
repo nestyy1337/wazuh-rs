@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Scan {
     #[serde(default)]
     pub id: Option<Value>,
@@ -116,6 +117,7 @@ inventory_model!(Hardware {
 inventory_model!(Hotfix { hotfix: String });
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceDetails {
     #[serde(default)]
     pub id: Option<String>,
@@ -138,6 +140,7 @@ pub struct ServiceDetails {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceProcess {
     #[serde(default)]
     pub pid: Option<NumericId>,
@@ -156,6 +159,7 @@ pub struct ServiceProcess {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct UserAccount {
     #[serde(default)]
     pub id: Option<NumericId>,
@@ -180,6 +184,7 @@ pub struct UserAccount {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SocketAddress {
     #[serde(default)]
     pub ip: Option<String>,

@@ -50,6 +50,7 @@ observation!(AgentDaemonStats { id: crate::inventory::NumericId, uptime: String,
 
 /// Daemon names and states are open strings to retain future upstream values.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DaemonStatus {
     #[serde(flatten)]
     pub daemons: BTreeMap<String, String>,
@@ -63,6 +64,7 @@ observation!(LogEntry {
 });
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClusterStatus {
     pub enabled: String,
     pub running: String,
@@ -71,6 +73,7 @@ pub struct ClusterStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClusterNode {
     #[serde(default)]
     pub name: Option<String>,

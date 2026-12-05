@@ -104,6 +104,7 @@ impl ManagerBuilder {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ManagerInfo {
     pub api_version: String,
     #[serde(default)]

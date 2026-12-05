@@ -38,6 +38,7 @@ impl From<TaskId> for u64 {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct UpgradeTask {
     #[serde(deserialize_with = "deserialize_agent")]
     pub agent: AgentId,
@@ -47,6 +48,7 @@ pub struct UpgradeTask {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct Task {
     pub task_id: TaskId,
     #[serde(

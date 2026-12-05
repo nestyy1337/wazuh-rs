@@ -28,6 +28,7 @@ impl ContentKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ContentFile {
     #[serde(alias = "filename")]
     pub file: String,

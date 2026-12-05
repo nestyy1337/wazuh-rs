@@ -58,6 +58,7 @@ impl ResponseCommand {
 
 /// The manager's dispatch result. This does not certify endpoint execution.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DispatchReceipt {
     pub command: String,
     pub requested_agents: Vec<AgentId>,

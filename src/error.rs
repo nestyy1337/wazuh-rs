@@ -31,6 +31,7 @@ impl fmt::Debug for ResponseMetadata {
 }
 
 /// Ordinary diagnostics expose position and category, never response values.
+#[non_exhaustive]
 pub struct DecodeError {
     source: serde_json::Error,
     pub response: Option<Box<ResponseMetadata>>,
