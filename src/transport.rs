@@ -599,3 +599,34 @@ fn operation_name(path: &[&str]) -> &'static str {
         _ => "raw",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::operation_name;
+
+    /// Every typed route in the contract manifests must name itself in
+    /// traces and response events rather than falling back to "raw".
+    #[test]
+    fn typed_routes_have_operation_names() {
+        let mut mismatches = Vec::new();
+        for manifest in [
+            include_str!("../ci/contracts.json"),
+            include_str!("../ci/indexer-security-contracts.json"),
+        ] {
+            let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+            for route in manifest["typed"].as_object().unwrap().keys() {
+                let template = route.split_once(' ').unwrap().1;
+                let path: Vec<&str> = template
+                    .split('/')
+                    .filter(|part| !part.is_empty())
+                    .map(|part| if part.starts_with('{') { "sample" } else { part })
+                    .collect();
+                let name = operation_name(&path);
+                if name != template {
+                    mismatches.push(format!("{route} -> {name}"));
+                }
+            }
+        }
+        assert!(mismatches.is_empty(), "{mismatches:#?}");
+    }
+}
