@@ -214,7 +214,7 @@ impl ManagerClient {
         if let Some(token) = cached.as_ref() {
             let fresh = token
                 .expires_at
-                .is_none_or(|exp| exp > chrono::Utc::now().timestamp() + 30);
+                .is_none_or(|exp| exp > jiff::Timestamp::now().as_second() + 30);
             if fresh && rejected != Some(token.generation) {
                 return Ok((token.header.clone(), token.generation));
             }

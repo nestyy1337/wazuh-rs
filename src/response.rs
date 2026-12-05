@@ -54,7 +54,7 @@ impl ResponseCommand {
 pub struct DispatchReceipt {
     pub command: String,
     pub requested_agents: Vec<AgentId>,
-    pub requested_at: chrono::DateTime<chrono::Utc>,
+    pub requested_at: jiff::Timestamp,
     pub dispatch: Batch<AgentId>,
 }
 
@@ -68,7 +68,7 @@ impl ActiveResponse<'_> {
     ) -> Result<DispatchReceipt> {
         let query = targets.query()?;
         let body = serde_json::to_value(command)?;
-        let requested_at = chrono::Utc::now();
+        let requested_at = jiff::Timestamp::now();
         let dispatch = self
             .0
             .batch(Method::PUT, &["active-response"], &query, Some(&body))

@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use std::env;
 use wazuh_rs::{
     ConnectionOptions, IndexerAuth, IndexerClient, ManagerAuth, ManagerClient, indexer::TimeRange,
@@ -67,6 +67,6 @@ pub(crate) async fn client() -> Result<SocClient> {
 
 #[allow(dead_code)]
 pub(crate) fn last_day() -> Result<TimeRange> {
-    let end = Utc::now();
-    Ok(TimeRange::new(end - Duration::hours(24), end)?)
+    let end = Timestamp::now();
+    Ok(TimeRange::new(end - SignedDuration::from_hours(24), end)?)
 }

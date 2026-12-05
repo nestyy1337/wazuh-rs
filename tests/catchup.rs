@@ -1,6 +1,6 @@
 #![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
 
-use chrono::Utc;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::{env, path::PathBuf};
 use tokio::time::{Duration, sleep};
@@ -406,8 +406,8 @@ impl Fixture {
             }
             let alerts = restricted
                 .search_alerts(&AlertQuery::new(TimeRange::new(
-                    Utc::now() - chrono::Duration::hours(1),
-                    Utc::now(),
+                    Timestamp::now() - SignedDuration::from_hours(1),
+                    Timestamp::now(),
                 )?))
                 .await?;
             if !alerts.is_complete() || alerts.hits.hits.is_empty() {
@@ -434,8 +434,8 @@ impl Fixture {
                 Ok(matches!(
                     restricted
                         .search_alerts(&AlertQuery::new(TimeRange::new(
-                            Utc::now() - chrono::Duration::hours(1),
-                            Utc::now()
+                            Timestamp::now() - SignedDuration::from_hours(1),
+                            Timestamp::now()
                         )?))
                         .await,
                     Err(Error::Http { status: 403, .. })
@@ -839,10 +839,10 @@ impl Fixture {
                 return Err("logtest session close failed".into());
             }
         }
-        let start = Utc::now();
+        let start = Timestamp::now();
         tokio::fs::write(self.files.join("catchup.log"), "wazuh-rs-catchup blocked\n").await?;
         eventually(async || {
-            let query = AlertQuery::new(TimeRange::new(start, Utc::now())?)
+            let query = AlertQuery::new(TimeRange::new(start, Timestamp::now())?)
                 .agent(&self.agent)
                 .rule("110010");
             match self.indexer.search_alerts(&query).await {

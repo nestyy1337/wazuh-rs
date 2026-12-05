@@ -155,6 +155,6 @@ impl Fim<'_> {
 
 fn scan_time(
     value: Option<&str>,
-) -> Option<std::result::Result<chrono::DateTime<chrono::FixedOffset>, chrono::ParseError>> {
-    value.map(chrono::DateTime::parse_from_rfc3339)
+) -> Option<std::result::Result<jiff::Timestamp, jiff::Error>> {
+    value.map(str::parse)
 }

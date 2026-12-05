@@ -21,10 +21,10 @@ tracing = ["dep:tracing"]
 [dependencies]
 async-stream = "0.3.6"
 base64 = "0.22"
-chrono = { version = "0.4.20", default-features = false, features = ["clock", "serde"] }
 futures-core = "0.3.31"
 futures-util = "0.3.31"
 httpdate = "1"
+jiff = { version = "1.0", default-features = false, features = ["std", "serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "stream"] }
 serde = { version = "1.0.103", features = ["derive"] }
 serde_json = "1.0.37"

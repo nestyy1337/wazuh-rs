@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, env, future::Future, path::PathBuf, time::Instant};
 
-use chrono::{Duration as ChronoDuration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use futures_util::{StreamExt, pin_mut};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -32,7 +32,7 @@ struct Case {
 #[derive(Serialize)]
 struct Report {
     environment: Value,
-    started_at: chrono::DateTime<Utc>,
+    started_at: Timestamp,
     completed: bool,
     cases: Vec<Case>,
     #[serde(skip)]
@@ -257,7 +257,7 @@ async fn image_compatibility() -> Result<()> {
         .ok_or("missing capability declaration")?;
     let mut report = Report {
         environment,
-        started_at: Utc::now(),
+        started_at: Timestamp::now(),
         completed: false,
         cases: Vec::new(),
         path: env::var("WAZUH_MATRIX_REPORT")?.into(),
@@ -695,8 +695,8 @@ async fn image_compatibility() -> Result<()> {
     });
 
     let time = TimeRange::new(
-        Utc::now() - ChronoDuration::hours(1),
-        Utc::now() + ChronoDuration::minutes(1),
+        Timestamp::now() - SignedDuration::from_hours(1),
+        Timestamp::now() + SignedDuration::from_mins(1),
     )?;
     case!("indexer.seeded_alert_queries_and_scroll", {
         indexer
@@ -713,7 +713,7 @@ async fn image_compatibility() -> Result<()> {
             .await?;
         for id in ["one", "two", "three"] {
             indexer.raw_json(Method::PUT, &["wazuh-rs-fixture-alerts", "_doc", id], &[("refresh".into(), "true".into())],
-                Some(&json!({"timestamp":Utc::now(),"agent":{"id":agent},"rule":{"id":"110001","level":10},"data":{"srcip":"192.0.2.10"},"fixture":{"id":id}}))).await?;
+                Some(&json!({"timestamp":Timestamp::now(),"agent":{"id":agent},"rule":{"id":"110001","level":10},"data":{"srcip":"192.0.2.10"},"fixture":{"id":id}}))).await?;
         }
         let alert_query = AlertQuery::new(time.clone())
             .agent(&agent)

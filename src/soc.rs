@@ -14,7 +14,7 @@ use crate::{
     sca::{Check, Policy},
     search::SearchOptions,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -25,7 +25,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub enum Section<T> {
     #[non_exhaustive]
     Available {
-        retrieved_at: DateTime<Utc>,
+        retrieved_at: Timestamp,
         limited: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         pagination: Option<Pagination>,
@@ -33,7 +33,7 @@ pub enum Section<T> {
     },
     #[non_exhaustive]
     Unavailable {
-        retrieved_at: DateTime<Utc>,
+        retrieved_at: Timestamp,
         error: String,
         diagnostics: ErrorDiagnostics,
         #[serde(skip)]
@@ -45,7 +45,7 @@ impl<T> Section<T> {
     fn unavailable(error: impl Into<Arc<Error>>) -> Self {
         let source = error.into();
         Self::Unavailable {
-            retrieved_at: Utc::now(),
+            retrieved_at: Timestamp::now(),
             error: source.to_string(),
             diagnostics: source.diagnostics(),
             source,
@@ -109,7 +109,7 @@ async fn batch_section<T>(
             let offset = page.map_or(0, |page| page.offset);
             let has_more = data.has_more(offset);
             Section::Available {
-                retrieved_at: Utc::now(),
+                retrieved_at: Timestamp::now(),
                 limited: offset > 0 || has_more || !data.is_success(),
                 pagination: page.map(|page| page.pagination(has_more)),
                 data,
@@ -127,7 +127,7 @@ async fn search_section<T>(
         Ok(data) => {
             let has_more = data.has_more(page.offset);
             Section::Available {
-                retrieved_at: Utc::now(),
+                retrieved_at: Timestamp::now(),
                 limited: page.offset > 0 || has_more || !data.is_complete(),
                 pagination: Some(page.pagination(has_more)),
                 data,
@@ -264,7 +264,7 @@ pub struct EndpointEvidence {
 #[derive(Debug, Serialize)]
 pub struct HuntReport {
     pub deployment: String,
-    pub retrieved_at: DateTime<Utc>,
+    pub retrieved_at: Timestamp,
     pub query: Value,
     pub total_hits: usize,
     pub complete: bool,
@@ -442,7 +442,7 @@ impl SocClient {
                         .iter()
                         .any(|c| !matches!(c.checks, Section::Available { limited: false, .. }));
                 Section::Available {
-                    retrieved_at: Utc::now(),
+                    retrieved_at: Timestamp::now(),
                     limited,
                     pagination: None,
                     data: checks,
@@ -569,7 +569,7 @@ impl SocClient {
         }
         Ok(HuntReport {
             deployment: self.deployment.clone(),
-            retrieved_at: Utc::now(),
+            retrieved_at: Timestamp::now(),
             query: description,
             total_hits,
             complete,
@@ -594,7 +594,7 @@ impl SocClient {
     pub async fn response_evidence(
         &self,
         receipt: &DispatchReceipt,
-        until: DateTime<Utc>,
+        until: Timestamp,
         evidence_filter: Value,
     ) -> Result<SearchResponse<Alert>> {
         let query = AlertQuery::new(TimeRange::new(receipt.requested_at, until)?)

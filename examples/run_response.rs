@@ -29,7 +29,7 @@ async fn main() -> common::Result<()> {
     for _ in 0..6 {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let evidence = client
-            .response_evidence(&receipt, chrono::Utc::now(), filter.clone())
+            .response_evidence(&receipt, jiff::Timestamp::now(), filter.clone())
             .await?;
         if !evidence.hits.hits.is_empty() || !evidence.is_complete() {
             println!("{}", serde_json::to_string_pretty(&evidence)?);

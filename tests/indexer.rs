@@ -22,6 +22,9 @@ async fn typed_queries_use_indexer_auth_and_preserve_evidence_fields() {
         } else {
             assert_eq!(request.body["query"]["bool"]["filter"][0],json!({"term":{"agent.id":"001"}}));
             assert_eq!(request.body["track_total_hits"],true);
+            assert!(request.body["query"]["bool"]["filter"].as_array().unwrap().contains(
+                &json!({"range":{"timestamp":{"gte":"2026-09-25T00:00:00Z","lte":"2026-09-26T00:00:00Z"}}})
+            ));
             assert_eq!(request.body["size"],20);
             assert!(request.body.to_string().contains("syscheck.sha256_after"));
             Reply::json(200,search(json!([{"_id":"a1","_index":"wazuh-alerts-4.x-test","_source":{

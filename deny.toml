@@ -3,9 +3,6 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono is in the public API; replace it before the first release" },
-]
 
 [licenses]
 allow = [

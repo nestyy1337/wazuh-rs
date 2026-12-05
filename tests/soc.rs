@@ -485,7 +485,7 @@ async fn response_workflow_keeps_dispatch_and_candidate_evidence_separate() {
     let evidence = client
         .response_evidence(
             &receipt,
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
             json!({"term":{"rule.groups":"active_response"}}),
         )
         .await

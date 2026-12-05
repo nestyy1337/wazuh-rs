@@ -11,7 +11,7 @@ use crate::{
     transport::{JsonResponse, Transport, basic, bearer},
     types::segment,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use reqwest::{Method, header::HeaderValue};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -123,21 +123,21 @@ impl IndexerBuilder {
 /// A fixed interval, so paginated investigations do not move with `now`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimeRange {
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    start: Timestamp,
+    end: Timestamp,
 }
 
 impl TimeRange {
-    pub fn new(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Self> {
+    pub fn new(start: Timestamp, end: Timestamp) -> Result<Self> {
         if start > end {
             return Err(Error::InvalidInput("time range starts after it ends"));
         }
         Ok(Self { start, end })
     }
-    pub fn start(&self) -> DateTime<Utc> {
+    pub fn start(&self) -> Timestamp {
         self.start
     }
-    pub fn end(&self) -> DateTime<Utc> {
+    pub fn end(&self) -> Timestamp {
         self.end
     }
     fn filter(&self) -> Result<Value> {
@@ -145,7 +145,7 @@ impl TimeRange {
             return Err(Error::InvalidInput("time range starts after it ends"));
         }
         Ok(
-            json!({"range": {"timestamp": {"gte": self.start.to_rfc3339(), "lte": self.end.to_rfc3339()}}}),
+            json!({"range": {"timestamp": {"gte": self.start.to_string(), "lte": self.end.to_string()}}}),
         )
     }
 }

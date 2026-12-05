@@ -21,7 +21,7 @@ async fn main() -> common::Result<()> {
         };
     }
     let report = json!({
-        "retrieved_at": chrono::Utc::now(),
+        "retrieved_at": jiff::Timestamp::now(),
         "agent": agent,
         "endpoint": observation!(health.agent_stats(&agent).await),
         "logcollector": observation!(health.logcollector_stats(&agent).await),
