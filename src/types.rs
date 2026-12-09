@@ -19,6 +19,18 @@ impl SecretString {
     }
 }
 
+impl From<String> for SecretString {
+    fn from(value: String) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<&str> for SecretString {
+    fn from(value: &str) -> Self {
+        Self::new(value)
+    }
+}
+
 impl fmt::Debug for SecretString {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[REDACTED]")
@@ -377,6 +389,20 @@ mod tests {
             "[  5715]"
         );
         assert_eq!(format!("[{:<6}]", NumericId::Number(5715)), "[5715  ]");
+    }
+
+    #[test]
+    fn auth_accepts_held_secrets_and_plain_strings() {
+        let secret = SecretString::new("from-a-vault");
+        let manager = crate::ManagerAuth::credentials("wazuh-wui", secret.clone());
+        let indexer = crate::IndexerAuth::basic("admin", secret);
+        assert!(
+            matches!(manager, crate::ManagerAuth::Credentials { password, .. } if password.expose_secret() == "from-a-vault")
+        );
+        assert!(
+            matches!(indexer, crate::IndexerAuth::Basic { password, .. } if password.expose_secret() == "from-a-vault")
+        );
+        let _ = crate::ManagerAuth::bearer(String::from("token"));
     }
 
     #[test]

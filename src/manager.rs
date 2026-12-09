@@ -27,14 +27,14 @@ pub enum ManagerAuth {
 }
 
 impl ManagerAuth {
-    pub fn credentials(username: impl Into<String>, password: impl Into<String>) -> Self {
+    pub fn credentials(username: impl Into<String>, password: impl Into<SecretString>) -> Self {
         Self::Credentials {
             username: username.into(),
-            password: SecretString::new(password),
+            password: password.into(),
         }
     }
-    pub fn bearer(token: impl Into<String>) -> Self {
-        Self::Bearer(SecretString::new(token))
+    pub fn bearer(token: impl Into<SecretString>) -> Self {
+        Self::Bearer(token.into())
     }
 }
 

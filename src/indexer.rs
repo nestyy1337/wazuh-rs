@@ -28,14 +28,14 @@ pub enum IndexerAuth {
 }
 
 impl IndexerAuth {
-    pub fn basic(username: impl Into<String>, password: impl Into<String>) -> Self {
+    pub fn basic(username: impl Into<String>, password: impl Into<SecretString>) -> Self {
         Self::Basic {
             username: username.into(),
-            password: SecretString::new(password),
+            password: password.into(),
         }
     }
-    pub fn bearer(token: impl Into<String>) -> Self {
-        Self::Bearer(SecretString::new(token))
+    pub fn bearer(token: impl Into<SecretString>) -> Self {
+        Self::Bearer(token.into())
     }
 }
 
