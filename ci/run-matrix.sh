@@ -57,6 +57,7 @@ cleanup() {
   "${compose[@]}" exec -T agent cat /var/ossec/logs/ossec.log > "$results/agent.log" 2>&1 || true
   if [[ "$upgrade" == true ]]; then
     "${compose[@]}" exec -T upgrade-agent cat /var/ossec/logs/ossec.log > "$results/upgrade-agent.log" 2>&1 || true
+    "${compose[@]}" exec -T upgrade-agent cat /var/ossec/logs/upgrade.log > "$results/upgrade-agent-installer.log" 2>&1 || true
   fi
   cleanup_status=0
   "${compose[@]}" down --volumes --remove-orphans --timeout 15 || cleanup_status=1
