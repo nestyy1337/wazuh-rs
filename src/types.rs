@@ -265,6 +265,30 @@ impl<T> Batch<T> {
     pub fn has_more(&self, offset: usize) -> bool {
         offset.saturating_add(self.affected_items.len()) < self.total_affected_items
     }
+
+    /// Returns the batch when nothing failed. Otherwise returns the failures as
+    /// [`Error::PartialBatch`] and drops the affected items; inspect the batch
+    /// directly when successful and failed items matter together.
+    pub fn into_result(mut self) -> Result<Self> {
+        match self.take_failure() {
+            Some(error) => Err(error),
+            None => Ok(self),
+        }
+    }
+
+    /// Moves the failure details out as an error, leaving the affected items.
+    pub(crate) fn take_failure(&mut self) -> Option<Error> {
+        if self.is_success() {
+            return None;
+        }
+        Some(Error::PartialBatch {
+            code: self.error,
+            total_failed_items: self.total_failed_items,
+            failed_items: std::mem::take(&mut self.failed_items),
+            message: self.message.take(),
+            extra: std::mem::take(&mut self.extra),
+        })
+    }
 }
 
 /// The first rejected builder setting, reported when the request is sent so

@@ -27,6 +27,7 @@ pub(crate) struct Recorded {
 pub(crate) struct Reply {
     status: u16,
     body: Vec<u8>,
+    content_type: &'static str,
     headers: Vec<(String, String)>,
     delay: Duration,
     chunked: bool,
@@ -42,6 +43,7 @@ impl Reply {
         Self {
             status,
             body: body.to_string().into_bytes(),
+            content_type: "application/json",
             headers: Vec::new(),
             delay: Duration::ZERO,
             chunked: false,
@@ -67,6 +69,7 @@ impl Reply {
     pub(crate) fn bytes(status: u16, body: &[u8]) -> Self {
         let mut reply = Self::json(status, Value::Null);
         reply.body = body.to_vec();
+        reply.content_type = "text/plain; charset=utf-8";
         reply
     }
     pub(crate) fn interrupted(mut self) -> Self {
@@ -125,7 +128,7 @@ async fn handle(State(state): State<Arc<ServerState>>, request: Request) -> Resp
     tokio::time::sleep(reply.delay).await;
     let mut response = Response::builder()
         .status(reply.status)
-        .header("content-type", "application/json");
+        .header("content-type", reply.content_type);
     for (key, value) in reply.headers {
         response = response.header(key, value);
     }

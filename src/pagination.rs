@@ -1,6 +1,6 @@
 //! Manager page streams that keep item failures and traversal limits visible.
 
-use crate::{Batch, Error, ManagerClient, Query, Result};
+use crate::{Batch, ManagerClient, Query, Result};
 use futures_core::Stream;
 use futures_util::{StreamExt, pin_mut};
 use serde::de::DeserializeOwned;
@@ -91,14 +91,8 @@ where
     async_stream::try_stream! {
         pin_mut!(pages);
         while let Some(page) = pages.next().await {
-            let batch = page?;
-            let failure = (!batch.is_success()).then(|| Error::PartialBatch {
-                code: batch.error,
-                total_failed_items: batch.total_failed_items,
-                failed_items: batch.failed_items,
-                message: batch.message,
-                extra: batch.extra,
-            });
+            let mut batch = page?;
+            let failure = batch.take_failure();
 
             for item in batch.affected_items {
                 yield item;

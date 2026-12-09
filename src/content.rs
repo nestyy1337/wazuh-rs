@@ -2,9 +2,12 @@
 
 use crate::{
     Batch, Error, ManagerClient, Method, Query, RequestBody, Result,
+    manager::batch_from,
     pagination::Pages,
+    transport::JsonResponse,
     types::{Deferred, segment},
 };
+use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -106,20 +109,37 @@ impl<'a> ContentFiles<'a> {
             .pages(vec![self.kind.route().into(), "files".into()], query)
     }
 
-    /// Raw XML or CDB text, with response-size limits still enforced.
+    /// Raw XML or CDB text, with response-size limits still enforced. A file
+    /// the manager cannot read, such as a missing one, is
+    /// [`Error::PartialBatch`] with the manager's item failure (code 1415 for a
+    /// missing rule file).
     pub async fn read(&self, filename: &str) -> Result<String> {
         let mut query = self.file_query(filename)?;
         query.push(("raw".into(), "true".into()));
-        self.client
+        let response = self
+            .client
             .raw(
                 Method::GET,
                 &[self.kind.route(), "files", filename],
                 &query,
                 None,
             )
-            .await?
-            .text()
-            .await
+            .await?;
+
+        // With raw=true the manager still answers failures with HTTP 200 and a
+        // JSON batch; only file content comes back as XML or plain text.
+        let is_json = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("application/json"));
+        if !is_json {
+            return response.text().await;
+        }
+        let batch: Batch<Value> = batch_from(JsonResponse::read(response).await?)?;
+        Err(batch.into_result().err().unwrap_or_else(|| {
+            Error::protocol("raw file read returned a JSON batch instead of file content")
+        }))
     }
 
     /// Uses the manager's parsed CDB response. Keys may contain colons, so this

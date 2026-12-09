@@ -395,44 +395,7 @@ impl ManagerClient {
         query: &[(String, String)],
         body: Option<RequestBody<'_>>,
     ) -> Result<Batch<T>> {
-        let response = self.response_json(method, path, query, body).await?;
-        let excerpt = response.excerpt;
-        let truncated = response.truncated;
-        let metadata = response.metadata;
-        let response = response.value;
-        let code = response
-            .get("error")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                Error::response_protocol("missing API outcome code", metadata.clone())
-            })?;
-        if code > 2 || (code != 0 && response.get("data").is_none()) {
-            return Err(Error::Api {
-                code,
-                details: response,
-                response: Box::new(metadata),
-            });
-        }
-        let mut batch: Batch<T> = serde_json::from_value(
-            response
-                .get("data")
-                .cloned()
-                .ok_or_else(|| Error::response_protocol("missing batch data", metadata.clone()))?,
-        )
-        .map_err(|error| Error::decode_with_body(error, metadata.clone(), excerpt, truncated))?;
-        batch.error = code;
-        batch.message = response
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        if code != 0 && batch.total_failed_items == 0 && batch.failed_items.is_empty() {
-            return Err(Error::Api {
-                code,
-                details: response,
-                response: Box::new(metadata),
-            });
-        }
-        Ok(batch)
+        batch_from(self.response_json(method, path, query, body).await?)
     }
 
     /// Pages through any manager collection that uses `offset` and `limit`.
@@ -503,6 +466,46 @@ impl ManagerClient {
             )
         })
     }
+}
+
+/// Decodes a manager batch envelope. Item failures stay in the batch; an
+/// outcome code without failed items, or above 2, is an API error.
+pub(crate) fn batch_from<T: DeserializeOwned>(response: JsonResponse) -> Result<Batch<T>> {
+    let excerpt = response.excerpt;
+    let truncated = response.truncated;
+    let metadata = response.metadata;
+    let response = response.value;
+    let code = response
+        .get("error")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| Error::response_protocol("missing API outcome code", metadata.clone()))?;
+    if code > 2 || (code != 0 && response.get("data").is_none()) {
+        return Err(Error::Api {
+            code,
+            details: response,
+            response: Box::new(metadata),
+        });
+    }
+    let mut batch: Batch<T> = serde_json::from_value(
+        response
+            .get("data")
+            .cloned()
+            .ok_or_else(|| Error::response_protocol("missing batch data", metadata.clone()))?,
+    )
+    .map_err(|error| Error::decode_with_body(error, metadata.clone(), excerpt, truncated))?;
+    batch.error = code;
+    batch.message = response
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if code != 0 && batch.total_failed_items == 0 && batch.failed_items.is_empty() {
+        return Err(Error::Api {
+            code,
+            details: response,
+            response: Box::new(metadata),
+        });
+    }
+    Ok(batch)
 }
 
 fn api_code(response: &Value, metadata: &crate::error::ResponseMetadata) -> Result<()> {

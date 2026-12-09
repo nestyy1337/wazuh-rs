@@ -108,6 +108,77 @@ async fn configuration_replacement_is_full_content_without_hidden_reload() {
 }
 
 #[tokio::test]
+async fn missing_raw_files_are_item_failures_not_file_content() {
+    // Wazuh 4.14.8 answers a raw read of a missing file with HTTP 200 and this
+    // JSON batch; only real file content uses an XML or text content type.
+    let server = Server::start(|_| {
+        Reply::json(
+            200,
+            json!({"error":1,"message":"No rule was returned","data":{
+                "affected_items":[],"total_affected_items":0,"total_failed_items":1,
+                "failed_items":[{"id":["nope.xml"],"error":{"code":1415,"message":"Rules file not found: nope.xml"}}]}}),
+        )
+    })
+    .await;
+    let client = server.manager();
+
+    let error = client
+        .content(ContentKind::Rules)
+        .read("nope.xml")
+        .await
+        .unwrap_err();
+    let Error::PartialBatch {
+        code, failed_items, ..
+    } = error
+    else {
+        panic!("expected an item failure, got {error:?}");
+    };
+    assert_eq!(code, 1);
+    assert_eq!(failed_items[0].error.code, 1415);
+}
+
+#[tokio::test]
+async fn into_result_turns_item_failures_into_errors() {
+    let server = Server::start(|request| {
+        if request.query.contains_key("search") {
+            return Reply::json(200, batch(json!([{"filename":"a.xml"}]), 1));
+        }
+        Reply::json(
+            200,
+            json!({"error":2,"data":{"affected_items":[{"filename":"a.xml"}],"total_affected_items":1,"total_failed_items":1,
+                "failed_items":[{"id":["b.xml"],"error":{"code":1415,"message":"Rules file not found"}}]}}),
+        )
+    })
+    .await;
+    let client = server.manager();
+
+    let ok = client
+        .content(ContentKind::Rules)
+        .list(&Query::new().filter("search", "x"))
+        .await
+        .unwrap()
+        .into_result()
+        .unwrap();
+    assert_eq!(ok.affected_items.len(), 1);
+
+    let failed = client
+        .content(ContentKind::Rules)
+        .list(&Query::new())
+        .await
+        .unwrap()
+        .into_result()
+        .unwrap_err();
+    assert!(matches!(
+        failed,
+        Error::PartialBatch {
+            code: 2,
+            total_failed_items: 1,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
 async fn file_mutations_preserve_item_failures_and_reject_unsafe_targets() {
     let server=Server::start(|_|Reply::json(200,json!({"error":2,"data":{"affected_items":["good.xml"],"total_affected_items":1,"failed_items":[{"id":["bad.xml"],"error":{"code":1910,"message":"invalid XML"}}],"total_failed_items":1}}))).await;
     let client = server.manager();
