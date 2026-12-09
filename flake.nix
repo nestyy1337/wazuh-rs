@@ -8,7 +8,7 @@
     in {
       devShells = eachSystem (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ cargo rustc rustfmt clippy cargo-deny curl jq openssl shellcheck actionlint docker-compose uv ];
+          packages = with pkgs; [ cargo rustc rustfmt clippy cargo-deny curl jq openssl shellcheck actionlint docker-compose uv gh ];
         };
       });
     };

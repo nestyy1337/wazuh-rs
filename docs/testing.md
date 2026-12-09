@@ -36,6 +36,7 @@ nix develop -c uv run ci/check-contracts.py --spec /path/to/spec.yaml
 nix develop -c uv run ci/check-contracts.py --list-missing
 nix develop -c uv run ci/check-contracts.py --compare /path/to/candidate-spec.yaml
 nix develop -c uv run ci/check-contracts.py --compare /path/to/spec-4.13.1.yaml --compare-fixtures 4.13.1 --compare-report /tmp/wazuh-drift.md
+nix develop -c uv run ci/check-contracts.py --watch-upstream /tmp/wazuh-upstream
 ```
 
 The checker resolves local references and fingerprints parameters, defaults, enums, nullability, request/response schemas and authentication definitions. It removes documentation, examples and vendor extensions from OpenAPI objects while preserving names in schema properties, headers and security maps, and preserving literal defaults and enum values. Regression tests cover collisions such as a response property named `description`, route changes and removed test calls. The default check verifies the exact pin; `--compare` reports added, removed and changed operations without changing it. Updating the pin requires explicit review and fingerprint regeneration. Correcting normalization changed 13 recorded fingerprints without changing the specification pin or operation inventory; earlier live observations remain valid.
@@ -49,6 +50,8 @@ The 4.14.8 container row also runs seven native workflows after the original 28 
 The fixture accounts for explicit restart/reconnect observations rather than replaying mutations. Fresh restricted credentials are acquired after a short delay following RBAC grant/revocation changes, because same-second tokens can still be rejected. The SDK retains its single explicit-401 refresh policy. These tests do not prove a successful version-changing upgrade, arbitrary production RBAC, automatic reload reliability or multi-node configuration propagation.
 
 Management results are retained in `catchup-result.json` and merged into the current-target report. Missing, incomplete or failed management results cannot pass the current-target gate. Historical reports keep their recorded scope and do not establish the new group-replacement assertions.
+
+The daily `upstream.yml` workflow runs `--watch-upstream`. It lists stable Wazuh releases (drafts and prereleases excluded), picks the newest release of each line in `ci/matrix.json` and of every newer line, and compares each specification with the pinned fingerprints. Older lines are included because Wazuh backports fixes to them. A release newer than the reviewed version of its line, a new line, or a specification that cannot be read opens or updates one "review upstream wazuh compatibility" issue, with operation changes and links to the release notes and source comparison. It never changes a pin: a new release still needs its notes and source reviewed and the live matrix run, because security and behaviour fixes often leave the schema unchanged.
 
 ## Pinned environments
 

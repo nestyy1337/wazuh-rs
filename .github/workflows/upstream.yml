@@ -1,0 +1,56 @@
+name: Monitor upstream Wazuh releases
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: upstream-wazuh
+  cancel-in-progress: false
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - name: Compare the newest stable releases with the pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          nix develop -c uv run ci/check-contracts.py --watch-upstream "$RUNNER_TEMP/upstream"
+          cat "$RUNNER_TEMP/upstream/upstream.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: upstream-wazuh
+          path: ${{ runner.temp }}/upstream/
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Open or update the compatibility review issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! jq -e '.needs_review' "$RUNNER_TEMP/upstream/upstream.json" >/dev/null; then
+            exit 0
+          fi
+          title='review upstream wazuh compatibility'
+          number=$(gh issue list --state all --search '"review upstream wazuh compatibility" in:title' \
+            --json number,title --jq '[.[] | select(.title == "review upstream wazuh compatibility")] | first | .number // empty')
+          if [[ -z "$number" ]]; then
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/upstream/upstream.md"
+          else
+            state=$(gh issue view "$number" --json state --jq .state)
+            if [[ "$state" == CLOSED ]]; then
+              gh issue reopen "$number"
+            fi
+            gh issue view "$number" --json body --jq .body > "$RUNNER_TEMP/upstream/previous.md"
+            if ! diff -q "$RUNNER_TEMP/upstream/previous.md" "$RUNNER_TEMP/upstream/upstream.md" >/dev/null; then
+              gh issue edit "$number" --body-file "$RUNNER_TEMP/upstream/upstream.md"
+            fi
+          fi
+      - name: Fail after notifying about unavailable candidate specifications
+        run: jq -e '.specification_errors == false' "$RUNNER_TEMP/upstream/upstream.json" >/dev/null

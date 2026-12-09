@@ -114,3 +114,45 @@ class ContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def release(tag, draft=False, prerelease=False):
+    return {"tag_name": tag, "draft": draft, "prerelease": prerelease,
+            "html_url": f"https://github.com/wazuh/wazuh/releases/tag/{tag}"}
+
+
+class UpstreamTests(unittest.TestCase):
+    def test_only_complete_stable_versions_count(self):
+        self.assertEqual(checker.stable_version("v4.14.11"), (4, 14, 11))
+        for invalid in ["vv4.14.8", "4.14", "4.14.8.1", "4.014.8", "4.14.8-rc1", "v5.0.0-beta5"]:
+            with self.subTest(tag=invalid):
+                self.assertIsNone(checker.stable_version(invalid))
+
+    def test_candidates_cover_backports_and_newer_lines(self):
+        releases = [release(tag) for tag in ["v4.10.5", "v4.10.6", "v4.13.1", "v4.14.8", "v4.14.11", "v4.15.0", "v5.0.1"]]
+        releases += [release("v4.14.12-rc1"), release("v5.1.0", prerelease=True), release("v6.0.0", draft=True)]
+        tags = [row["tag_name"] for row in checker.release_candidates(releases, ["4.10.5", "4.13.1", "4.14.8"])]
+        self.assertEqual(tags, ["v4.10.6", "v4.13.1", "v4.14.11", "v4.15.0", "v5.0.1"])
+        with self.assertRaises(ValueError):
+            checker.release_candidates(releases, ["4.12.0"])
+
+    def test_reports_flag_new_releases_and_unreadable_specifications(self):
+        spec = {"paths": {"/a": {"get": {"responses": {}}}}}
+        current = checker.fingerprints(spec)
+        manifest = {"spec": {"version": "4.14.8", "sha256": "pinned"}, "typed": {"GET /a": {}}}
+        releases = [release("v4.14.8"), release("v4.14.11")]
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(checker, "load_spec", return_value=(spec, "new")):
+                report = checker.watch_upstream(manifest, current, ["4.14.8"], releases, directory)
+            self.assertTrue(report["needs_review"])
+            self.assertEqual(report["releases"][0]["changes"], {"added": [], "removed": [], "changed": []})
+            self.assertIn("4.14.11: review required", (Path(directory) / "upstream.md").read_text())
+
+            with patch.object(checker, "load_spec", side_effect=ValueError("spec moved")):
+                report = checker.watch_upstream(manifest, current, ["4.14.8"], releases, directory)
+            self.assertTrue(report["specification_errors"])
+            self.assertIn("Changes are unknown", (Path(directory) / "upstream.md").read_text())
+
+            with patch.object(checker, "load_spec", return_value=(spec, "pinned")):
+                report = checker.watch_upstream(manifest, current, ["4.14.8"], [release("v4.14.8")], directory)
+            self.assertFalse(report["needs_review"])

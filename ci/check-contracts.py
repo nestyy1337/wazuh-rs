@@ -8,6 +8,7 @@ import argparse
 import copy
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -35,7 +36,10 @@ def load_spec(location):
         ).stdout
     else:
         data = Path(location).read_bytes()
-    return yaml.safe_load(data), hashlib.sha256(data).hexdigest()
+    document = yaml.safe_load(data)
+    if not isinstance(document, dict) or not isinstance(document.get("paths"), dict):
+        raise ValueError("specification does not contain an OpenAPI paths object")
+    return document, hashlib.sha256(data).hexdigest()
 
 
 def resolve(spec, reference):
@@ -127,6 +131,99 @@ def drift_report(spec, candidate, digest, candidate_digest, typed):
             cells = [(cell[:157] + "..." if len(cell) > 160 else cell).replace("|", "\\|").replace("\n", " ") for cell in cells]
             lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
+
+
+def stable_version(tag):
+    match = re.fullmatch(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def release_candidates(releases, reviewed):
+    """The newest stable release of each reviewed line and of every newer line.
+
+    Older lines matter too: Wazuh backports fixes, such as 4.10.5 after 4.14.8.
+    """
+    stable = {}
+    for release in releases:
+        version = stable_version(release["tag_name"])
+        if version is not None and not release["draft"] and not release["prerelease"]:
+            stable[version] = release
+    if not stable:
+        raise ValueError("no stable Wazuh releases returned")
+    lines = {stable_version(version)[:2] for version in reviewed}
+    newest_line = max(lines)
+    lines |= {version[:2] for version in stable if version[:2] > newest_line}
+    candidates = []
+    for line in sorted(lines):
+        matches = [version for version in stable if version[:2] == line]
+        if not matches:
+            raise ValueError(f"no stable release found for reviewed line {line}")
+        candidates.append(stable[max(matches)])
+    return candidates
+
+
+def watch_upstream(manifest, current, reviewed, releases, directory):
+    """Compare stable releases with the pinned contract and write reports.
+
+    Pins are never changed here: a new release needs its notes and source
+    reviewed and the live matrix run, even when no schema changed.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    pinned = manifest["spec"]
+    rows = []
+    for release in release_candidates(releases, reviewed):
+        tag = release["tag_name"]
+        version = ".".join(map(str, stable_version(tag)))
+        line = stable_version(tag)[:2]
+        known = [item for item in reviewed if stable_version(item)[:2] == line]
+        baseline = max(known, key=stable_version) if known else pinned["version"]
+        url = f"https://raw.githubusercontent.com/wazuh/wazuh/{tag}/api/api/spec/spec.yaml"
+        row = {"version": version, "release_url": release["html_url"], "spec_url": url,
+               "reviewed": baseline, "new_line": not known,
+               "needs_review": stable_version(tag) != stable_version(baseline),
+               "source_compare_url": f"https://github.com/wazuh/wazuh/compare/v{baseline}...{tag}"}
+        try:
+            candidate, digest = load_spec(url)
+            compared = fingerprints(candidate)
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, subprocess.SubprocessError) as error:
+            row.update(needs_review=True, specification_error=f"{type(error).__name__}: {error}")
+        else:
+            changes = operation_changes(current, compared)
+            row.update(sha256=digest, changes=changes,
+                       typed_changes={kind: [key for key in keys if key in manifest["typed"]] for kind, keys in changes.items()})
+            if version == pinned["version"] and digest != pinned["sha256"]:
+                row["needs_review"] = True
+        rows.append(row)
+
+    report = {"needs_review": any(row["needs_review"] for row in rows),
+              "specification_errors": any("specification_error" in row for row in rows), "releases": rows}
+    (directory / "upstream.json").write_text(json.dumps(report, indent=2) + "\n")
+    lines = ["# Wazuh upstream compatibility review", "",
+             f"Contract changes are relative to the {pinned['version']} pin. Stable releases only; pins are never updated automatically.",
+             "A newer release needs its release notes and source reviewed and the live matrix run, even with no schema change.", ""]
+    for row in rows:
+        lines += [f'## {row["version"]}: {"review required" if row["needs_review"] else "matches the reviewed version"}',
+                  f'- [Release]({row["release_url"]}), [manager specification]({row["spec_url"]}), [source comparison]({row["source_compare_url"]})',
+                  f'- Newest reviewed version in this line: {row["reviewed"] if not row["new_line"] else "none, new line"}.',
+                  f'- SHA256 `{row.get("sha256", "unavailable")}`.']
+        if "specification_error" in row:
+            lines.append(f'- Specification could not be checked: {row["specification_error"]}. Changes are unknown, not zero.')
+        for kind, keys in row.get("changes", {}).items():
+            lines.append(f'- {kind}: {len(keys)} operations, {len(row["typed_changes"][kind])} typed.')
+            lines.extend(f"  - `{key}`" for key in row["typed_changes"][kind])
+        lines.append("")
+    (directory / "upstream.md").write_text("\n".join(lines) + "\n")
+    print(f'upstream review required: {report["needs_review"]}; report: {directory / "upstream.md"}')
+    return report
+
+
+def operation_changes(before, after):
+    return {
+        "added": sorted(after.keys() - before.keys()),
+        "removed": sorted(before.keys() - after.keys()),
+        "changed": sorted(key for key in before.keys() & after.keys() if before[key] != after[key]),
+    }
 
 
 def operations(spec):
@@ -222,6 +319,8 @@ def main():
     parser.add_argument("--update", action="store_true", help="explicitly regenerate operation fingerprints for the existing pin")
     parser.add_argument("--self-test", action="store_true", help="exercise the contract fingerprint drift detector")
     parser.add_argument("--list-missing", action="store_true", help="list operations without declared typed coverage")
+    parser.add_argument("--watch-upstream", metavar="DIRECTORY", help="compare the newest stable releases with the pin and write reports; never changes pins")
+    parser.add_argument("--releases", help="offline GitHub releases JSON array for --watch-upstream")
     args = parser.parse_args()
     if (args.compare_report or args.compare_fixtures) and not args.compare:
         parser.error("--compare-report and --compare-fixtures require --compare")
@@ -257,12 +356,23 @@ def main():
             checked = validate_fixtures(candidate, manifest, args.compare_fixtures)
             print(f'{checked} fixture bodies/query fields validated against {args.compare_fixtures}; not deployed compatibility evidence')
         compared = fingerprints(candidate)
-        for label, keys in [("added", compared.keys() - actual.keys()), ("removed", actual.keys() - compared.keys()), ("changed", {k for k in actual.keys() & compared.keys() if actual[k] != compared[k]})]:
+        for label, keys in operation_changes(actual, compared).items():
             print(f"{label}: {len(keys)}")
-            for key in sorted(keys):
+            for key in keys:
                 print(f"  {key}")
         if args.compare_report:
             args.compare_report.write_text(drift_report(spec, candidate, digest, candidate_digest, manifest["typed"]))
+    if args.watch_upstream:
+        if args.releases:
+            releases = json.loads(Path(args.releases).read_text())
+        else:
+            pages = json.loads(subprocess.run(
+                ["gh", "api", "--paginate", "--slurp", "repos/wazuh/wazuh/releases?per_page=100"],
+                check=True, capture_output=True, timeout=120,
+            ).stdout)
+            releases = [release for page in pages for release in page]
+        reviewed = [row["version"] for row in json.loads((ROOT / "ci/matrix.json").read_text())["include"]]
+        watch_upstream(manifest, actual, reviewed, releases, args.watch_upstream)
 
 
 if __name__ == "__main__":
