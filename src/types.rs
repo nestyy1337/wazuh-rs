@@ -285,6 +285,8 @@ pub struct Acknowledgement {
 #[non_exhaustive]
 pub struct Batch<T> {
     pub affected_items: Vec<T>,
+    /// All matching items on the server, not only this page. To count without
+    /// fetching everything, request `Query::new().limit(1)` and read this.
     pub total_affected_items: usize,
     #[serde(default)]
     pub failed_items: Vec<ItemFailure>,

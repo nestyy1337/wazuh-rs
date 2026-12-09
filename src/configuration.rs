@@ -75,7 +75,10 @@ impl Configuration<'_> {
     }
 
     /// Requests a ruleset reload on the local/master manager. This receipt
-    /// reports dispatch, not activation. There is no restart fallback.
+    /// reports dispatch, not activation, and the API offers no completion
+    /// signal. To confirm new rules are live, send a logtest event that should
+    /// match them; `detection().rules` reads the rule files, not the loaded
+    /// ruleset. There is no restart fallback.
     pub async fn reload_analysisd(self) -> Result<Batch<ReloadReceipt>> {
         self.require_ruleset_support().await?;
         self.0

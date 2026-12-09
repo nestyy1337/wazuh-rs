@@ -228,6 +228,9 @@ impl Agents<'_> {
             .await
     }
 
+    /// Adds the group to each target's existing groups. An agent already in
+    /// the group comes back as an item failure (code 1751 on 4.14.8), not as a
+    /// success, so check `Agent::group` first when an assignment may repeat.
     pub async fn assign_group_many(
         self,
         targets: &AgentTargets,
@@ -271,6 +274,8 @@ impl Agents<'_> {
             .batch(Method::DELETE, &["agents", "group"], &query, None)
             .await
     }
+    /// Adds one agent to a group. Repeating it fails with item code 1751; see
+    /// [`Agents::assign_group_many`].
     pub async fn assign_group(self, agent: &AgentId, group: &str) -> Result<Batch<AgentId>> {
         self.assign_group_with_mode(agent, group, GroupAssignment::Add)
             .await
