@@ -692,3 +692,32 @@ async fn group_assignment_modes_preserve_defaults_and_observe_synchronization() 
     );
     assert_eq!(server.requests().len(), 8);
 }
+
+#[tokio::test]
+async fn namespace_calls_can_run_concurrently_without_bindings() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/syscheck/001/last_scan" => Reply::json(
+            200,
+            batch(
+                json!([{"start": "2026-12-09T18:11:17Z", "end": "2026-12-09T18:11:17Z"}]),
+                1,
+            ),
+        ),
+        "/agents/001/group/is_sync" => {
+            Reply::json(200, batch(json!([{"id": "001", "synced": true}]), 1))
+        }
+        path => panic!("unexpected path {path}"),
+    })
+    .await;
+    let client = server.manager();
+    let agent = AgentId::new("001").unwrap();
+
+    // Each future owns its namespace handle, so the temporaries returned by
+    // `fim()` and `agents()` need no `let` bindings to outlive the join.
+    let (scan, sync) = tokio::join!(
+        client.fim().last_scan(&agent),
+        client.agents().configuration_sync(&agent)
+    );
+    assert_eq!(scan.unwrap().affected_items.len(), 1);
+    assert!(sync.unwrap().affected_items[0].synced);
+}

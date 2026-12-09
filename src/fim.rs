@@ -47,15 +47,15 @@ pub struct LastScan {
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Fim<'a>(pub(crate) &'a ManagerClient);
 impl Fim<'_> {
-    pub fn files_pages(&self, agent: &AgentId, query: Query) -> Pages<FileRecord> {
+    pub fn files_pages(self, agent: &AgentId, query: Query) -> Pages<FileRecord> {
         self.0
             .pages(vec!["syscheck".into(), agent.to_string()], query)
     }
 
-    pub async fn files(&self, agent: &AgentId, query: &Query) -> Result<Batch<FileRecord>> {
+    pub async fn files(self, agent: &AgentId, query: &Query) -> Result<Batch<FileRecord>> {
         self.0
             .batch(
                 Method::GET,
@@ -65,7 +65,7 @@ impl Fim<'_> {
             )
             .await
     }
-    pub async fn last_scan(&self, agent: &AgentId) -> Result<Batch<LastScan>> {
+    pub async fn last_scan(self, agent: &AgentId) -> Result<Batch<LastScan>> {
         self.0
             .batch(
                 Method::GET,
@@ -76,7 +76,7 @@ impl Fim<'_> {
             .await
     }
     /// Requests a scan. Poll `last_scan` and inspect indexed events separately.
-    pub async fn run_scan(&self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
+    pub async fn run_scan(self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
         self.0
             .batch(Method::PUT, &["syscheck"], &targets.query()?, None)
             .await

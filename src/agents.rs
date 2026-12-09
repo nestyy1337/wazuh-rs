@@ -107,41 +107,41 @@ impl GroupAssignment {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Agents<'a>(pub(crate) &'a ManagerClient);
 
 impl Agents<'_> {
     /// Retrieves the existing enrollment secret. Debug output redacts the key.
-    pub async fn enrollment_key(&self, agent: &AgentId) -> Result<Batch<Registration>> {
+    pub async fn enrollment_key(self, agent: &AgentId) -> Result<Batch<Registration>> {
         agent.require_endpoint()?;
         self.0
             .batch(Method::GET, &["agents", agent.as_str(), "key"], &[], None)
             .await
     }
-    pub async fn list(&self, query: &Query) -> Result<Batch<Agent>> {
+    pub async fn list(self, query: &Query) -> Result<Batch<Agent>> {
         self.0
             .batch(Method::GET, &["agents"], &query.params()?, None)
             .await
     }
-    pub fn pages(&self, query: Query) -> Pages<Agent> {
+    pub fn pages(self, query: Query) -> Pages<Agent> {
         self.0.pages(vec!["agents".into()], query)
     }
 
-    pub async fn get(&self, id: &AgentId) -> Result<Batch<Agent>> {
+    pub async fn get(self, id: &AgentId) -> Result<Batch<Agent>> {
         self.get_with_query(id, &Query::new()).await
     }
     /// Reads one agent with a projection or other list options. The ID overrides
     /// any `agents_list` filter in the supplied query.
-    pub async fn get_with_query(&self, id: &AgentId, query: &Query) -> Result<Batch<Agent>> {
+    pub async fn get_with_query(self, id: &AgentId, query: &Query) -> Result<Batch<Agent>> {
         self.list(&query.clone().filter("agents_list", id.as_str()))
             .await
     }
     /// Reads enrollment identity without requesting inventory or configuration fields.
-    pub async fn identity(&self, id: &AgentId) -> Result<Batch<Agent>> {
+    pub async fn identity(self, id: &AgentId) -> Result<Batch<Agent>> {
         self.get_with_query(id, &Query::new().select("id,name,status").limit(1))
             .await
     }
-    pub async fn register(&self, name: &str, ip: &str) -> Result<Registration> {
+    pub async fn register(self, name: &str, ip: &str) -> Result<Registration> {
         if name.is_empty() {
             return Err(Error::invalid("name", "cannot be empty"));
         }
@@ -157,7 +157,7 @@ impl Agents<'_> {
             )
             .await
     }
-    pub async fn remove(&self, targets: &AgentTargets, purge: bool) -> Result<Batch<AgentId>> {
+    pub async fn remove(self, targets: &AgentTargets, purge: bool) -> Result<Batch<AgentId>> {
         let mut query = targets.query()?;
         query.extend([
             ("status".into(), "all".into()),
@@ -168,22 +168,22 @@ impl Agents<'_> {
             .batch(Method::DELETE, &["agents"], &query, None)
             .await
     }
-    pub async fn restart(&self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
+    pub async fn restart(self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
         self.0
             .batch(Method::PUT, &["agents", "restart"], &targets.query()?, None)
             .await
     }
-    pub async fn groups(&self, query: &Query) -> Result<Batch<Group>> {
+    pub async fn groups(self, query: &Query) -> Result<Batch<Group>> {
         self.0
             .batch(Method::GET, &["groups"], &query.params()?, None)
             .await
     }
 
-    pub fn groups_pages(&self, query: Query) -> Pages<Group> {
+    pub fn groups_pages(self, query: Query) -> Pages<Group> {
         self.0.pages(vec!["groups".into()], query)
     }
 
-    pub async fn create_group(&self, group: &str) -> Result<Acknowledgement> {
+    pub async fn create_group(self, group: &str) -> Result<Acknowledgement> {
         segment("group", group)?;
         self.0
             .acknowledged(
@@ -195,7 +195,7 @@ impl Agents<'_> {
             .await
     }
 
-    pub async fn delete_group(&self, group: &str) -> Result<Batch<String>> {
+    pub async fn delete_group(self, group: &str) -> Result<Batch<String>> {
         segment("group", group)?;
         if group == "default" || group.contains(',') {
             return Err(Error::invalid(
@@ -256,7 +256,7 @@ impl Agents<'_> {
             .batch(Method::DELETE, &["agents", "group"], &query, None)
             .await
     }
-    pub async fn assign_group(&self, agent: &AgentId, group: &str) -> Result<Batch<AgentId>> {
+    pub async fn assign_group(self, agent: &AgentId, group: &str) -> Result<Batch<AgentId>> {
         self.assign_group_with_mode(agent, group, GroupAssignment::Add)
             .await
     }
@@ -282,7 +282,7 @@ impl Agents<'_> {
             )
             .await
     }
-    pub async fn remove_from_group(&self, agent: &AgentId, group: &str) -> Result<Acknowledgement> {
+    pub async fn remove_from_group(self, agent: &AgentId, group: &str) -> Result<Acknowledgement> {
         agent.require_endpoint()?;
         segment("group", group)?;
         self.0
@@ -309,7 +309,7 @@ impl Agents<'_> {
             )
             .await
     }
-    pub async fn configuration_sync(&self, agent: &AgentId) -> Result<Batch<ConfigurationSync>> {
+    pub async fn configuration_sync(self, agent: &AgentId) -> Result<Batch<ConfigurationSync>> {
         self.0
             .batch(
                 Method::GET,

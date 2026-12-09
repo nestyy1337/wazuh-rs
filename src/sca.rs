@@ -48,14 +48,14 @@ pub struct Check {
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Sca<'a>(pub(crate) &'a ManagerClient);
 impl Sca<'_> {
-    pub fn policies_pages(&self, agent: &AgentId, query: Query) -> Pages<Policy> {
+    pub fn policies_pages(self, agent: &AgentId, query: Query) -> Pages<Policy> {
         self.0.pages(vec!["sca".into(), agent.to_string()], query)
     }
 
-    pub fn checks_pages(&self, agent: &AgentId, policy: &str, query: Query) -> Pages<Check> {
+    pub fn checks_pages(self, agent: &AgentId, policy: &str, query: Query) -> Pages<Check> {
         self.0.pages(
             vec![
                 "sca".into(),
@@ -67,7 +67,7 @@ impl Sca<'_> {
         )
     }
 
-    pub async fn policies(&self, agent: &AgentId, query: &Query) -> Result<Batch<Policy>> {
+    pub async fn policies(self, agent: &AgentId, query: &Query) -> Result<Batch<Policy>> {
         self.0
             .batch(
                 Method::GET,

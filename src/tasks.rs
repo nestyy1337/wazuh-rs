@@ -207,7 +207,7 @@ impl CustomWpk {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Upgrades<'a>(pub(crate) &'a ManagerClient);
 
 impl Upgrades<'_> {
@@ -260,7 +260,7 @@ impl Upgrades<'_> {
     }
 
     /// Latest upgrade results for the explicit agents, not a specific receipt.
-    pub async fn results(&self, targets: &AgentTargets) -> Result<Batch<Task>> {
+    pub async fn results(self, targets: &AgentTargets) -> Result<Batch<Task>> {
         self.0
             .batch(
                 Method::GET,
@@ -272,17 +272,17 @@ impl Upgrades<'_> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Tasks<'a>(pub(crate) &'a ManagerClient);
 
 impl Tasks<'_> {
-    pub async fn list(&self, query: &Query) -> Result<Batch<Task>> {
+    pub async fn list(self, query: &Query) -> Result<Batch<Task>> {
         self.0
             .batch(Method::GET, &["tasks", "status"], &query.params()?, None)
             .await
     }
 
-    pub fn pages(&self, query: Query) -> Pages<Task> {
+    pub fn pages(self, query: Query) -> Pages<Task> {
         self.0.pages(vec!["tasks".into(), "status".into()], query)
     }
 

@@ -27,7 +27,7 @@ pub struct Synchronization {
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Configuration<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,7 +63,7 @@ pub fn ruleset_workflows_available(version: &str) -> bool {
 }
 
 impl Configuration<'_> {
-    async fn require_ruleset_support(&self) -> Result<()> {
+    async fn require_ruleset_support(self) -> Result<()> {
         let info = self.0.info().await?;
         if !ruleset_workflows_available(&info.api_version) {
             return Err(Error::UnsupportedOperation {
@@ -76,7 +76,7 @@ impl Configuration<'_> {
 
     /// Requests a ruleset reload on the local/master manager. This receipt
     /// reports dispatch, not activation. There is no restart fallback.
-    pub async fn reload_analysisd(&self) -> Result<Batch<ReloadReceipt>> {
+    pub async fn reload_analysisd(self) -> Result<Batch<ReloadReceipt>> {
         self.require_ruleset_support().await?;
         self.0
             .batch(Method::PUT, &["manager", "analysisd", "reload"], &[], None)
@@ -85,7 +85,7 @@ impl Configuration<'_> {
 
     /// An empty list explicitly selects all visible cluster nodes. Per-node
     /// receipts and failures are retained, including partial dispatch.
-    pub async fn reload_cluster_analysisd(&self, nodes: &[&str]) -> Result<Batch<ReloadReceipt>> {
+    pub async fn reload_cluster_analysisd(self, nodes: &[&str]) -> Result<Batch<ReloadReceipt>> {
         let query = nodes_query(nodes)?;
         self.require_ruleset_support().await?;
         self.0
@@ -166,7 +166,7 @@ impl Configuration<'_> {
         .await
     }
 
-    pub async fn manager(&self) -> Result<String> {
+    pub async fn manager(self) -> Result<String> {
         self.0
             .raw(
                 Method::GET,
@@ -180,7 +180,7 @@ impl Configuration<'_> {
     }
 
     /// Uploads complete ossec.conf content. No automatic restart is performed.
-    pub async fn replace_manager(&self, xml: &str) -> Result<Acknowledgement> {
+    pub async fn replace_manager(self, xml: &str) -> Result<Acknowledgement> {
         require_content(xml)?;
         self.0
             .acknowledged_body(
@@ -196,7 +196,7 @@ impl Configuration<'_> {
     }
 
     /// Checks the manager's stored configuration, not arbitrary supplied XML.
-    pub async fn validate_manager(&self) -> Result<Batch<Validation>> {
+    pub async fn validate_manager(self) -> Result<Batch<Validation>> {
         self.0
             .batch(
                 Method::GET,
@@ -207,7 +207,7 @@ impl Configuration<'_> {
             .await
     }
 
-    pub async fn group(&self, group: &str) -> Result<String> {
+    pub async fn group(self, group: &str) -> Result<String> {
         segment("group", group)?;
         self.0
             .raw(
@@ -223,7 +223,7 @@ impl Configuration<'_> {
 
     /// Replaces the complete shared agent.conf. Concurrent writers can overwrite
     /// each other. Verify synchronization and active settings separately.
-    pub async fn replace_group(&self, group: &str, xml: &str) -> Result<Acknowledgement> {
+    pub async fn replace_group(self, group: &str, xml: &str) -> Result<Acknowledgement> {
         segment("group", group)?;
         require_content(xml)?;
         self.0

@@ -341,11 +341,11 @@ pub struct Mutation {
     pub message: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct IndexerSecurity<'a>(pub(crate) &'a IndexerClient);
 
 impl IndexerSecurity<'_> {
-    pub async fn account(&self) -> Result<Account> {
+    pub async fn account(self) -> Result<Account> {
         self.read(
             Method::GET,
             &["_plugins", "_security", "api", "account"],
@@ -354,7 +354,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
-    pub async fn users(&self) -> Result<BTreeMap<String, User>> {
+    pub async fn users(self) -> Result<BTreeMap<String, User>> {
         self.read(
             Method::GET,
             &["_plugins", "_security", "api", "internalusers"],
@@ -363,7 +363,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
-    pub async fn user(&self, name: &str) -> Result<User> {
+    pub async fn user(self, name: &str) -> Result<User> {
         name_valid(name)?;
         let mut users: BTreeMap<String, User> = self
             .read(
@@ -377,7 +377,7 @@ impl IndexerSecurity<'_> {
             .ok_or(Error::protocol("requested indexer user is missing"))
     }
 
-    pub async fn put_user(&self, name: &str, user: &UserDefinition) -> Result<Mutation> {
+    pub async fn put_user(self, name: &str, user: &UserDefinition) -> Result<Mutation> {
         name_valid(name)?;
         strings("backend_roles", &user.backend_roles)?;
         strings("opendistro_security_roles", &user.opendistro_security_roles)?;
@@ -393,7 +393,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
-    pub async fn delete_user(&self, name: &str) -> Result<Mutation> {
+    pub async fn delete_user(self, name: &str) -> Result<Mutation> {
         name_valid(name)?;
         self.read(
             Method::DELETE,
@@ -403,7 +403,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
-    pub async fn roles(&self) -> Result<BTreeMap<String, Role>> {
+    pub async fn roles(self) -> Result<BTreeMap<String, Role>> {
         let mut roles: BTreeMap<String, Role> = self
             .read(
                 Method::GET,
@@ -417,7 +417,7 @@ impl IndexerSecurity<'_> {
         Ok(roles)
     }
 
-    pub async fn role(&self, name: &str) -> Result<Role> {
+    pub async fn role(self, name: &str) -> Result<Role> {
         name_valid(name)?;
         let mut roles: BTreeMap<String, Role> = self
             .read(
@@ -433,7 +433,7 @@ impl IndexerSecurity<'_> {
         Ok(role)
     }
 
-    pub async fn put_role(&self, name: &str, role: &RoleDefinition) -> Result<Mutation> {
+    pub async fn put_role(self, name: &str, role: &RoleDefinition) -> Result<Mutation> {
         name_valid(name)?;
         strings("cluster_permissions", &role.cluster_permissions)?;
         for permission in &role.index_permissions {
@@ -470,11 +470,11 @@ impl IndexerSecurity<'_> {
         .await
     }
 
-    pub async fn edit_role(&self, edit: &RoleEdit) -> Result<Mutation> {
+    pub async fn edit_role(self, edit: &RoleEdit) -> Result<Mutation> {
         self.put_role(&edit.name, &edit.definition).await
     }
 
-    pub async fn delete_role(&self, name: &str) -> Result<Mutation> {
+    pub async fn delete_role(self, name: &str) -> Result<Mutation> {
         name_valid(name)?;
         self.read(
             Method::DELETE,
@@ -484,7 +484,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
-    pub async fn role_mappings(&self) -> Result<BTreeMap<String, RoleMapping>> {
+    pub async fn role_mappings(self) -> Result<BTreeMap<String, RoleMapping>> {
         let mut mappings: BTreeMap<String, RoleMapping> = self
             .read(
                 Method::GET,
@@ -498,7 +498,7 @@ impl IndexerSecurity<'_> {
         Ok(mappings)
     }
 
-    pub async fn role_mapping(&self, name: &str) -> Result<RoleMapping> {
+    pub async fn role_mapping(self, name: &str) -> Result<RoleMapping> {
         name_valid(name)?;
         let mut mappings: BTreeMap<String, RoleMapping> = self
             .read(
@@ -532,7 +532,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
-    pub async fn delete_role_mapping(&self, name: &str) -> Result<Mutation> {
+    pub async fn delete_role_mapping(self, name: &str) -> Result<Mutation> {
         name_valid(name)?;
         self.read(
             Method::DELETE,
@@ -542,7 +542,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
-    pub async fn edit_role_mapping(&self, edit: &RoleMappingEdit) -> Result<Mutation> {
+    pub async fn edit_role_mapping(self, edit: &RoleMappingEdit) -> Result<Mutation> {
         self.put_role_mapping(&edit.name, &edit.definition).await
     }
 

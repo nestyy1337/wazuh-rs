@@ -20,11 +20,11 @@ pub struct Finding {
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Rootcheck<'a>(pub(crate) &'a ManagerClient);
 
 impl Rootcheck<'_> {
-    pub async fn findings(&self, agent: &AgentId, query: &Query) -> Result<Batch<Finding>> {
+    pub async fn findings(self, agent: &AgentId, query: &Query) -> Result<Batch<Finding>> {
         self.0
             .batch(
                 Method::GET,
@@ -34,7 +34,7 @@ impl Rootcheck<'_> {
             )
             .await
     }
-    pub async fn last_scan(&self, agent: &AgentId) -> Result<Batch<LastScan>> {
+    pub async fn last_scan(self, agent: &AgentId) -> Result<Batch<LastScan>> {
         self.0
             .batch(
                 Method::GET,
@@ -45,7 +45,7 @@ impl Rootcheck<'_> {
             .await
     }
     /// Dispatch is not evidence that the endpoint completed a scan.
-    pub async fn run_scan(&self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
+    pub async fn run_scan(self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
         self.0
             .batch(Method::PUT, &["rootcheck"], &targets.query()?, None)
             .await

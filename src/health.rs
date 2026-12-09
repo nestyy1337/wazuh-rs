@@ -145,11 +145,11 @@ fn logs_query(query: &Query) -> Result<Vec<(String, String)>> {
     query.params()
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Health<'a>(pub(crate) &'a ManagerClient);
 
 impl Health<'_> {
-    pub async fn agent_stats(&self, agent: &AgentId) -> Result<Batch<AgentStats>> {
+    pub async fn agent_stats(self, agent: &AgentId) -> Result<Batch<AgentStats>> {
         self.0
             .batch(
                 Method::GET,
@@ -160,7 +160,7 @@ impl Health<'_> {
             .await
     }
 
-    pub async fn logcollector_stats(&self, agent: &AgentId) -> Result<Batch<LogcollectorStats>> {
+    pub async fn logcollector_stats(self, agent: &AgentId) -> Result<Batch<LogcollectorStats>> {
         self.0
             .batch(
                 Method::GET,
@@ -193,14 +193,14 @@ impl Health<'_> {
             .await
     }
 
-    pub async fn manager_status(&self) -> Result<Batch<DaemonStatus>> {
+    pub async fn manager_status(self) -> Result<Batch<DaemonStatus>> {
         self.0
             .batch(Method::GET, &["manager", "status"], &[], None)
             .await
     }
 
     /// An empty daemon list selects all available daemons.
-    pub async fn manager_daemon_stats(&self, daemons: &[Daemon]) -> Result<Batch<DaemonStats>> {
+    pub async fn manager_daemon_stats(self, daemons: &[Daemon]) -> Result<Batch<DaemonStats>> {
         self.0
             .batch(
                 Method::GET,
@@ -212,19 +212,19 @@ impl Health<'_> {
     }
 
     /// Wazuh exposes only its last 2000 log entries, not a historical log export.
-    pub async fn manager_logs(&self, query: &Query) -> Result<Batch<LogEntry>> {
+    pub async fn manager_logs(self, query: &Query) -> Result<Batch<LogEntry>> {
         self.0
             .batch(Method::GET, &["manager", "logs"], &logs_query(query)?, None)
             .await
     }
 
-    pub async fn cluster_status(&self) -> Result<ClusterStatus> {
+    pub async fn cluster_status(self) -> Result<ClusterStatus> {
         self.0
             .data(Method::GET, &["cluster", "status"], &[], None)
             .await
     }
 
-    pub async fn cluster_nodes(&self, query: &Query) -> Result<Batch<ClusterNode>> {
+    pub async fn cluster_nodes(self, query: &Query) -> Result<Batch<ClusterNode>> {
         self.0
             .batch(Method::GET, &["cluster", "nodes"], &query.params()?, None)
             .await
@@ -232,7 +232,7 @@ impl Health<'_> {
 
     /// An empty node list requests all visible nodes. Disabled clusters and
     /// permission failures are returned as errors, never as healthy empty data.
-    pub async fn cluster_health(&self, nodes: &[&str]) -> Result<Batch<NodeHealth>> {
+    pub async fn cluster_health(self, nodes: &[&str]) -> Result<Batch<NodeHealth>> {
         for node in nodes {
             segment("node", node)?;
             if node.contains(',') {
@@ -249,7 +249,7 @@ impl Health<'_> {
             .await
     }
 
-    pub async fn node_status(&self, node: &str) -> Result<Batch<DaemonStatus>> {
+    pub async fn node_status(self, node: &str) -> Result<Batch<DaemonStatus>> {
         segment("node", node)?;
         self.0
             .batch(Method::GET, &["cluster", node, "status"], &[], None)
@@ -273,7 +273,7 @@ impl Health<'_> {
     }
 
     /// Wazuh exposes only the node's last 2000 log entries.
-    pub async fn node_logs(&self, node: &str, query: &Query) -> Result<Batch<LogEntry>> {
+    pub async fn node_logs(self, node: &str, query: &Query) -> Result<Batch<LogEntry>> {
         segment("node", node)?;
         self.0
             .batch(

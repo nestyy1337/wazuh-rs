@@ -21,11 +21,11 @@ pub struct Entry {
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Mitre<'a>(pub(crate) &'a ManagerClient);
 
 impl Mitre<'_> {
-    pub async fn techniques(&self, query: &Query) -> Result<Batch<Entry>> {
+    pub async fn techniques(self, query: &Query) -> Result<Batch<Entry>> {
         self.0
             .batch(
                 Method::GET,
@@ -35,17 +35,17 @@ impl Mitre<'_> {
             )
             .await
     }
-    pub async fn tactics(&self, query: &Query) -> Result<Batch<Entry>> {
+    pub async fn tactics(self, query: &Query) -> Result<Batch<Entry>> {
         self.0
             .batch(Method::GET, &["mitre", "tactics"], &query.params()?, None)
             .await
     }
-    pub async fn groups(&self, query: &Query) -> Result<Batch<Entry>> {
+    pub async fn groups(self, query: &Query) -> Result<Batch<Entry>> {
         self.0
             .batch(Method::GET, &["mitre", "groups"], &query.params()?, None)
             .await
     }
-    pub async fn mitigations(&self, query: &Query) -> Result<Batch<Entry>> {
+    pub async fn mitigations(self, query: &Query) -> Result<Batch<Entry>> {
         self.0
             .batch(
                 Method::GET,
@@ -55,7 +55,7 @@ impl Mitre<'_> {
             )
             .await
     }
-    pub async fn software(&self, query: &Query) -> Result<Batch<Entry>> {
+    pub async fn software(self, query: &Query) -> Result<Batch<Entry>> {
         self.0
             .batch(Method::GET, &["mitre", "software"], &query.params()?, None)
             .await

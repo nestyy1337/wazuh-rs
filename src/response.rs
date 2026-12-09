@@ -66,7 +66,7 @@ pub struct DispatchReceipt {
     pub dispatch: Batch<AgentId>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct ActiveResponse<'a>(pub(crate) &'a ManagerClient);
 impl ActiveResponse<'_> {
     pub async fn dispatch(

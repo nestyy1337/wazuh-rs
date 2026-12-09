@@ -186,12 +186,12 @@ pub struct SocketAddress {
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Inventory<'a>(pub(crate) &'a ManagerClient);
 
 macro_rules! inventory_method {
     ($method:ident, $model:ty, $pages:ident) => {
-        pub async fn $method(&self, agent: &AgentId, query: &Query) -> Result<Batch<$model>> {
+        pub async fn $method(self, agent: &AgentId, query: &Query) -> Result<Batch<$model>> {
             self.0
                 .batch(
                     Method::GET,
@@ -202,7 +202,7 @@ macro_rules! inventory_method {
                 .await
         }
 
-        pub fn $pages(&self, agent: &AgentId, query: Query) -> Pages<$model> {
+        pub fn $pages(self, agent: &AgentId, query: Query) -> Pages<$model> {
             self.0.pages(
                 vec![
                     "syscollector".into(),
@@ -231,7 +231,7 @@ impl Inventory<'_> {
     inventory_method!(services, Service, services_pages);
     inventory_method!(users, User, users_pages);
     inventory_method!(hotfixes, Hotfix, hotfixes_pages);
-    pub async fn os(&self, agent: &AgentId) -> Result<Batch<OsInventory>> {
+    pub async fn os(self, agent: &AgentId) -> Result<Batch<OsInventory>> {
         self.0
             .batch(
                 Method::GET,
@@ -241,7 +241,7 @@ impl Inventory<'_> {
             )
             .await
     }
-    pub async fn hardware(&self, agent: &AgentId) -> Result<Batch<Hardware>> {
+    pub async fn hardware(self, agent: &AgentId) -> Result<Batch<Hardware>> {
         self.0
             .batch(
                 Method::GET,

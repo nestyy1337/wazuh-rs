@@ -263,7 +263,7 @@ impl PolicyDefinition {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Security<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -317,25 +317,25 @@ pub struct ResourceDescription {
 
 macro_rules! list {
     ($method:ident, $model:ty, $route:literal, $pages:ident) => {
-        pub async fn $method(&self, query: &Query) -> Result<Batch<$model>> {
+        pub async fn $method(self, query: &Query) -> Result<Batch<$model>> {
             self.0
                 .batch(Method::GET, &["security", $route], &query.params()?, None)
                 .await
         }
-        pub fn $pages(&self, query: Query) -> Pages<$model> {
+        pub fn $pages(self, query: Query) -> Pages<$model> {
             self.0.pages(vec!["security".into(), $route.into()], query)
         }
     };
 }
 
 impl Security<'_> {
-    pub async fn current_user(&self) -> Result<Batch<CurrentUser>> {
+    pub async fn current_user(self) -> Result<Batch<CurrentUser>> {
         self.0
             .batch(Method::GET, &["security", "users", "me"], &[], None)
             .await
     }
 
-    pub async fn effective_policies(&self) -> Result<EffectivePolicies> {
+    pub async fn effective_policies(self) -> Result<EffectivePolicies> {
         self.0
             .data(
                 Method::GET,
@@ -409,7 +409,7 @@ impl Security<'_> {
             .await
     }
 
-    pub async fn delete_users(&self, users: &[SecurityId]) -> Result<Batch<User>> {
+    pub async fn delete_users(self, users: &[SecurityId]) -> Result<Batch<User>> {
         self.0
             .batch(
                 Method::DELETE,
@@ -420,7 +420,7 @@ impl Security<'_> {
             .await
     }
 
-    pub async fn create_role(&self, role_name: &str) -> Result<Batch<Role>> {
+    pub async fn create_role(self, role_name: &str) -> Result<Batch<Role>> {
         name(role_name)?;
         self.0
             .batch(
@@ -432,7 +432,7 @@ impl Security<'_> {
             .await
     }
 
-    pub async fn rename_role(&self, role: SecurityId, role_name: &str) -> Result<Batch<Role>> {
+    pub async fn rename_role(self, role: SecurityId, role_name: &str) -> Result<Batch<Role>> {
         name(role_name)?;
         self.0
             .batch(
@@ -444,7 +444,7 @@ impl Security<'_> {
             .await
     }
 
-    pub async fn delete_roles(&self, roles: &[SecurityId]) -> Result<Batch<Role>> {
+    pub async fn delete_roles(self, roles: &[SecurityId]) -> Result<Batch<Role>> {
         self.0
             .batch(
                 Method::DELETE,
@@ -492,7 +492,7 @@ impl Security<'_> {
 
     /// Retains the retrieved policy object, including its unmodeled fields.
     /// Replaces the name and policy without changing associations or checking a revision.
-    pub async fn edit_policy(&self, edit: &PolicyEdit) -> Result<Batch<Policy>> {
+    pub async fn edit_policy(self, edit: &PolicyEdit) -> Result<Batch<Policy>> {
         edit.invalid.check()?;
         name(&edit.name)?;
         let definition: PolicyFields = serde_json::from_value(edit.policy.clone())
@@ -508,7 +508,7 @@ impl Security<'_> {
             .await
     }
 
-    pub async fn delete_policies(&self, policies: &[SecurityId]) -> Result<Batch<Policy>> {
+    pub async fn delete_policies(self, policies: &[SecurityId]) -> Result<Batch<Policy>> {
         self.0
             .batch(
                 Method::DELETE,
@@ -554,12 +554,12 @@ impl Security<'_> {
             .await
     }
 
-    pub async fn edit_mapping_rule(&self, edit: &MappingRuleEdit) -> Result<Batch<MappingRule>> {
+    pub async fn edit_mapping_rule(self, edit: &MappingRuleEdit) -> Result<Batch<MappingRule>> {
         self.replace_mapping_rule(edit.id, &edit.name, &edit.rule)
             .await
     }
 
-    pub async fn delete_mapping_rules(&self, rules: &[SecurityId]) -> Result<Batch<MappingRule>> {
+    pub async fn delete_mapping_rules(self, rules: &[SecurityId]) -> Result<Batch<MappingRule>> {
         self.0
             .batch(
                 Method::DELETE,

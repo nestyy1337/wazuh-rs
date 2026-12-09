@@ -143,7 +143,7 @@ impl std::fmt::Debug for LogtestDecoder {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Detection<'a>(pub(crate) &'a ManagerClient);
 
 #[derive(Clone, Deserialize)]
@@ -163,7 +163,7 @@ impl std::fmt::Debug for ClosedSession {
 }
 
 impl Detection<'_> {
-    pub async fn close_logtest_session(&self, token: &SecretString) -> Result<ClosedSession> {
+    pub async fn close_logtest_session(self, token: &SecretString) -> Result<ClosedSession> {
         crate::types::segment("session", token.expose_secret())?;
         self.0
             .data(
@@ -174,23 +174,23 @@ impl Detection<'_> {
             )
             .await
     }
-    pub async fn rules(&self, query: &Query) -> Result<Batch<Rule>> {
+    pub async fn rules(self, query: &Query) -> Result<Batch<Rule>> {
         self.0
             .batch(Method::GET, &["rules"], &query.params()?, None)
             .await
     }
 
-    pub fn rules_pages(&self, query: Query) -> Pages<Rule> {
+    pub fn rules_pages(self, query: Query) -> Pages<Rule> {
         self.0.pages(vec!["rules".into()], query)
     }
 
-    pub async fn decoders(&self, query: &Query) -> Result<Batch<Decoder>> {
+    pub async fn decoders(self, query: &Query) -> Result<Batch<Decoder>> {
         self.0
             .batch(Method::GET, &["decoders"], &query.params()?, None)
             .await
     }
 
-    pub fn decoders_pages(&self, query: Query) -> Pages<Decoder> {
+    pub fn decoders_pages(self, query: Query) -> Pages<Decoder> {
         self.0.pages(vec!["decoders".into()], query)
     }
 
