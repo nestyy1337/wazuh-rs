@@ -127,6 +127,7 @@ pub struct SearchOptions {
     aggregations: BTreeMap<String, Aggregation>,
     aggregations_only: bool,
     from: usize,
+    search_after: Vec<Value>,
 }
 
 impl SearchOptions {
@@ -152,6 +153,15 @@ impl SearchOptions {
     /// stay within the indexer's 10,000 hit window; scroll for deeper reads.
     pub fn from(mut self, from: usize) -> Self {
         self.from = from;
+        self
+    }
+
+    /// Continues after a previous page's last hit, passing that hit's `sort`
+    /// values. Unlike `from`, this is not limited to the first 10,000 hits.
+    /// Every page needs the same explicit sort ending in a unique field, such
+    /// as `timestamp` then `id` for alerts, or equal values can repeat or skip.
+    pub fn search_after(mut self, values: Vec<Value>) -> Self {
+        self.search_after = values;
         self
     }
 
@@ -186,6 +196,24 @@ impl SearchOptions {
         if self.aggregations_only {
             body["size"] = json!(0);
         }
+        if !self.search_after.is_empty() {
+            if self.sort.is_empty() {
+                return Err(Error::invalid(
+                    "search_after",
+                    "needs an explicit sort ending in a unique field",
+                ));
+            }
+            if self.search_after.len() != self.sort.len() {
+                return Err(Error::invalid(
+                    "search_after",
+                    "needs one value per sort field",
+                ));
+            }
+            if self.from > 0 {
+                return Err(Error::invalid("from", "must be zero with search_after"));
+            }
+            body["search_after"] = json!(self.search_after);
+        }
         if self.from > 0 {
             let size = body["size"]
                 .as_u64()
@@ -204,6 +232,12 @@ impl SearchOptions {
     pub(crate) fn scroll_sort(&self) -> Result<bool> {
         if self.from > 0 {
             return Err(Error::invalid("from", "must be zero when scrolling"));
+        }
+        if !self.search_after.is_empty() {
+            return Err(Error::invalid(
+                "search_after",
+                "cannot be combined with scrolling",
+            ));
         }
         if self.aggregations_only || !self.aggregations.is_empty() {
             return Err(Error::invalid(

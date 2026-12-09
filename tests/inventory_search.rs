@@ -298,3 +298,75 @@ async fn offset_pages_stay_within_the_hit_window_and_never_scroll() {
     );
     assert_eq!(server.requests().len(), 1);
 }
+
+#[tokio::test]
+async fn search_after_pages_past_the_offset_window() {
+    let server = Server::start(|request| {
+        let after = request.body.get("search_after").cloned();
+        assert_eq!(request.body.get("from"), None);
+        assert_eq!(
+            request.body["sort"],
+            json!([{"timestamp":{"order":"asc","missing":"_last"}},{"id":{"order":"asc","missing":"_last"}}])
+        );
+        let hit = if after.is_none() {
+            json!({"_id":"a1","_index":"alerts","_source":{"id":"1.1"},"sort":[1_790_294_400_000_i64,"1.1"]})
+        } else {
+            assert_eq!(after, Some(json!([1_790_294_400_000_i64, "1.1"])));
+            json!({"_id":"a2","_index":"alerts","_source":{"id":"1.2"},"sort":[1_790_294_400_000_i64,"1.2"]})
+        };
+        Reply::json(200, search(json!([hit]), 20_000))
+    })
+    .await;
+    let client = server.indexer();
+    let ordered = || {
+        SearchOptions::new()
+            .sort("timestamp", SortOrder::Asc)
+            .sort("id", SortOrder::Asc)
+    };
+
+    let first = client
+        .search_alerts(&AlertQuery::new(interval()).page_size(1).options(ordered()))
+        .await
+        .unwrap();
+    let last = first.hits.hits.last().unwrap().sort.clone();
+    let second = client
+        .search_alerts(
+            &AlertQuery::new(interval())
+                .page_size(1)
+                .options(ordered().search_after(last)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.hits.hits[0].id, "a2");
+
+    let after = || vec![json!(1), json!("1.1")];
+    for (options, field) in [
+        (SearchOptions::new().search_after(after()), "search_after"),
+        (
+            SearchOptions::new()
+                .sort("timestamp", SortOrder::Asc)
+                .search_after(after()),
+            "search_after",
+        ),
+        (ordered().from(10).search_after(after()), "from"),
+    ] {
+        let error = client
+            .search_alerts(&AlertQuery::new(interval()).options(options))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidInput { field: f, .. } if f == field),
+            "{error:?}"
+        );
+    }
+    assert!(
+        client
+            .scroll_alerts(
+                &AlertQuery::new(interval()).options(ordered().search_after(after())),
+                Duration::from_secs(60),
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), 2);
+}
