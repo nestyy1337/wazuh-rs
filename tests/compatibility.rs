@@ -674,10 +674,7 @@ async fn image_compatibility() -> Result<()> {
             .ok_or("logtest did not match a rule")?
             .id;
         require(
-            match id {
-                wazuh_rs::inventory::NumericId::String(id) => id == "110001",
-                wazuh_rs::inventory::NumericId::Number(id) => id == 110001,
-            },
+            id.as_u64() == Some(110001),
             "logtest matched the wrong rule",
         )?;
     });

@@ -150,7 +150,7 @@ impl TimeRange {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CveId(String);
 impl CveId {
@@ -182,6 +182,17 @@ impl TryFrom<String> for CveId {
 impl From<CveId> for String {
     fn from(value: CveId) -> Self {
         value.0
+    }
+}
+impl fmt::Display for CveId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(&self.0)
+    }
+}
+impl std::str::FromStr for CveId {
+    type Err = Error;
+    fn from_str(value: &str) -> Result<Self> {
+        Self::new(value)
     }
 }
 

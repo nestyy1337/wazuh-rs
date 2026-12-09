@@ -31,7 +31,7 @@ pub struct Policy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Check {
-    pub id: crate::inventory::NumericId,
+    pub id: crate::NumericId,
     #[serde(default)]
     pub policy_id: Option<String>,
     #[serde(default)]

@@ -46,7 +46,7 @@ observation!(DaemonStats {
     metrics: BTreeMap<String, Value>,
     agents: Vec<AgentDaemonStats>,
 });
-observation!(AgentDaemonStats { id: crate::inventory::NumericId, uptime: String, metrics: BTreeMap<String, Value> });
+observation!(AgentDaemonStats { id: crate::NumericId, uptime: String, metrics: BTreeMap<String, Value> });
 
 /// Daemon names and states are open strings to retain future upstream values.
 #[derive(Debug, Clone, Serialize, Deserialize)]

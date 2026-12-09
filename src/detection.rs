@@ -1,8 +1,7 @@
 //! Rule and decoder reads and logtest sessions.
 
 use crate::{
-    Batch, Error, ManagerClient, Query, Result, SecretString, inventory::NumericId,
-    pagination::Pages,
+    Batch, Error, ManagerClient, NumericId, Query, Result, SecretString, pagination::Pages,
 };
 use reqwest::Method;
 use serde::{Deserialize, Serialize};

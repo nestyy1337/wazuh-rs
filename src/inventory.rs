@@ -1,6 +1,6 @@
 //! Per-agent syscollector inventory reads.
 
-use crate::{AgentId, Batch, ManagerClient, Query, Result, pagination::Pages};
+use crate::{AgentId, Batch, ManagerClient, NumericId, Query, Result, pagination::Pages};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,14 +15,6 @@ pub struct Scan {
     pub time: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
-}
-
-/// Wazuh returns some identifiers as strings and others as JSON numbers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum NumericId {
-    String(String),
-    Number(u64),
 }
 
 macro_rules! inventory_model {
