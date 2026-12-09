@@ -386,7 +386,12 @@ async fn configuration_inventory_and_registration_use_their_actual_envelopes() {
             assert!(r.query.is_empty());
             Reply::json(
                 200,
-                batch(json!([{"scan":{"id":0,"time":"2020-01-01T00:00:00Z"}}]), 1),
+                batch(
+                    json!([{"scan":{"id":0,"time":"2020-01-01T00:00:00Z"},
+                    "cpu":{"name":"Intel(R) Core(TM) Ultra 7 155H","cores":22,"mhz":3000.5},
+                    "ram":{"total":32147736,"free":1048576,"usage":96}}]),
+                    1,
+                ),
             )
         }
         ("POST", "/agents") => Reply::json(
@@ -411,7 +416,12 @@ async fn configuration_inventory_and_registration_use_their_actual_envelopes() {
         os.affected_items[0].scan.as_ref().unwrap().time.as_deref(),
         Some("2020-01-01T00:00:00Z")
     );
-    client.inventory().hardware(&agent).await.unwrap();
+    let hardware = client.inventory().hardware(&agent).await.unwrap();
+    let hardware = &hardware.affected_items[0];
+    let cpu = hardware.cpu.as_ref().unwrap();
+    assert_eq!(cpu.cores, Some(22));
+    assert_eq!(cpu.name.as_deref(), Some("Intel(R) Core(TM) Ultra 7 155H"));
+    assert_eq!(hardware.ram.as_ref().unwrap().total, Some(32147736));
     let registration = client.agents().register("host", "any").await.unwrap();
     assert!(!format!("{registration:?}").contains("registration-secret"));
     assert_eq!(registration.key.expose_secret(), "registration-secret");

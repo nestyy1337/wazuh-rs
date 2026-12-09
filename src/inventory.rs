@@ -101,10 +101,38 @@ inventory_model!(OsInventory {
     sysname: String,
     version: String
 });
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Cpu {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub cores: Option<u64>,
+    #[serde(default)]
+    pub mhz: Option<f64>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Memory sizes in kilobytes, as syscollector reports them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Ram {
+    #[serde(default)]
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub free: Option<u64>,
+    /// Percentage in use.
+    #[serde(default)]
+    pub usage: Option<u64>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
 inventory_model!(Hardware {
     board_serial: String,
-    cpu: Value,
-    ram: Value
+    cpu: Cpu,
+    ram: Ram
 });
 inventory_model!(Hotfix { hotfix: String });
 
