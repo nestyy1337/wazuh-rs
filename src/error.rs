@@ -387,6 +387,9 @@ impl Error {
         diagnostics
     }
 
+    /// The HTTP status of the response behind this error, when one arrived.
+    /// Match it to tell 401 from 403. An [`Error::Api`] can carry 200,
+    /// because Wazuh reports some failures only in the response body.
     pub fn status(&self) -> Option<StatusCode> {
         match self {
             Self::Http { status, .. } => Some(*status),
@@ -402,6 +405,7 @@ impl Error {
         }
     }
 
+    /// The response headers behind this error, when a response arrived.
     pub fn headers(&self) -> Option<&HeaderMap> {
         match self {
             Self::Http { headers, .. } => Some(headers),
@@ -417,6 +421,7 @@ impl Error {
         }
     }
 
+    /// The server's `Retry-After` delay, in seconds or as an HTTP date.
     pub fn retry_after(&self) -> Option<Duration> {
         retry_after(self.headers()?)
     }
