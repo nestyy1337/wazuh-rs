@@ -20,6 +20,7 @@ pub struct Scan {
 macro_rules! inventory_model {
     ($name:ident { $($field:ident: $ty:ty),* $(,)? }) => {
         #[derive(Debug, Clone, Serialize, Deserialize)]
+        #[non_exhaustive]
         pub struct $name {
             $(#[serde(default)] pub $field: Option<$ty>,)*
             #[serde(default)] pub scan: Option<Scan>,

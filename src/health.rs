@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 macro_rules! observation {
     ($name:ident { $($field:ident: $ty:ty),* $(,)? }) => {
         #[derive(Debug, Clone, Serialize, Deserialize)]
+        #[non_exhaustive]
         pub struct $name {
             $(#[serde(default)] pub $field: Option<$ty>,)*
             #[serde(flatten)] pub extra: BTreeMap<String, Value>,
