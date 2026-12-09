@@ -52,6 +52,47 @@ impl Pattern {
     }
 }
 
+/// An IP address or CIDR block for the `<srcip>` and `<dstip>` elements,
+/// which compare against the decoded address rather than the log text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use]
+pub struct IpMatch {
+    text: String,
+    negate: bool,
+}
+
+impl IpMatch {
+    /// An address such as `203.0.113.7`, or a block such as `10.20.0.0/16`.
+    /// The value is checked when the rule file is serialized.
+    pub fn new(address: impl Into<String>) -> Self {
+        Self {
+            text: address.into(),
+            negate: false,
+        }
+    }
+
+    /// Matches any address outside this one or this block.
+    pub fn negate(mut self) -> Self {
+        self.negate = true;
+        self
+    }
+
+    fn validate(&self, field: &'static str) -> Result<()> {
+        let (address, prefix) = match self.text.split_once('/') {
+            Some((address, prefix)) => (address, Some(prefix)),
+            None => (self.text.as_str(), None),
+        };
+        let Ok(address) = address.parse::<std::net::IpAddr>() else {
+            return Err(Error::invalid(field, "must be an IP address or CIDR block"));
+        };
+        let max = if address.is_ipv4() { 32 } else { 128 };
+        if prefix.is_some_and(|prefix| !prefix.parse::<u8>().is_ok_and(|p| p <= max)) {
+            return Err(Error::invalid(field, "has an invalid CIDR prefix"));
+        }
+        Ok(())
+    }
+}
+
 /// Key lookups in a manager CDB list. The list must be configured separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -73,6 +114,7 @@ pub struct CustomRule {
     groups: Vec<String>,
     fields: Vec<(String, Pattern)>,
     patterns: Vec<(&'static str, Pattern)>,
+    addresses: Vec<(&'static str, IpMatch)>,
     lists: Vec<(String, String, ListLookup)>,
 }
 
@@ -87,6 +129,7 @@ impl CustomRule {
             groups: Vec::new(),
             fields: Vec::new(),
             patterns: Vec::new(),
+            addresses: Vec::new(),
             lists: Vec::new(),
         }
     }
@@ -107,15 +150,50 @@ impl CustomRule {
         self
     }
 
-    /// Multiple fields are AND conditions. Static fields such as srcip require
-    /// their own Wazuh elements and are not supported by this method.
+    /// Multiple fields are AND conditions. Static fields have their own
+    /// elements: use `srcip`, `dstip`, `user` or `url` for those.
     pub fn field(mut self, name: impl Into<String>, pattern: Pattern) -> Self {
         self.fields.push((name.into(), pattern));
         self
     }
 
+    /// Searches the whole log text. Different elements are AND conditions;
+    /// Wazuh concatenates a repeated element, so each may appear once.
     pub fn regex(mut self, pattern: Pattern) -> Self {
         self.patterns.push(("regex", pattern));
+        self
+    }
+
+    /// The `<match>` element: like `regex`, and usually written with
+    /// [`RegexType::OsMatch`] for a plain substring test. Combine it with
+    /// `regex` for two independent conditions on the log text.
+    pub fn matches(mut self, pattern: Pattern) -> Self {
+        self.patterns.push(("match", pattern));
+        self
+    }
+
+    /// Compares the decoded source address, such as an sshd client.
+    pub fn srcip(mut self, address: IpMatch) -> Self {
+        self.addresses.push(("srcip", address));
+        self
+    }
+
+    /// Compares the decoded destination address.
+    pub fn dstip(mut self, address: IpMatch) -> Self {
+        self.addresses.push(("dstip", address));
+        self
+    }
+
+    /// Compares the decoded `dstuser`, or `srcuser` when an event has no
+    /// destination user (Wazuh 4.14.8 `analysisd/rules.c`).
+    pub fn user(mut self, pattern: Pattern) -> Self {
+        self.patterns.push(("user", pattern));
+        self
+    }
+
+    /// Compares the decoded `url`.
+    pub fn url(mut self, pattern: Pattern) -> Self {
+        self.patterns.push(("url", pattern));
         self
     }
 
@@ -202,6 +280,16 @@ impl CustomRule {
             }
             text("pattern", &pattern.text)?;
         }
+        let mut seen = HashSet::new();
+        for (name, address) in &self.addresses {
+            if !seen.insert(name) {
+                return Err(Error::invalid(
+                    "address",
+                    "repeated elements concatenate in Wazuh; use one CIDR block",
+                ));
+            }
+            address.validate(name)?;
+        }
         for (field, path, _) in &self.lists {
             token("list", field)?;
             if !path.starts_with("etc/lists/")
@@ -218,6 +306,7 @@ impl CustomRule {
             && self.parents.is_empty()
             && self.fields.is_empty()
             && self.patterns.is_empty()
+            && self.addresses.is_empty()
             && self.lists.is_empty()
         {
             return Err(Error::invalid("rule", "must have a matching condition"));
@@ -244,6 +333,14 @@ impl CustomRule {
         }
         for (name, pattern) in &self.patterns {
             pattern_element(xml, name, None, pattern);
+        }
+        for (name, address) in &self.addresses {
+            let negate = if address.negate { "yes" } else { "no" };
+            let _ = writeln!(
+                xml,
+                "    <{name} negate=\"{negate}\">{}</{name}>",
+                address.text
+            );
         }
         for (name, pattern) in &self.fields {
             pattern_element(xml, "field", Some(name), pattern);

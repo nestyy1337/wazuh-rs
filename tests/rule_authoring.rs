@@ -4,7 +4,7 @@ use common::{Reply, Server, batch};
 use serde_json::json;
 use wazuh_rs::{
     content::ContentKind,
-    rule_authoring::{CustomRule, ListLookup, Pattern, RegexType, RuleFile},
+    rule_authoring::{CustomRule, IpMatch, ListLookup, Pattern, RegexType, RuleFile},
 };
 
 fn fixture() -> CustomRule {
@@ -142,4 +142,61 @@ fn rejects_invalid_rules_and_parser_ambiguities() {
                 .is_ok()
         );
     }
+}
+
+#[test]
+fn serializes_decoded_field_elements() {
+    let xml = RuleFile::new("playground")
+        .rule(
+            CustomRule::new(
+                100102,
+                10,
+                "deploy logged in from outside the staff network",
+            )
+            .if_sid(5715)
+            .user(Pattern::new("^deploy$", RegexType::OsRegex))
+            .srcip(IpMatch::new("10.20.0.0/16").negate()),
+        )
+        .rule(
+            CustomRule::new(100101, 12, "UNION SELECT answered with 200")
+                .if_sid(31106)
+                .matches(Pattern::new("UNION", RegexType::OsMatch))
+                .regex(Pattern::new(r"SELECT\s", RegexType::Pcre2))
+                .url(Pattern::new("^/index.php", RegexType::OsRegex))
+                .dstip(IpMatch::new("2001:db8::1")),
+        )
+        .to_xml()
+        .unwrap();
+    assert!(xml.contains(r#"<user type="osregex" negate="no">^deploy$</user>"#));
+    assert!(xml.contains(r#"<srcip negate="yes">10.20.0.0/16</srcip>"#));
+    assert!(xml.contains(r#"<match type="osmatch" negate="no">UNION</match>"#));
+    assert!(xml.contains(r#"<regex type="pcre2" negate="no">SELECT\s</regex>"#));
+    assert!(xml.contains(r#"<url type="osregex" negate="no">^/index.php</url>"#));
+    assert!(xml.contains(r#"<dstip negate="no">2001:db8::1</dstip>"#));
+
+    for (address, valid) in [
+        ("203.0.113.7", true),
+        ("10.20.0.0/16", true),
+        ("10.20.0.0/33", false),
+        ("2001:db8::/129", false),
+        ("10.20.0.0/", false),
+        ("staff-network", false),
+    ] {
+        let result = RuleFile::new("playground")
+            .rule(
+                CustomRule::new(100100, 5, "address check")
+                    .if_sid(5715)
+                    .srcip(IpMatch::new(address)),
+            )
+            .to_xml();
+        assert_eq!(result.is_ok(), valid, "{address}");
+    }
+    let repeated = RuleFile::new("playground")
+        .rule(
+            CustomRule::new(100100, 5, "repeated")
+                .srcip(IpMatch::new("192.0.2.1"))
+                .srcip(IpMatch::new("192.0.2.2")),
+        )
+        .to_xml();
+    assert!(repeated.is_err());
 }
