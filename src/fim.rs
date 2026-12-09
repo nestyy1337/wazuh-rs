@@ -4,6 +4,7 @@ use crate::{
     AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
     pagination::Pages,
     poll::{self, Observation, WaitOptions, WaitOutcome},
+    types::wazuh_time,
 };
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,17 @@ pub struct LastScan {
     pub end: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl LastScan {
+    pub fn start_time(&self) -> Result<Option<jiff::Timestamp>> {
+        wazuh_time(self.start.as_deref())
+    }
+
+    /// `None` while a scan is running.
+    pub fn end_time(&self) -> Result<Option<jiff::Timestamp>> {
+        wazuh_time(self.end.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

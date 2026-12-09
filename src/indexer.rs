@@ -9,7 +9,7 @@ use crate::{
     AgentId, ConnectionOptions, Error, HttpResponse, RequestBody, RequestOptions, Result,
     SecretString,
     transport::{JsonResponse, Transport, basic, bearer},
-    types::{Deferred, segment},
+    types::{Deferred, segment, wazuh_time},
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::HeaderValue};
@@ -460,6 +460,13 @@ pub struct Alert {
     pub syscheck: Option<Value>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl Alert {
+    /// When the manager raised the alert.
+    pub fn time(&self) -> Result<Option<Timestamp>> {
+        wazuh_time(self.timestamp.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

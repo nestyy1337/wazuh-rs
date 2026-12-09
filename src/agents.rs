@@ -2,7 +2,9 @@
 
 use crate::{
     Acknowledgement, AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
-    SecretString, pagination::Pages, types::segment,
+    SecretString,
+    pagination::Pages,
+    types::{segment, wazuh_time},
 };
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -34,6 +36,19 @@ pub struct Agent {
     pub group_config_status: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl Agent {
+    /// When the agent last reported, or `None` for the manager (agent 000),
+    /// whose keepalive Wazuh reports as year 9999, and for agents that never
+    /// connected.
+    pub fn last_keep_alive_time(&self) -> Result<Option<jiff::Timestamp>> {
+        wazuh_time(self.last_keep_alive.as_deref())
+    }
+
+    pub fn date_added_time(&self) -> Result<Option<jiff::Timestamp>> {
+        wazuh_time(self.date_added.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
