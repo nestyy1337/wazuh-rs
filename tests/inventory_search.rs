@@ -77,6 +77,12 @@ async fn shared_options_sort_and_decode_aggregations_without_hiding_limits() {
         assert_eq!(request.body["sort"], json!([{"timestamp":{"order":"asc","missing":"_last"}}]));
         assert_eq!(request.body["aggs"]["agents"]["terms"], json!({"field":"agent.id","size":2,"show_term_doc_count_error":true}));
         assert_eq!(request.body["aggs"]["timeline"]["date_histogram"]["fixed_interval"], "1h");
+        assert_eq!(request.body["aggs"]["timeline"]["date_histogram"].get("extended_bounds"), None);
+        assert_eq!(
+            request.body["aggs"]["gaps"]["date_histogram"],
+            json!({"field":"timestamp","fixed_interval":"1h","min_doc_count":0,
+                "extended_bounds":{"min":1_790_294_400_000_i64,"max":1_790_380_800_000_i64}})
+        );
         assert_eq!(request.body["aggs"]["distinct"]["cardinality"]["field"], "agent.id");
         let mut response = search(json!([]), 9);
         response["aggregations"] = json!({
@@ -91,6 +97,10 @@ async fn shared_options_sort_and_decode_aggregations_without_hiding_limits() {
         .sort("timestamp", SortOrder::Asc)
         .aggregate("agents", Aggregation::terms("agent.id", 2))
         .aggregate("timeline", Aggregation::date_histogram("timestamp", "1h"))
+        .aggregate(
+            "gaps",
+            Aggregation::date_histogram_over("timestamp", "1h", &interval()),
+        )
         .aggregate(
             "distinct",
             Aggregation::Raw(json!({"cardinality":{"field":"agent.id"}})),

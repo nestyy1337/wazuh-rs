@@ -284,6 +284,13 @@ impl AlertQuery {
             .push(json!({"term": {"agent.id": agent.as_str()}}));
         self
     }
+    /// Matches the agent name recorded in each document. Names can be reused
+    /// after re-enrollment; prefer `agent` when the ID is known.
+    pub fn agent_name(mut self, name: impl Into<String>) -> Self {
+        self.filters
+            .push(json!({"term": {"agent.name": name.into()}}));
+        self
+    }
     pub fn minimum_level(mut self, level: u8) -> Self {
         self.filters
             .push(json!({"range": {"rule.level": {"gte": level}}}));
@@ -355,6 +362,13 @@ impl VulnerabilityQuery {
     pub fn agent(mut self, agent: &AgentId) -> Self {
         self.filters
             .push(json!({"term": {"agent.id": agent.as_str()}}));
+        self
+    }
+    /// Matches the agent name recorded in each document. Names can be reused
+    /// after re-enrollment; prefer `agent` when the ID is known.
+    pub fn agent_name(mut self, name: impl Into<String>) -> Self {
+        self.filters
+            .push(json!({"term": {"agent.name": name.into()}}));
         self
     }
     pub fn cve(mut self, id: &CveId) -> Self {

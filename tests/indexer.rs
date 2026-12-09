@@ -27,6 +27,7 @@ async fn typed_queries_use_indexer_auth_and_preserve_evidence_fields() {
             ));
             assert_eq!(request.body["size"],20);
             assert!(request.body.to_string().contains("syscheck.sha256_after"));
+            assert!(request.body["query"]["bool"]["filter"].as_array().unwrap().contains(&json!({"term":{"agent.name":"web-01"}})));
             Reply::json(200,search(json!([{"_id":"a1","_index":"wazuh-alerts-4.x-test","_source":{
                 "timestamp":"2026-09-25T12:00:00Z","agent":{"id":"001"},
                 "rule":{"id":"5710","level":10,"description":"synthetic alert"},"custom":{"retained":true},
@@ -39,6 +40,7 @@ async fn typed_queries_use_indexer_auth_and_preserve_evidence_fields() {
     let query = AlertQuery::new(interval())
         .agent(&agent)
         .minimum_level(10)
+        .agent_name("web-01")
         .indicator(&Indicator::file_hash("a".repeat(64)).unwrap())
         .page_size(20);
     let alerts = client.search_alerts(&query).await.unwrap();

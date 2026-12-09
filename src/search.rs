@@ -1,6 +1,6 @@
 //! Shared indexer sorting and aggregation options.
 
-use crate::{Error, Result};
+use crate::{Error, Result, indexer::TimeRange};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -21,6 +21,8 @@ pub enum Aggregation {
     DateHistogram {
         field: String,
         fixed_interval: String,
+        /// Emits empty buckets across this range, so gaps stay visible.
+        bounds: Option<TimeRange>,
     },
     /// Indexer DSL, including nested aggregations and metrics.
     Raw(Value),
@@ -38,6 +40,22 @@ impl Aggregation {
         Self::DateHistogram {
             field: field.into(),
             fixed_interval: fixed_interval.into(),
+            bounds: None,
+        }
+    }
+
+    /// A date histogram with a bucket for every interval in `range`, including
+    /// empty ones. The plain histogram omits empty intervals at the edges and
+    /// returns nothing for a window without documents.
+    pub fn date_histogram_over(
+        field: impl Into<String>,
+        fixed_interval: impl Into<String>,
+        range: &TimeRange,
+    ) -> Self {
+        Self::DateHistogram {
+            field: field.into(),
+            fixed_interval: fixed_interval.into(),
+            bounds: Some(range.clone()),
         }
     }
 
@@ -53,6 +71,7 @@ impl Aggregation {
             Self::DateHistogram {
                 field,
                 fixed_interval,
+                bounds,
             } => {
                 field_name(field)?;
                 let number_end = fixed_interval
@@ -68,7 +87,15 @@ impl Aggregation {
                         "must be positive with unit ms, s, m, h or d",
                     ));
                 }
-                Ok(json!({"date_histogram":{"field":field,"fixed_interval":fixed_interval}}))
+                let mut histogram = json!({"field":field,"fixed_interval":fixed_interval});
+                if let Some(range) = bounds {
+                    histogram["min_doc_count"] = json!(0);
+                    histogram["extended_bounds"] = json!({
+                        "min": range.start().as_millisecond(),
+                        "max": range.end().as_millisecond(),
+                    });
+                }
+                Ok(json!({"date_histogram":histogram}))
             }
             Self::Raw(value)
                 if value.is_object() && value.as_object().is_some_and(|v| !v.is_empty()) =>
@@ -107,8 +134,10 @@ impl SearchOptions {
         Self::default()
     }
 
-    /// Adds a sort field. Use a unique final field when ordering equal timestamps.
-    /// Missing values sort last. Sorting does not create historical state data.
+    /// Adds a sort field. Any sort field replaces the query type's default
+    /// order, such as newest-first for alerts, so add every field you need.
+    /// Use a unique final field when ordering equal timestamps. Missing values
+    /// sort last. Sorting does not create historical state data.
     pub fn sort(mut self, field: impl Into<String>, order: SortOrder) -> Self {
         self.sort.push((field.into(), order));
         self
