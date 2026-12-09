@@ -197,6 +197,14 @@ pub struct TermsBucket {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl TermsBucket {
+    /// The key of a keyword or text aggregation. Numeric and boolean keys
+    /// return `None`; read them from `key` directly.
+    pub fn key_str(&self) -> Option<&str> {
+        self.key.as_str()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TermsAggregation {
@@ -210,15 +218,30 @@ pub struct TermsAggregation {
 }
 
 impl TermsAggregation {
-    /// Checks reported bucket/count limits. Also check `SearchResponse::is_complete`.
-    /// Document counts are not distinct endpoint counts.
-    pub fn is_exact(&self) -> bool {
+    /// More values matched than the requested bucket size; their documents
+    /// are counted in `sum_other_doc_count`. Normal for a top-N. An unreported
+    /// count is treated as more values.
+    pub fn has_more_values(&self) -> bool {
+        self.sum_other_doc_count != Some(0)
+    }
+
+    /// Every listed bucket's count is exact. Counts can be overestimated when
+    /// a shard's top values differ from the global ones; an unreported error
+    /// bound is treated as inexact.
+    pub fn counts_exact(&self) -> bool {
         self.doc_count_error_upper_bound == Some(0)
-            && self.sum_other_doc_count == Some(0)
             && self
                 .buckets
                 .iter()
                 .all(|b| b.doc_count_error_upper_bound.is_none_or(|n| n == 0))
+    }
+
+    /// Every matching value is listed with an exact count: no more values and
+    /// exact counts. Needed when a missing value matters, such as an endpoint
+    /// left out of a hunt. Also check `SearchResponse::is_complete`, and note
+    /// that counts are documents, not distinct endpoints.
+    pub fn is_complete(&self) -> bool {
+        !self.has_more_values() && self.counts_exact()
     }
 }
 

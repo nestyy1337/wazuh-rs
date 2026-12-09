@@ -25,10 +25,10 @@ async fn main() -> common::Result<()> {
     let result = client.search_inventory(&query).await?;
     let agents: TermsAggregation = result.aggregation("agents")?;
     eprintln!(
-        "Complete search: {}; truncated hit page: {}; exact agent buckets: {}",
+        "Complete search: {}; truncated hit page: {}; every agent listed: {}",
         result.is_complete(),
         result.is_truncated(),
-        agents.is_exact()
+        agents.is_complete()
     );
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())

@@ -214,7 +214,7 @@ async fn inventory_search_case(indexer: &IndexerClient, kind: InventoryKind) -> 
     }
     let terms: TermsAggregation = result.aggregation("agents")?;
     require(
-        terms.is_exact()
+        terms.is_complete()
             && terms.buckets.len() == 2
             && terms.buckets.iter().all(|b| b.doc_count == 1),
         "inventory aggregation incorrect",
@@ -804,7 +804,7 @@ async fn image_compatibility() -> Result<()> {
         )?;
         let terms: TermsAggregation = result.aggregation("agents")?;
         require(
-            terms.is_exact() && terms.buckets.len() == 1 && terms.buckets[0].doc_count == 3,
+            terms.is_complete() && terms.buckets.len() == 1 && terms.buckets[0].doc_count == 3,
             "alert aggregation incorrect",
         )?;
         let timeline: DateHistogramAggregation = result.aggregation("timeline")?;
@@ -824,7 +824,7 @@ async fn image_compatibility() -> Result<()> {
         let packages: TermsAggregation = result.aggregation("packages")?;
         require(
             result.is_complete()
-                && packages.is_exact()
+                && packages.is_complete()
                 && packages.buckets.len() == 1
                 && packages.buckets[0].key == "fixture-package",
             "vulnerability aggregation incorrect",

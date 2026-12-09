@@ -101,7 +101,8 @@ async fn shared_options_sort_and_decode_aggregations_without_hiding_limits() {
         .await
         .unwrap();
     let terms: TermsAggregation = result.aggregation("agents").unwrap();
-    assert!(!terms.is_exact());
+    assert!(terms.has_more_values());
+    assert!(!terms.is_complete());
     assert_eq!(terms.sum_other_doc_count, Some(4));
     assert_eq!(terms.buckets[0].extra["nested"]["value"], 3);
     let timeline: DateHistogramAggregation = result.aggregation("timeline").unwrap();
@@ -122,9 +123,12 @@ async fn shared_options_sort_and_decode_aggregations_without_hiding_limits() {
         json!({"buckets":[],"sum_other_doc_count":0,"doc_count_error_upper_bound":0}),
     )
     .unwrap();
-    assert!(exact.is_exact());
+    assert!(exact.is_complete());
     let unknown: TermsAggregation = serde_json::from_value(json!({"buckets":[]})).unwrap();
-    assert!(!unknown.is_exact());
+    assert!(!unknown.is_complete());
+    let top: TermsAggregation = serde_json::from_value(json!({"buckets":[{"key":"001","doc_count":5}],"sum_other_doc_count":7,"doc_count_error_upper_bound":0})).unwrap();
+    assert!(top.has_more_values() && top.counts_exact());
+    assert_eq!(top.buckets[0].key_str(), Some("001"));
 }
 
 #[tokio::test]
