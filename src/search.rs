@@ -1,7 +1,7 @@
 //! Shared indexer sorting and aggregation options.
 
 use crate::{Error, Result, indexer::TimeRange};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -232,6 +232,12 @@ impl TermsBucket {
     pub fn key_str(&self) -> Option<&str> {
         self.key.as_str()
     }
+
+    /// Decodes a nested aggregation requested with [`Aggregation::Raw`], such
+    /// as the top description under each rule ID bucket.
+    pub fn aggregation<A: DeserializeOwned>(&self, name: &str) -> Result<A> {
+        nested(&self.extra, name)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,6 +290,20 @@ pub struct DateHistogramBucket {
     pub doc_count: u64,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl DateHistogramBucket {
+    /// Decodes a nested aggregation requested with [`Aggregation::Raw`].
+    pub fn aggregation<A: DeserializeOwned>(&self, name: &str) -> Result<A> {
+        nested(&self.extra, name)
+    }
+}
+
+fn nested<A: DeserializeOwned>(extra: &BTreeMap<String, Value>, name: &str) -> Result<A> {
+    let value = extra
+        .get(name)
+        .ok_or(Error::protocol("requested aggregation is missing"))?;
+    serde_json::from_value(value.clone()).map_err(Error::decode)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

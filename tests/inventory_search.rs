@@ -86,7 +86,7 @@ async fn shared_options_sort_and_decode_aggregations_without_hiding_limits() {
         assert_eq!(request.body["aggs"]["distinct"]["cardinality"]["field"], "agent.id");
         let mut response = search(json!([]), 9);
         response["aggregations"] = json!({
-            "agents":{"buckets":[{"key":"001","doc_count":5,"doc_count_error_upper_bound":1,"nested":{"value":3}}],"doc_count_error_upper_bound":1,"sum_other_doc_count":4},
+            "agents":{"buckets":[{"key":"001","doc_count":5,"doc_count_error_upper_bound":1,"nested":{"value":3},"descriptions":{"buckets":[{"key":"sshd: brute force","doc_count":5}],"sum_other_doc_count":0,"doc_count_error_upper_bound":0}}],"doc_count_error_upper_bound":1,"sum_other_doc_count":4},
             "timeline":{"buckets":[{"key":0,"key_as_string":"1970-01-01T00:00:00Z","doc_count":9}]},
             "distinct":{"value":3}
         });
@@ -115,6 +115,13 @@ async fn shared_options_sort_and_decode_aggregations_without_hiding_limits() {
     assert!(!terms.is_complete());
     assert_eq!(terms.sum_other_doc_count, Some(4));
     assert_eq!(terms.buckets[0].extra["nested"]["value"], 3);
+    let descriptions: TermsAggregation = terms.buckets[0].aggregation("descriptions").unwrap();
+    assert_eq!(descriptions.buckets[0].key_str(), Some("sshd: brute force"));
+    assert!(
+        terms.buckets[0]
+            .aggregation::<TermsAggregation>("absent")
+            .is_err()
+    );
     let timeline: DateHistogramAggregation = result.aggregation("timeline").unwrap();
     assert_eq!(timeline.buckets[0].key, 0);
     assert_eq!(result.aggregations["distinct"]["value"], 3);
