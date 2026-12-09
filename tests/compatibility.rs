@@ -965,11 +965,22 @@ async fn image_compatibility() -> Result<()> {
             !created.key.expose_secret().is_empty(),
             "registration key missing",
         )?;
-        let registered = successful(manager.agents().get(&created.id).await?)?;
-        require(
-            registered.affected_items.len() == 1,
-            "registered agent cannot be read back",
-        )?;
+        // A registered agent can take a moment to reach the agent database:
+        // CI on 4.14.11 read it back 10 ms after registration and got item
+        // failure 1701. Only that code means "not yet"; anything else fails.
+        eventually(|| async {
+            let registered = manager.agents().get(&created.id).await?;
+            if !registered.failed_items.is_empty()
+                && registered
+                    .failed_items
+                    .iter()
+                    .all(|failure| failure.error.code == 1701)
+            {
+                return Ok(false);
+            }
+            Ok(successful(registered)?.affected_items.len() == 1)
+        })
+        .await?;
         let removed = successful(
             manager
                 .agents()
