@@ -173,7 +173,7 @@ impl Health<'_> {
 
     /// An empty daemon list selects all available daemons.
     pub async fn agent_daemon_stats(
-        &self,
+        self,
         agent: &AgentId,
         daemons: &[Daemon],
     ) -> Result<Batch<DaemonStats>> {
@@ -257,7 +257,7 @@ impl Health<'_> {
     }
 
     pub async fn node_daemon_stats(
-        &self,
+        self,
         node: &str,
         daemons: &[Daemon],
     ) -> Result<Batch<DaemonStats>> {

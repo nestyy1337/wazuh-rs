@@ -614,7 +614,7 @@ impl IndexerSecurity<'_> {
     }
 
     pub async fn put_role_mapping(
-        &self,
+        self,
         name: &str,
         mapping: &RoleMappingDefinition,
     ) -> Result<Mutation> {
@@ -646,7 +646,7 @@ impl IndexerSecurity<'_> {
     }
 
     async fn read<T: DeserializeOwned>(
-        &self,
+        self,
         method: Method,
         path: &[&str],
         body: Option<&Value>,

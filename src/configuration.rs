@@ -101,7 +101,7 @@ impl Configuration<'_> {
     /// Inspects custom ruleset synchronization, not activation. An empty list
     /// selects all visible nodes; a disabled cluster remains an error.
     pub async fn ruleset_synchronization(
-        &self,
+        self,
         nodes: &[&str],
     ) -> Result<Batch<RulesetSynchronization>> {
         let query = nodes_query(nodes)?;
@@ -119,7 +119,7 @@ impl Configuration<'_> {
     /// current merged file. Cached `group_config_status` is not an upload receipt.
     /// The upstream checksum route is deprecated but present in the 4.14 target.
     pub async fn wait_for_synchronization(
-        &self,
+        self,
         agent: &AgentId,
         options: WaitOptions,
     ) -> Result<WaitOutcome<Batch<Synchronization>>> {
@@ -242,7 +242,7 @@ impl Configuration<'_> {
     /// Waits for exact active endpoint settings. This is not an ingestion check
     /// or proof that a particular configuration upload caused those settings.
     pub async fn wait_for_active(
-        &self,
+        self,
         agent: &AgentId,
         component: &str,
         configuration: &str,

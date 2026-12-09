@@ -214,7 +214,7 @@ impl Upgrades<'_> {
     /// No automatic replay after uncertain delivery. Returned tasks are receipts,
     /// not proof that agents upgraded. Inspect `failed_items` as well.
     pub async fn submit(
-        &self,
+        self,
         targets: &AgentTargets,
         options: &UpgradeOptions,
     ) -> Result<Batch<UpgradeTask>> {
@@ -244,7 +244,7 @@ impl Upgrades<'_> {
     }
 
     pub async fn submit_custom(
-        &self,
+        self,
         targets: &AgentTargets,
         wpk: &CustomWpk,
     ) -> Result<Batch<UpgradeTask>> {
@@ -289,7 +289,7 @@ impl Tasks<'_> {
     /// Binds both task and endpoint identity. Unknown statuses and partial
     /// batches stop for inspection. Ready can include a failed/cancelled task.
     pub async fn wait_for_upgrade(
-        &self,
+        self,
         receipt: &UpgradeTask,
         options: WaitOptions,
     ) -> Result<WaitOutcome<Batch<Task>>> {

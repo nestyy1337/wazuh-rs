@@ -78,7 +78,7 @@ impl Sca<'_> {
             .await
     }
     pub async fn checks(
-        &self,
+        self,
         agent: &AgentId,
         policy: &str,
         query: &Query,

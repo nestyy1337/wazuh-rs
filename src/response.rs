@@ -70,7 +70,7 @@ pub struct DispatchReceipt {
 pub struct ActiveResponse<'a>(pub(crate) &'a ManagerClient);
 impl ActiveResponse<'_> {
     pub async fn dispatch(
-        &self,
+        self,
         targets: &AgentTargets,
         command: &ResponseCommand,
     ) -> Result<DispatchReceipt> {

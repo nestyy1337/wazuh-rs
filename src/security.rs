@@ -347,7 +347,7 @@ impl Security<'_> {
     }
 
     pub async fn actions(
-        &self,
+        self,
         endpoint: Option<&str>,
     ) -> Result<BTreeMap<String, ActionDescription>> {
         let query = endpoint
@@ -360,7 +360,7 @@ impl Security<'_> {
     }
 
     pub async fn resources(
-        &self,
+        self,
         resource: Option<&str>,
     ) -> Result<BTreeMap<String, ResourceDescription>> {
         let query = resource
@@ -376,11 +376,7 @@ impl Security<'_> {
     list!(policies, Policy, "policies", policies_pages);
     list!(mapping_rules, MappingRule, "rules", mapping_rules_pages);
 
-    pub async fn create_user(
-        &self,
-        username: &str,
-        password: &SecretString,
-    ) -> Result<Batch<User>> {
+    pub async fn create_user(self, username: &str, password: &SecretString) -> Result<Batch<User>> {
         name(username)?;
         password_nonempty(password)?;
         self.0
@@ -394,7 +390,7 @@ impl Security<'_> {
     }
 
     pub async fn change_password(
-        &self,
+        self,
         user: SecurityId,
         password: &SecretString,
     ) -> Result<Batch<User>> {
@@ -456,7 +452,7 @@ impl Security<'_> {
     }
 
     pub async fn create_policy(
-        &self,
+        self,
         policy_name: &str,
         definition: &PolicyDefinition,
     ) -> Result<Batch<Policy>> {
@@ -474,7 +470,7 @@ impl Security<'_> {
     /// Full replacement of the submitted name and policy, with no atomic
     /// concurrency token. Association edits use separate methods.
     pub async fn replace_policy(
-        &self,
+        self,
         policy: SecurityId,
         policy_name: &str,
         definition: &PolicyDefinition,
@@ -520,7 +516,7 @@ impl Security<'_> {
     }
 
     pub async fn create_mapping_rule(
-        &self,
+        self,
         rule_name: &str,
         rule: &Value,
     ) -> Result<Batch<MappingRule>> {
@@ -537,7 +533,7 @@ impl Security<'_> {
     }
 
     pub async fn replace_mapping_rule(
-        &self,
+        self,
         id: SecurityId,
         rule_name: &str,
         rule: &Value,
@@ -570,11 +566,7 @@ impl Security<'_> {
             .await
     }
 
-    pub async fn assign_roles(
-        &self,
-        user: SecurityId,
-        roles: &[SecurityId],
-    ) -> Result<Batch<User>> {
+    pub async fn assign_roles(self, user: SecurityId, roles: &[SecurityId]) -> Result<Batch<User>> {
         self.0
             .batch(
                 Method::POST,
@@ -585,11 +577,7 @@ impl Security<'_> {
             .await
     }
 
-    pub async fn remove_roles(
-        &self,
-        user: SecurityId,
-        roles: &[SecurityId],
-    ) -> Result<Batch<User>> {
+    pub async fn remove_roles(self, user: SecurityId, roles: &[SecurityId]) -> Result<Batch<User>> {
         self.0
             .batch(
                 Method::DELETE,
@@ -601,7 +589,7 @@ impl Security<'_> {
     }
 
     pub async fn assign_policies(
-        &self,
+        self,
         role: SecurityId,
         policies: &[SecurityId],
     ) -> Result<Batch<Role>> {
@@ -616,7 +604,7 @@ impl Security<'_> {
     }
 
     pub async fn remove_policies(
-        &self,
+        self,
         role: SecurityId,
         policies: &[SecurityId],
     ) -> Result<Batch<Role>> {
@@ -631,7 +619,7 @@ impl Security<'_> {
     }
 
     pub async fn assign_mapping_rules(
-        &self,
+        self,
         role: SecurityId,
         rules: &[SecurityId],
     ) -> Result<Batch<Role>> {
@@ -646,7 +634,7 @@ impl Security<'_> {
     }
 
     pub async fn remove_mapping_rules(
-        &self,
+        self,
         role: SecurityId,
         rules: &[SecurityId],
     ) -> Result<Batch<Role>> {

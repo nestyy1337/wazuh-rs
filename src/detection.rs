@@ -196,7 +196,7 @@ impl Detection<'_> {
 
     /// Optional session tokens allow testing stateful detection rules.
     pub async fn logtest(
-        &self,
+        self,
         event: &str,
         location: &str,
         log_format: &str,

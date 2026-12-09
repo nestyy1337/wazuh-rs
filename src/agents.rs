@@ -214,7 +214,7 @@ impl Agents<'_> {
     }
 
     pub async fn assign_group_many(
-        &self,
+        self,
         targets: &AgentTargets,
         group: &str,
     ) -> Result<Batch<AgentId>> {
@@ -225,7 +225,7 @@ impl Agents<'_> {
     /// Changes membership for explicit targets. Inspect batch failures and wait
     /// for configuration synchronization separately.
     pub async fn assign_group_many_with_mode(
-        &self,
+        self,
         targets: &AgentTargets,
         group: &str,
         mode: GroupAssignment,
@@ -245,7 +245,7 @@ impl Agents<'_> {
     }
 
     pub async fn remove_from_group_many(
-        &self,
+        self,
         targets: &AgentTargets,
         group: &str,
     ) -> Result<Batch<AgentId>> {
@@ -263,7 +263,7 @@ impl Agents<'_> {
 
     /// Changes one endpoint's membership without waiting for synchronization.
     pub async fn assign_group_with_mode(
-        &self,
+        self,
         agent: &AgentId,
         group: &str,
         mode: GroupAssignment,
@@ -295,7 +295,7 @@ impl Agents<'_> {
             .await
     }
     pub async fn group_configuration(
-        &self,
+        self,
         group: &str,
         query: &Query,
     ) -> Result<Batch<GroupConfiguration>> {
@@ -320,7 +320,7 @@ impl Agents<'_> {
             .await
     }
     pub async fn active_configuration(
-        &self,
+        self,
         agent: &AgentId,
         component: &str,
         configuration: &str,

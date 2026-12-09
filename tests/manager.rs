@@ -706,18 +706,22 @@ async fn namespace_calls_can_run_concurrently_without_bindings() {
         "/agents/001/group/is_sync" => {
             Reply::json(200, batch(json!([{"id": "001", "synced": true}]), 1))
         }
+        "/sca/001/checks/cis" => Reply::json(200, batch(json!([]), 0)),
         path => panic!("unexpected path {path}"),
     })
     .await;
     let client = server.manager();
     let agent = AgentId::new("001").unwrap();
+    let query = Query::new();
 
     // Each future owns its namespace handle, so the temporaries returned by
     // `fim()` and `agents()` need no `let` bindings to outlive the join.
-    let (scan, sync) = tokio::join!(
+    let (scan, sync, checks) = tokio::join!(
         client.fim().last_scan(&agent),
-        client.agents().configuration_sync(&agent)
+        client.agents().configuration_sync(&agent),
+        client.sca().checks(&agent, "cis", &query)
     );
+    assert!(checks.unwrap().affected_items.is_empty());
     assert_eq!(scan.unwrap().affected_items.len(), 1);
     assert!(sync.unwrap().affected_items[0].synced);
 }

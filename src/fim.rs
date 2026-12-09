@@ -85,7 +85,7 @@ impl Fim<'_> {
     /// Observes a completed scan newer than a caller-supplied baseline. Capture
     /// the baseline before requesting a scan. This does not prove causality.
     pub async fn wait_for_scan(
-        &self,
+        self,
         agent: &AgentId,
         baseline: &LastScan,
         options: WaitOptions,
