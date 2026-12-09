@@ -40,6 +40,8 @@ WAZUH_MATRIX_ENV=$(jq -c --argjson row "$row" --arg commit "$(git rev-parse HEAD
   --arg run_url "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
   '{suite_revision, platform, agent_base, fixture_dependencies, commit:$commit, source_dirty:$source_dirty, run_url:$run_url, row:$row}' ci/matrix.json)
 
+# Downloads come from snapshot.ubuntu.com and packages.wazuh.com, which return
+# bursts of 5xx errors; curl retries those for about a minute and a half.
 cleanup() {
   status=$?
   trap - EXIT
@@ -109,13 +111,13 @@ printf '%s\n' initial > "$MATRIX_TMP/fixtures/fim/known-file"
 touch "$MATRIX_TMP/fixtures/collected.log"
 chmod 666 "$MATRIX_TMP/fixtures/fim/known-file"
 upstream="https://raw.githubusercontent.com/wazuh/wazuh-docker/$(jq -r .docker_source <<< "$row")/single-node"
-curl --fail --silent --show-error --retry 3 "$upstream/config/wazuh_indexer/wazuh.indexer.yml" -o "$MATRIX_TMP/indexer.yml"
+curl --fail --silent --show-error --retry 8 --retry-delay 10 "$upstream/config/wazuh_indexer/wazuh.indexer.yml" -o "$MATRIX_TMP/indexer.yml"
 if [[ $memory_lock == false ]]; then
   sed -i '/^bootstrap.memory_lock:/d' "$MATRIX_TMP/indexer.yml"
   printf '\nbootstrap.memory_lock: false\n' >> "$MATRIX_TMP/indexer.yml"
 fi
-curl --fail --silent --show-error --retry 3 "$upstream/config/wazuh_indexer/internal_users.yml" -o "$MATRIX_TMP/internal_users.yml"
-curl --fail --silent --show-error --retry 3 "$upstream/config/wazuh_cluster/wazuh_manager.conf" -o "$MATRIX_TMP/manager.conf.original"
+curl --fail --silent --show-error --retry 8 --retry-delay 10 "$upstream/config/wazuh_indexer/internal_users.yml" -o "$MATRIX_TMP/internal_users.yml"
+curl --fail --silent --show-error --retry 8 --retry-delay 10 "$upstream/config/wazuh_cluster/wazuh_manager.conf" -o "$MATRIX_TMP/manager.conf.original"
 sed '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>yes<\/enabled>/<enabled>no<\/enabled>/;
      /<indexer>/,/<\/indexer>/s/<enabled>yes<\/enabled>/<enabled>no<\/enabled>/;
      /<sca>/,/<\/sca>/s/<enabled>yes<\/enabled>/<enabled>no<\/enabled>/;
@@ -155,14 +157,14 @@ chmod 755 "$MATRIX_TMP/manager-init.sh"
 
 phase=images
 "${compose[@]}" pull manager indexer
-curl --fail --silent --show-error --retry 3 "$(jq -r .fixture_dependencies.ca_package ci/matrix.json)" \
+curl --fail --silent --show-error --retry 8 --retry-delay 10 "$(jq -r .fixture_dependencies.ca_package ci/matrix.json)" \
   -o "$MATRIX_TMP/ca-certificates.deb"
 printf '%s  %s\n' "$(jq -r .fixture_dependencies.ca_sha256 ci/matrix.json)" "$MATRIX_TMP/ca-certificates.deb" | sha256sum --check
 
 build_agent() {
   local agent_version=$1 checksum=$2 image=$3 context=$4 name=$5
   mkdir -p "$context"
-  curl --fail --silent --show-error --retry 3 \
+  curl --fail --silent --show-error --retry 8 --retry-delay 10 \
     "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${agent_version}-1_amd64.deb" \
     -o "$context/wazuh-agent.deb"
   printf '%s  %s\n' "$checksum" "$context/wazuh-agent.deb" | sha256sum --check
@@ -187,7 +189,7 @@ if [[ "$upgrade" == true ]]; then
     "$UPGRADE_AGENT_IMAGE" "$MATRIX_TMP/upgrade-agent" matrix-upgrade-agent
   WAZUH_MATRIX_ENV=$(jq -c --arg image "$(docker image inspect "$UPGRADE_AGENT_IMAGE" --format '{{.Id}}')" \
     '. + {fixture_upgrade_agent_image:$image}' <<< "$WAZUH_MATRIX_ENV")
-  curl --fail --silent --show-error --retry 3 "$(jq -r .upgrade.wpk <<< "$row")" -o "$MATRIX_TMP/upgrade.wpk"
+  curl --fail --silent --show-error --retry 8 --retry-delay 10 "$(jq -r .upgrade.wpk <<< "$row")" -o "$MATRIX_TMP/upgrade.wpk"
   printf '%s  %s\n' "$(jq -r .upgrade.wpk_sha512 <<< "$row")" "$MATRIX_TMP/upgrade.wpk" | sha512sum --check
 fi
 
