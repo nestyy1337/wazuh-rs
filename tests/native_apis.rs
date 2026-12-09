@@ -279,3 +279,42 @@ async fn custom_wpk_sources_preserve_explicit_targets_and_receipts() {
     assert!(CustomWpk::new("relative.wpk").is_err());
     assert_eq!(server.requests().len(), 2);
 }
+
+#[tokio::test]
+async fn logtest_sessions_carry_their_token_and_close_once() {
+    let server = Server::start(|request| match (request.method.as_str(), request.path.as_str()) {
+        ("PUT", "/logtest") => Reply::json(
+            200,
+            json!({"error":0,"data":{"token":"SESSION_SENTINEL","messages":[],"alert":false,
+                "output":{"rule":{"id":"5760","level":5,"description":"sshd: authentication failed."}}}}),
+        ),
+        ("DELETE", "/logtest/sessions/SESSION_SENTINEL") => Reply::json(
+            200,
+            json!({"error":0,"data":{"codemsg":0,"messages":["closed"]}}),
+        ),
+        _ => panic!("unexpected request"),
+    })
+    .await;
+    let client = server.manager();
+
+    let unused = client.detection().logtest_session();
+    assert!(unused.close().await.unwrap().is_none());
+
+    let mut session = client.detection().logtest_session();
+    for _ in 0..2 {
+        let result = session
+            .send("sshd[1]: Failed password for root", "auth.log", "syslog")
+            .await
+            .unwrap();
+        let rule = result.typed_output().unwrap().unwrap().rule.unwrap();
+        assert_eq!(rule.id.as_u64(), Some(5760));
+    }
+    assert!(!format!("{session:?}").contains("SESSION_SENTINEL"));
+    assert_eq!(session.close().await.unwrap().unwrap().codemsg, 0);
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0].body.get("token"), None);
+    assert_eq!(requests[1].body["token"], "SESSION_SENTINEL");
+    assert_eq!(requests[2].method, "DELETE");
+}

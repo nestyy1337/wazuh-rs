@@ -162,7 +162,51 @@ impl std::fmt::Debug for ClosedSession {
     }
 }
 
-impl Detection<'_> {
+/// Logtest events sharing one manager session. Close it when done: Wazuh keeps
+/// idle sessions until they expire, and an async close cannot run on drop.
+#[must_use = "a session holds manager state until it is closed"]
+pub struct LogtestSession<'a> {
+    detection: Detection<'a>,
+    token: Option<SecretString>,
+}
+
+impl LogtestSession<'_> {
+    /// Tests one event in this session, keeping the token the manager returns.
+    pub async fn send(
+        &mut self,
+        event: &str,
+        location: &str,
+        log_format: &str,
+    ) -> Result<LogtestResult> {
+        let result = self
+            .detection
+            .logtest(event, location, log_format, self.token.as_ref())
+            .await?;
+        if let Some(token) = &result.token {
+            self.token = Some(token.clone());
+        }
+        Ok(result)
+    }
+
+    /// Ends the manager session. `None` when no event was sent, so no session
+    /// exists to close.
+    pub async fn close(self) -> Result<Option<ClosedSession>> {
+        match &self.token {
+            Some(token) => self.detection.close_logtest_session(token).await.map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+impl std::fmt::Debug for LogtestSession<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogtestSession")
+            .field("started", &self.token.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> Detection<'a> {
     pub async fn close_logtest_session(self, token: &SecretString) -> Result<ClosedSession> {
         crate::types::segment("session", token.expose_secret())?;
         self.0
@@ -192,6 +236,16 @@ impl Detection<'_> {
 
     pub fn decoders_pages(self, query: Query) -> Pages<Decoder> {
         self.0.pages(vec!["decoders".into()], query)
+    }
+
+    /// Starts a session that carries the session token between events, so
+    /// frequency rules such as brute-force detection see earlier events.
+    /// Nothing is sent until the first event.
+    pub fn logtest_session(self) -> LogtestSession<'a> {
+        LogtestSession {
+            detection: self,
+            token: None,
+        }
     }
 
     /// Optional session tokens allow testing stateful detection rules.
