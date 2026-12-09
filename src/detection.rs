@@ -240,6 +240,7 @@ impl<'a> Detection<'a> {
 
     /// Starts a session that carries the session token between events, so
     /// frequency rules such as brute-force detection see earlier events.
+    /// The session keeps the ruleset it loaded when its first event arrived.
     /// Nothing is sent until the first event.
     pub fn logtest_session(self) -> LogtestSession<'a> {
         LogtestSession {
@@ -248,7 +249,10 @@ impl<'a> Detection<'a> {
         }
     }
 
-    /// Optional session tokens allow testing stateful detection rules.
+    /// Optional session tokens allow testing stateful detection rules. A new
+    /// session reads the rule and decoder files from disk when it starts
+    /// (`analysisd/logtest.c` in 4.14.8), so it reflects uploaded files even
+    /// before `reload_analysisd`; it does not show what analysisd is running.
     pub async fn logtest(
         self,
         event: &str,

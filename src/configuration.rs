@@ -74,11 +74,16 @@ impl Configuration<'_> {
         Ok(())
     }
 
-    /// Requests a ruleset reload on the local/master manager. This receipt
-    /// reports dispatch, not activation, and the API offers no completion
-    /// signal. To confirm new rules are live, send a logtest event that should
-    /// match them; `detection().rules` reads the rule files, not the loaded
-    /// ruleset. There is no restart fallback.
+    /// Reloads the ruleset on a standalone or master manager. Wazuh 4.14.8
+    /// answers after analysisd has swapped in the new ruleset, so a successful
+    /// batch means the reload finished; a failed one carries analysisd's
+    /// errors as item code 1914 (`framework/wazuh/core/analysis.py`,
+    /// `analysisd/asyscom.c`). Success does not mean every rule loaded:
+    /// analysisd skips a rule with an unknown parent and reports it only as a
+    /// warning such as `(7617): Signature ID ... was not found` in the item's
+    /// `msg`, so check `msg` after deploying rules. On a cluster worker the API
+    /// only sets a flag and the reload happens later.
+    /// There is no restart fallback.
     pub async fn reload_analysisd(self) -> Result<Batch<ReloadReceipt>> {
         self.require_ruleset_support().await?;
         self.0
@@ -87,7 +92,9 @@ impl Configuration<'_> {
     }
 
     /// An empty list explicitly selects all visible cluster nodes. Per-node
-    /// receipts and failures are retained, including partial dispatch.
+    /// receipts and failures are retained, including partial dispatch. The
+    /// master's receipt means its reload finished; workers reload
+    /// asynchronously after the request.
     pub async fn reload_cluster_analysisd(self, nodes: &[&str]) -> Result<Batch<ReloadReceipt>> {
         let query = nodes_query(nodes)?;
         self.require_ruleset_support().await?;
