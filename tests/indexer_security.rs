@@ -56,6 +56,71 @@ async fn retrieved_roles_and_mappings_keep_their_names_and_editable_settings() {
 }
 
 #[tokio::test]
+async fn user_edits_keep_the_stored_password_unless_replaced() {
+    let server = Server::start(|request| {
+        if request.method == "GET" {
+            return Reply::json(
+                200,
+                json!({"pg-bob":{"hash":"","backend_roles":["pg-vuln"],"opendistro_security_roles":[],
+                    "attributes":{"team":"infra"},"description":"managed","reserved":false,"hidden":false,"static":false}}),
+            );
+        }
+        Reply::json(200, json!({"status":"OK","message":"'pg-bob' updated."}))
+    })
+    .await;
+    let client = server.indexer();
+    let security = client.security();
+    let user = security.user("pg-bob").await.unwrap();
+
+    let mut edit = user.edit().unwrap();
+    assert_eq!(edit.user_name(), "pg-bob");
+    edit.definition = edit.definition.attribute("oncall", "weekends");
+    security.edit_user(&edit).await.unwrap();
+
+    let rotated = user
+        .edit()
+        .unwrap()
+        .password(SecretString::new("PASSWORD_SENTINEL"));
+    security.edit_user(&rotated).await.unwrap();
+
+    let empty = user.edit().unwrap().password(SecretString::new(""));
+    assert!(matches!(
+        security.edit_user(&empty).await,
+        Err(Error::InvalidInput {
+            field: "password",
+            ..
+        })
+    ));
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    // OpenSearch keeps the existing hash when a PUT for an existing user
+    // carries neither `password` nor `hash`.
+    assert_eq!(
+        requests[1].body,
+        json!({"backend_roles":["pg-vuln"],"opendistro_security_roles":[],
+            "attributes":{"oncall":"weekends","team":"infra"},"description":"managed"})
+    );
+    assert_eq!(requests[2].body["password"], "PASSWORD_SENTINEL");
+    assert_eq!(requests[2].body["attributes"], json!({"team":"infra"}));
+}
+
+#[test]
+fn definitions_compare_by_value() {
+    let role = || {
+        RoleDefinition::default()
+            .index_permission(IndexPermission::new(["wazuh-alerts-*"], ["read"]))
+            .description("managed")
+    };
+    assert_eq!(role(), role());
+    assert_ne!(role(), role().cluster_permission("cluster_monitor"));
+    assert_eq!(
+        RoleMappingDefinition::default().user("pg-alice"),
+        RoleMappingDefinition::default().user("pg-alice")
+    );
+}
+
+#[tokio::test]
 async fn native_security_routes_separate_reads_from_full_replacements() {
     let server = Server::start(|request| {
         assert!(request.query.is_empty());

@@ -2,7 +2,7 @@
 
 use crate::{
     Error, IndexerClient, Method, Result, SecretString,
-    types::{segment, to_json},
+    types::{Deferred, segment, to_json},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, fmt};
 #[derive(Clone, Deserialize)]
 #[non_exhaustive]
 pub struct User {
+    #[serde(skip)]
+    name: Option<String>,
     #[serde(default)]
     pub backend_roles: Vec<String>,
     #[serde(default)]
@@ -41,11 +43,13 @@ impl fmt::Debug for User {
 }
 
 /// PUT replaces a user's writable configuration. Read metadata and hashes are
-/// deliberately excluded from this request type.
+/// deliberately excluded from this request type. Without a password, which
+/// only [`User::edit`] produces, the indexer keeps the user's existing hash.
 #[derive(Clone)]
 #[non_exhaustive]
+#[must_use]
 pub struct UserDefinition {
-    password: SecretString,
+    password: Option<SecretString>,
     pub backend_roles: Vec<String>,
     pub opendistro_security_roles: Vec<String>,
     pub attributes: BTreeMap<String, String>,
@@ -54,17 +58,97 @@ pub struct UserDefinition {
 
 impl UserDefinition {
     pub fn new(password: SecretString) -> Result<Self> {
-        if password.expose_secret().is_empty() {
-            return Err(Error::invalid("password", "cannot be empty"));
-        }
+        password_valid(&password)?;
         Ok(Self {
-            password,
+            password: Some(password),
             backend_roles: Vec::new(),
             opendistro_security_roles: Vec::new(),
             attributes: BTreeMap::new(),
             description: None,
         })
     }
+
+    /// Adds a backend role, which role mappings can match.
+    pub fn backend_role(mut self, role: impl Into<String>) -> Self {
+        self.backend_roles.push(role.into());
+        self
+    }
+
+    /// Grants a security role directly, without a role mapping.
+    pub fn security_role(mut self, role: impl Into<String>) -> Self {
+        self.opendistro_security_roles.push(role.into());
+        self
+    }
+
+    pub fn attribute(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.attributes.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+}
+
+/// Writable settings of an existing internal user. The password stays as it
+/// is unless [`UserEdit::password`] replaces it. PUT has no atomic
+/// concurrency check.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct UserEdit {
+    name: String,
+    pub definition: UserDefinition,
+    invalid: Deferred,
+}
+
+impl User {
+    pub fn edit(&self) -> Result<UserEdit> {
+        Ok(UserEdit {
+            name: self.name.clone().ok_or(Error::invalid(
+                "user",
+                "fetch the named user before editing it",
+            ))?,
+            definition: UserDefinition {
+                password: None,
+                backend_roles: self.backend_roles.clone(),
+                opendistro_security_roles: self.opendistro_security_roles.clone(),
+                attributes: self.attributes.clone(),
+                description: self.description.clone(),
+            },
+            invalid: Deferred::default(),
+        })
+    }
+}
+
+impl UserEdit {
+    pub fn user_name(&self) -> &str {
+        &self.name
+    }
+
+    /// Replaces the password. An empty password fails the edit when it is sent.
+    #[must_use]
+    pub fn password(mut self, password: SecretString) -> Self {
+        if self.invalid.record(password_valid(&password)).is_some() {
+            self.definition.password = Some(password);
+        }
+        self
+    }
+}
+
+impl fmt::Debug for UserEdit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UserEdit")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+fn password_valid(password: &SecretString) -> Result<()> {
+    if password.expose_secret().is_empty() {
+        return Err(Error::invalid("password", "cannot be empty"));
+    }
+    Ok(())
 }
 
 impl fmt::Debug for UserDefinition {
@@ -73,7 +157,7 @@ impl fmt::Debug for UserDefinition {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 #[must_use]
 pub struct IndexPermission {
@@ -120,7 +204,7 @@ impl IndexPermission {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 #[must_use]
 pub struct TenantPermission {
@@ -143,7 +227,7 @@ impl TenantPermission {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 #[must_use]
 pub struct RoleDefinition {
@@ -196,7 +280,7 @@ pub struct Role {
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 #[must_use]
 pub struct RoleMappingDefinition {
@@ -355,12 +439,17 @@ impl IndexerSecurity<'_> {
     }
 
     pub async fn users(self) -> Result<BTreeMap<String, User>> {
-        self.read(
-            Method::GET,
-            &["_plugins", "_security", "api", "internalusers"],
-            None,
-        )
-        .await
+        let mut users: BTreeMap<String, User> = self
+            .read(
+                Method::GET,
+                &["_plugins", "_security", "api", "internalusers"],
+                None,
+            )
+            .await?;
+        for (name, user) in &mut users {
+            user.name = Some(name.clone());
+        }
+        Ok(users)
     }
 
     pub async fn user(self, name: &str) -> Result<User> {
@@ -372,16 +461,21 @@ impl IndexerSecurity<'_> {
                 None,
             )
             .await?;
-        users
+        let mut user = users
             .remove(name)
-            .ok_or(Error::protocol("requested indexer user is missing"))
+            .ok_or(Error::protocol("requested indexer user is missing"))?;
+        user.name = Some(name.into());
+        Ok(user)
     }
 
     pub async fn put_user(self, name: &str, user: &UserDefinition) -> Result<Mutation> {
         name_valid(name)?;
         strings("backend_roles", &user.backend_roles)?;
         strings("opendistro_security_roles", &user.opendistro_security_roles)?;
-        let mut body = json!({"password":user.password.expose_secret(), "backend_roles":user.backend_roles, "opendistro_security_roles":user.opendistro_security_roles, "attributes":user.attributes});
+        let mut body = json!({"backend_roles":user.backend_roles, "opendistro_security_roles":user.opendistro_security_roles, "attributes":user.attributes});
+        if let Some(password) = &user.password {
+            body["password"] = json!(password.expose_secret());
+        }
         if let Some(description) = &user.description {
             body["description"] = json!(description);
         }
@@ -391,6 +485,11 @@ impl IndexerSecurity<'_> {
             Some(&body),
         )
         .await
+    }
+
+    pub async fn edit_user(self, edit: &UserEdit) -> Result<Mutation> {
+        edit.invalid.check()?;
+        self.put_user(&edit.name, &edit.definition).await
     }
 
     pub async fn delete_user(self, name: &str) -> Result<Mutation> {
