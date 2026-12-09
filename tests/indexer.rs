@@ -29,7 +29,8 @@ async fn typed_queries_use_indexer_auth_and_preserve_evidence_fields() {
             assert!(request.body.to_string().contains("syscheck.sha256_after"));
             Reply::json(200,search(json!([{"_id":"a1","_index":"wazuh-alerts-4.x-test","_source":{
                 "timestamp":"2026-09-25T12:00:00Z","agent":{"id":"001"},
-                "rule":{"id":"5710","level":10,"description":"synthetic alert"},"custom":{"retained":true}
+                "rule":{"id":"5710","level":10,"description":"synthetic alert"},"custom":{"retained":true},
+                "data":{"srcip":"192.0.2.66","srcport":51234},"syscheck":{"path":"/srv/app.conf"}
             }}]),1))
         }
     }).await;
@@ -43,6 +44,12 @@ async fn typed_queries_use_indexer_auth_and_preserve_evidence_fields() {
     let alerts = client.search_alerts(&query).await.unwrap();
     assert_eq!(alerts.hits.hits[0].id, "a1");
     assert_eq!(alerts.hits.hits[0].source.extra["custom"]["retained"], true);
+    let alert = &alerts.hits.hits[0].source;
+    assert_eq!(alert.data_str("srcip"), Some("192.0.2.66"));
+    assert_eq!(alert.data_str("srcport"), None);
+    assert_eq!(alert.data_str("dstuser"), None);
+    assert_eq!(alert.syscheck_str("path"), Some("/srv/app.conf"));
+    assert!(alert.time().unwrap().is_some());
     let vulns = client
         .search_vulnerabilities(
             &VulnerabilityQuery::new().cve(&CveId::new("cve-2026-12345").unwrap()),

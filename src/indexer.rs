@@ -467,6 +467,18 @@ impl Alert {
     pub fn time(&self) -> Result<Option<Timestamp>> {
         wazuh_time(self.timestamp.as_deref())
     }
+
+    /// A string the decoder extracted, such as `srcip`, `srcuser`, `dstuser`
+    /// or `url`. Decoders differ, so `data` stays untyped; a missing or
+    /// non-string field is `None`.
+    pub fn data_str(&self, field: &str) -> Option<&str> {
+        self.data.as_ref()?.get(field)?.as_str()
+    }
+
+    /// A string from the FIM event, such as `path`, `event` or `sha256_after`.
+    pub fn syscheck_str(&self, field: &str) -> Option<&str> {
+        self.syscheck.as_ref()?.get(field)?.as_str()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
