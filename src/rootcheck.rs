@@ -20,6 +20,16 @@ pub struct Finding {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl Finding {
+    pub fn first_time(&self) -> Result<Option<jiff::Timestamp>> {
+        crate::types::wazuh_time(self.date_first.as_deref())
+    }
+
+    pub fn last_time(&self) -> Result<Option<jiff::Timestamp>> {
+        crate::types::wazuh_time(self.date_last.as_deref())
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Rootcheck<'a>(pub(crate) &'a ManagerClient);
 

@@ -17,6 +17,13 @@ pub struct Scan {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl Scan {
+    /// When syscollector collected this item.
+    pub fn time(&self) -> Result<Option<jiff::Timestamp>> {
+        crate::types::wazuh_time(self.time.as_deref())
+    }
+}
+
 macro_rules! inventory_model {
     ($name:ident { $($field:ident: $ty:ty),* $(,)? }) => {
         #[derive(Debug, Clone, Serialize, Deserialize)]

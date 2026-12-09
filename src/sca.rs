@@ -28,6 +28,16 @@ pub struct Policy {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl Policy {
+    pub fn start_time(&self) -> Result<Option<jiff::Timestamp>> {
+        crate::types::wazuh_time(self.start_scan.as_deref())
+    }
+
+    pub fn end_time(&self) -> Result<Option<jiff::Timestamp>> {
+        crate::types::wazuh_time(self.end_scan.as_deref())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Check {

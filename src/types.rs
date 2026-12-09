@@ -455,6 +455,23 @@ mod tests {
     }
 
     #[test]
+    fn every_model_timestamp_accessor_uses_the_shared_parser() {
+        let policy: crate::sca::Policy = serde_json::from_value(serde_json::json!({
+            "policy_id": "cis_ubuntu22-04", "end_scan": "2026-12-09T20:15:43+00:00"
+        }))
+        .expect("policy fixture decodes");
+        assert!(policy.end_time().expect("RFC 3339").is_some());
+        assert_eq!(policy.start_time().expect("missing"), None);
+
+        let task: crate::tasks::Task = serde_json::from_value(serde_json::json!({
+            "task_id": 1, "create_time": "2026-12-09T20:00:00Z", "update_time": "not a time"
+        }))
+        .expect("task fixture decodes");
+        assert!(task.created_time().expect("RFC 3339").is_some());
+        assert!(task.updated_time().is_err());
+    }
+
+    #[test]
     fn numeric_ids_compare_by_value_across_representations() {
         assert_eq!(NumericId::String("110001".into()).as_u64(), Some(110001));
         assert_eq!(NumericId::Number(110001).as_u64(), Some(110001));

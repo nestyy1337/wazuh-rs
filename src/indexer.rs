@@ -540,6 +540,16 @@ pub struct VulnerabilityDetails {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl VulnerabilityDetails {
+    pub fn detected_time(&self) -> Result<Option<Timestamp>> {
+        wazuh_time(self.detected_at.as_deref())
+    }
+
+    pub fn published_time(&self) -> Result<Option<Timestamp>> {
+        wazuh_time(self.published_at.as_deref())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SearchHit<T> {

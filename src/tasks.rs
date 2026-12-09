@@ -75,6 +75,16 @@ pub struct Task {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl Task {
+    pub fn created_time(&self) -> Result<Option<jiff::Timestamp>> {
+        crate::types::wazuh_time(self.create_time.as_deref())
+    }
+
+    pub fn updated_time(&self) -> Result<Option<jiff::Timestamp>> {
+        crate::types::wazuh_time(self.last_update_time.as_deref())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PackageType {

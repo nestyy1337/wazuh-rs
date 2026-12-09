@@ -37,6 +37,17 @@ pub struct FileRecord {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl FileRecord {
+    /// When the manager last recorded an event for the file.
+    pub fn last_event_time(&self) -> Result<Option<jiff::Timestamp>> {
+        wazuh_time(self.date.as_deref())
+    }
+
+    pub fn modified_time(&self) -> Result<Option<jiff::Timestamp>> {
+        wazuh_time(self.mtime.as_deref())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LastScan {
