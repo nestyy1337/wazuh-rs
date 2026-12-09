@@ -39,7 +39,7 @@ impl<T> Pages<T> {
     }
 
     /// Requests at most `max` pages. If more items remain after the last
-    /// allowed page, the stream yields [`Error::PageLimit`] instead of ending
+    /// allowed page, the stream yields [`Error::PageLimit`](crate::Error::PageLimit) instead of ending
     /// silently. Zero sends nothing and reports the limit at once.
     pub fn max_pages(mut self, max: usize) -> Self {
         self.page_limit = Some(max);
@@ -49,7 +49,7 @@ impl<T> Pages<T> {
 
 impl<T: DeserializeOwned + Send + 'static> Pages<T> {
     /// Yields affected items, then reports a page's failures as
-    /// [`Error::PartialBatch`] and stops. Page limits and transport errors pass
+    /// [`Error::PartialBatch`](crate::Error::PartialBatch) and stops. Page limits and transport errors pass
     /// through. Use the page stream when successful and failed items must be
     /// inspected together.
     pub fn items(self) -> impl Stream<Item = Result<T>> + Send + 'static {
