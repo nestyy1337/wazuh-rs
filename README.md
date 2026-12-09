@@ -2,9 +2,9 @@
 
 Async Rust client for Wazuh agent management and SOC investigations. All network operations use Tokio; there is no blocking client or sync feature.
 
-The first implementation targets the Wazuh **4.14.x** manager API, using the **4.14.8** specification, and Wazuh indexer alert/vulnerability searches. It has local HTTP/TLS tests and a compatibility suite against real manager, indexer and Linux agent containers. The public interface is still experimental: 0.x minor releases can contain breaking changes.
+The first implementation targets the Wazuh **4.14.x** manager API, using the **4.14.11** specification, and Wazuh indexer alert/vulnerability searches. It has local HTTP/TLS tests and a compatibility suite against real manager, indexer and Linux agent containers. The public interface is still experimental: 0.x minor releases can contain breaking changes.
 
-[Compatibility CI](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) runs the same suite against pinned 4.10.5, 4.11.2, 4.12.0, 4.13.1 and 4.14.8 environments. Historical results are observations, with no maintenance or backport promise. See the [recorded matrix](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/compatibility-matrix.md) and [testing policy and suite audit](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/testing.md).
+[Compatibility CI](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) runs the same suite against pinned 4.10.5, 4.11.2, 4.12.0, 4.13.1 and 4.14.11 environments. Historical results are observations, with no maintenance or backport promise. See the [recorded matrix](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/compatibility-matrix.md) and [testing policy and suite audit](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/testing.md).
 
 ## Implemented scope
 

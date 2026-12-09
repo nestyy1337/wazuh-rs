@@ -1,6 +1,6 @@
 # Compatibility notes
 
-The typed manager methods target Wazuh 4.14.x. Their reference is the [4.14.8 OpenAPI specification](https://github.com/wazuh/wazuh/blob/v4.14.8/api/api/spec/spec.yaml), inspected on 2026-09-26. `check_compatibility()` reads the API root and rejects other version lines. It is explicit rather than an extra network call before every operation; the examples call it at startup. Raw requests remain available for callers handling other contracts themselves.
+The typed manager methods target Wazuh 4.14.x. Their reference is the [4.14.11 OpenAPI specification](https://github.com/wazuh/wazuh/blob/v4.14.11/api/api/spec/spec.yaml), reviewed on 2026-12-09 against the earlier 4.14.8 pin: the only typed changes are an added daemon metric and an optional `force` object on agent registration. `check_compatibility()` reads the API root and rejects other version lines. It is explicit rather than an extra network call before every operation; the examples call it at startup. Raw requests remain available for callers handling other contracts themselves.
 
 ## Manager contracts
 

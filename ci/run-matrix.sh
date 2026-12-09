@@ -7,6 +7,9 @@ export MATRIX_ROOT
 MATRIX_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$MATRIX_ROOT"
 row=$(jq -ce --arg version "$version" '.include[] | select(.version == $version)' ci/matrix.json)
+# The required row is the current target: it enables native indexing and runs
+# the management workflows that older, observed rows skip.
+required=$(jq -r '.policy == "required"' <<< "$row")
 mkdir -p "$results"
 export MATRIX_TMP
 MATRIX_TMP=$(mktemp -d "${TMPDIR:-/tmp}/wazuh-rs-matrix.XXXXXXXX")
@@ -103,7 +106,7 @@ sed '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>yes<\/e
     print "<command><name>wazuh-rs-marker</name><executable>wazuh-rs-marker</executable><timeout_allowed>no</timeout_allowed></command>"
     print "<active-response><command>wazuh-rs-marker</command><location>local</location><rules_id>100999</rules_id><timeout>0</timeout></active-response>"
   } {print}' > "$MATRIX_TMP/manager.conf"
-if [[ "$version" == 4.14.8 ]]; then
+if [[ "$required" == true ]]; then
   sed -i '/<indexer>/,/<\/indexer>/s/<enabled>no<\/enabled>/<enabled>yes<\/enabled>/' "$MATRIX_TMP/manager.conf"
   sed -i '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>no<\/enabled>/<enabled>yes<\/enabled>/' "$MATRIX_TMP/manager.conf"
   sed -i '/<vulnerability-detection>/a\    <offline-url>file:///matrix-feed/vulnerability-feed.ndjson</offline-url>' "$MATRIX_TMP/manager.conf"
@@ -195,7 +198,7 @@ done
 export WAZUH_TEST_AGENT="$agent"
 phase=tests
 cargo test --locked --test compatibility -- --ignored --nocapture 2>&1 | tee "$results/tests.log"
-if [[ "$version" == 4.14.8 ]]; then
+if [[ "$required" == true ]]; then
   export WAZUH_CATCHUP_REPORT="$results/catchup-result.json"
   phase=catchup_tests
   cargo test --locked --test catchup -- --ignored --nocapture 2>&1 | tee "$results/catchup-tests.log"

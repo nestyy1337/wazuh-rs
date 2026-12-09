@@ -24,6 +24,7 @@ struct Fixture {
     manager: ManagerClient,
     indexer: IndexerClient,
     agent: AgentId,
+    version: String,
     files: PathBuf,
     options: ConnectionOptions,
     manager_url: String,
@@ -73,9 +74,13 @@ impl Fixture {
             return Err("disposable matrix fixture required".into());
         }
         let environment: Value = serde_json::from_str(&env::var("WAZUH_MATRIX_ENV")?)?;
-        if environment["row"]["version"] != "4.14.8" {
-            return Err("catch-up workflows require the pinned 4.14.8 target".into());
+        if environment["row"]["policy"] != "required" {
+            return Err("catch-up workflows require the pinned current target".into());
         }
+        let version = environment["row"]["version"]
+            .as_str()
+            .ok_or("matrix row has no version")?
+            .to_owned();
         let manager_url = env::var("WAZUH_API_URL")?;
         let indexer_url = env::var("WAZUH_INDEXER_URL")?;
         for url in [&manager_url, &indexer_url] {
@@ -109,6 +114,7 @@ impl Fixture {
             manager,
             indexer,
             agent: AgentId::new(env::var("WAZUH_TEST_AGENT")?)?,
+            version,
             files: env::var("WAZUH_MATRIX_FIXTURES")?.into(),
             options,
             manager_url,
@@ -915,7 +921,7 @@ impl Fixture {
         let rejected = self
             .manager
             .upgrades()
-            .submit(&targets, &UpgradeOptions::new("4.14.8")?)
+            .submit(&targets, &UpgradeOptions::new(self.version.as_str())?)
             .await?;
         if rejected.is_success()
             || !rejected.affected_items.is_empty()
@@ -938,7 +944,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-#[ignore = "mutates the disposable 4.14.8 fixture; invoke through ci/run-matrix.sh"]
+#[ignore = "mutates the disposable current-target fixture; invoke through ci/run-matrix.sh"]
 async fn native_configuration_content_rbac_and_upgrade_contracts() -> Result<()> {
     let fixture = Fixture::new().await?;
     let mut cases = Vec::new();

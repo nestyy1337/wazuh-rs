@@ -1,5 +1,5 @@
 {
-  "versions": ["4.13.1", "4.14.8"],
+  "versions": ["4.13.1", "4.14.11"],
   "method": "PUT",
   "path": "/agents/upgrade",
   "status": 200,

@@ -89,14 +89,14 @@
       "agent_sha256": "7a56b53dc154be7e17f6ec800142454c7c5c0606e69a3d6096fa560cd8e45ba3"
     },
     {
-      "version": "4.14.8",
+      "version": "4.14.11",
       "policy": "required",
       "extended_inventory": true,
-      "manager": "wazuh/wazuh-manager:4.14.8@sha256:6b53d4cc5c013b08157471d11f7a7c2c45f9e8238f3958e3b2f04ec1773ecbd4",
-      "indexer": "wazuh/wazuh-indexer:4.14.8@sha256:929179d223dc44e40c2e5c8bdbd1df19c6f68ab8f4ac255dfce98d92ee831a17",
-      "docker_source": "5f5951b795578cb0844f4601b66df890860c20f3",
+      "manager": "wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2",
+      "indexer": "wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea",
+      "docker_source": "5eb6bcd01bd1b231f391d20634a3e34b443090e2",
       "indexer_config_root": "/usr/share/wazuh-indexer/config",
-      "agent_sha256": "6ed202e211fd8c544d1906c9b94dcd4b503d1829eef7d0a82ce4bcf4a1688967"
+      "agent_sha256": "af1dd6e83350ecdb3e9c26a6467e3cc701766bf5519f63b3f213148dd5e8e89d"
     }
   ]
 }
