@@ -39,6 +39,40 @@ pub struct ReloadReceipt {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl ReloadReceipt {
+    /// Analysisd's warnings from a reload that still succeeded, such as
+    /// `(7617): Signature ID '999998' was not found ...` for a rule it
+    /// skipped. Wazuh joins them into `msg` with ", " and starts each with a
+    /// numeric code; a plain success message yields none.
+    pub fn warnings(&self) -> Vec<&str> {
+        let starts: Vec<usize> = self
+            .msg
+            .match_indices('(')
+            .map(|(index, _)| index)
+            .filter(|&index| {
+                (index == 0 || self.msg[..index].ends_with(", ")) && log_code(&self.msg[index..])
+            })
+            .collect();
+        starts
+            .iter()
+            .enumerate()
+            .map(|(position, &start)| {
+                let end = starts
+                    .get(position + 1)
+                    .map_or(self.msg.len(), |next| next - 2);
+                self.msg[start..end].trim_end()
+            })
+            .collect()
+    }
+}
+
+/// Whether text starts with an analysisd log code such as `(7617):`.
+fn log_code(text: &str) -> bool {
+    text.strip_prefix('(')
+        .and_then(|rest| rest.split_once("):"))
+        .is_some_and(|(code, _)| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()))
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct RulesetSynchronization {
@@ -81,7 +115,7 @@ impl Configuration<'_> {
     /// `analysisd/asyscom.c`). Success does not mean every rule loaded:
     /// analysisd skips a rule with an unknown parent and reports it only as a
     /// warning such as `(7617): Signature ID ... was not found` in the item's
-    /// `msg`, so check `msg` after deploying rules. On a cluster worker the API
+    /// `msg`; check [`ReloadReceipt::warnings`] after deploying rules. On a cluster worker the API
     /// only sets a flag and the reload happens later.
     /// There is no restart fallback.
     pub async fn reload_analysisd(self) -> Result<Batch<ReloadReceipt>> {
@@ -308,4 +342,38 @@ fn require_content(content: &str) -> Result<()> {
         return Err(Error::invalid("configuration", "cannot be empty"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn receipt(msg: &str) -> ReloadReceipt {
+        serde_json::from_value(serde_json::json!({"name": "manager", "msg": msg}))
+            .expect("receipt fixture decodes")
+    }
+
+    #[test]
+    fn reload_warnings_split_on_analysisd_codes() {
+        // The text Wazuh 4.14.8 returned on the playground for an unknown parent.
+        let warned = receipt(
+            "(7617): Signature ID '999998' was not found and will be ignored in the 'if_sid' option of rule '100190'., (7619): Empty 'if_sid' value. Rule '100190' will be ignored.",
+        );
+        assert_eq!(
+            warned.warnings(),
+            [
+                "(7617): Signature ID '999998' was not found and will be ignored in the 'if_sid' option of rule '100190'.",
+                "(7619): Empty 'if_sid' value. Rule '100190' will be ignored.",
+            ]
+        );
+        let none: [&str; 0] = [];
+        assert_eq!(
+            receipt("Ruleset reload request sent successfully.").warnings(),
+            none
+        );
+        assert_eq!(
+            receipt("text (with parentheses), (not a code)").warnings(),
+            none
+        );
+    }
 }
