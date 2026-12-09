@@ -17,10 +17,11 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
     $a.suite_revision == $b.suite_revision and $a.platform == $b.platform and
     $a.agent_base == $b.agent_base and
     $a.fixture_dependencies == $b.fixture_dependencies and
-    ($a.row | {manager,indexer,agent_sha256,docker_source}) == ($b.row | {manager,indexer,agent_sha256,docker_source});
+    ($a.row | {manager,indexer,agent_sha256,docker_source,upgrade}) == ($b.row | {manager,indexer,agent_sha256,docker_source,upgrade});
   [$config[0].include[] as $row |
     ([$reports[0][] | select(.environment.row.version == $row.version)] | first) as $candidate |
-    (if $candidate != null and ($expected_commit == "" or $candidate.environment.commit == $expected_commit)
+    (if $candidate != null and ($expected_commit == "" or
+        ($candidate.environment.commit == $expected_commit and $candidate.environment.source_dirty == false))
       then $candidate else null end) as $result |
     ([$baseline[0].results[] | select(.environment.row.version == $row.version)] | first) as $before |
     {version:$row.version,policy:$row.policy,
@@ -34,7 +35,11 @@ jq --null-input --slurpfile config "$root/ci/matrix.json" \
        elif $row.policy == "required" and
          ($result.native_management.completed != true or
            $result.native_management.environment != ($result.environment | del(.crate_version,.reported_agent_version,.reported_indexer,.reported_manager_version)) or
-           (($result.native_management.cases // []) | map(.name) | sort) != ($config[0].catchup_cases | sort)) then "infrastructure_error"
+           (($result.native_management.cases // []) | map(.name) | sort) != (($config[0].catchup_cases + ($row.upgrade_cases // [])) | sort) or
+           ($row.upgrade != null and ($result.native_management.upgrade_verification.verified != true or
+             $result.native_management.upgrade_verification.binary != ("v" + $row.version) or
+             $result.native_management.upgrade_verification.package != ($row.version + "-1") or
+             $result.native_management.upgrade_verification.wpk_sha512 != $row.upgrade.wpk_sha512))) then "infrastructure_error"
        elif any($result.cases[]; .status == "failed") or
          ($row.policy == "required" and any($result.native_management.cases[]; .passed != true)) then "failed" else "passed" end),
      native_management:$result.native_management,

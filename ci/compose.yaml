@@ -54,3 +54,11 @@ services:
     depends_on: [manager]
     volumes:
       - ${MATRIX_TMP:?}/fixtures:/fixtures
+  upgrade-agent:
+    profiles: [upgrade]
+    image: ${UPGRADE_AGENT_IMAGE:?}
+    platform: linux/amd64
+    hostname: matrix-upgrade-agent
+    depends_on: [manager]
+    volumes:
+      - ${MATRIX_TMP:?}/upgrade-fixtures:/fixtures

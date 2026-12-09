@@ -8,9 +8,11 @@ for version in $(jq -r '.include[].version' "$root/ci/matrix.json"); do
   mkdir -p "$scratch/matrix-$version"
   jq --arg version "$version" '
     . as $config | (.include[] | select(.version == $version)) as $row |
-    {environment:($config | {suite_revision,platform,agent_base,fixture_dependencies} | . + {row:$row,commit:"fixture"}),completed:true,
+    {environment:($config | {suite_revision,platform,agent_base,fixture_dependencies} | . + {row:$row,commit:"fixture",source_dirty:false}),completed:true,
      cases:[$config.cases[] | {name:.,status:"passed",detail:null}],cleanup:{completed:true}} |
-     if $row.policy == "required" then . + {native_management:{environment:.environment,completed:true,cases:[$config.catchup_cases[] | {name:.,passed:true,detail:null}]}} else . end' "$root/ci/matrix.json" > "$scratch/matrix-$version/result.json"
+     if $row.policy == "required" then . + {native_management:{environment:.environment,completed:true,
+       cases:[($config.catchup_cases + ($row.upgrade_cases // []))[] | {name:.,passed:true,detail:null}],
+       upgrade_verification:{verified:true,binary:("v" + $row.version),package:($row.version + "-1"),wpk_sha512:$row.upgrade.wpk_sha512}}} else . end' "$root/ci/matrix.json" > "$scratch/matrix-$version/result.json"
 done
 jq --slurp '{suite_revision:1,results:.}' "$scratch"/matrix-*/result.json > "$scratch/baseline.json"
 bash "$root/ci/report-matrix.sh" "$scratch" "$scratch/baseline.json" >/dev/null
@@ -27,6 +29,20 @@ fi
 jq -e 'all(.[]; .status == "not_run" and .cases == [])' "$scratch/summary.json" >/dev/null
 
 cp "$scratch/matrix-$current/result.json" "$scratch/valid.json"
+jq 'del(.native_management.upgrade_verification)' "$scratch/valid.json" > "$scratch/matrix-$current/result.json"
+if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
+  printf 'Missing upgrade verification incorrectly passed the gate\n' >&2; exit 1
+fi
+jq '.native_management.upgrade_verification.binary = "v4.13.1"' "$scratch/valid.json" > "$scratch/matrix-$current/result.json"
+if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
+  printf 'Unchanged agent binary incorrectly passed the gate\n' >&2; exit 1
+fi
+for expression in 'del(.environment.source_dirty)' '.environment.source_dirty = true' '.environment.source_dirty = "false"'; do
+  jq "$expression" "$scratch/valid.json" > "$scratch/matrix-$current/result.json"
+  if MATRIX_EXPECTED_COMMIT=fixture bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
+    printf 'Missing or dirty source provenance incorrectly passed the commit gate\n' >&2; exit 1
+  fi
+done
 jq '.environment.row.manager = "different-image"' "$scratch/valid.json" > "$scratch/matrix-$current/result.json"
 if bash "$root/ci/report-matrix.sh" "$scratch" >/dev/null; then
   printf 'Wrong environment incorrectly passed the gate\n' >&2; exit 1

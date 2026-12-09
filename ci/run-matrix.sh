@@ -15,17 +15,30 @@ export MATRIX_TMP
 MATRIX_TMP=$(mktemp -d "${TMPDIR:-/tmp}/wazuh-rs-matrix.XXXXXXXX")
 project="wazuhrs-$(basename "$MATRIX_TMP" | tr '[:upper:].' '[:lower:]-')"
 phase=setup
-export MANAGER_IMAGE INDEXER_IMAGE INDEXER_CONFIG_ROOT AGENT_IMAGE
+export MANAGER_IMAGE INDEXER_IMAGE INDEXER_CONFIG_ROOT AGENT_IMAGE UPGRADE_AGENT_IMAGE
 MANAGER_IMAGE=$(jq -r .manager <<< "$row")
 INDEXER_IMAGE=$(jq -r .indexer <<< "$row")
 INDEXER_CONFIG_ROOT=$(jq -r .indexer_config_root <<< "$row")
 AGENT_IMAGE="wazuh-rs-fixture:$project"
+# Compose interpolates every service, so the upgrade agent needs an image name
+# even in rows that never start it.
+UPGRADE_AGENT_IMAGE="$AGENT_IMAGE"
+upgrade=$(jq -r '.upgrade != null' <<< "$row")
 compose=(docker compose --project-name "$project" --file "$MATRIX_ROOT/ci/compose.yaml")
+if [[ "$upgrade" == true ]]; then
+  compose+=(--profile upgrade)
+fi
 export WAZUH_MATRIX_REPORT="$results/result.json"
 export WAZUH_MATRIX_ENV
+# A report only counts as evidence for a commit when it ran on that exact tree.
+source_dirty=true
+if [[ -z $(git status --porcelain) ]]; then
+  source_dirty=false
+fi
 WAZUH_MATRIX_ENV=$(jq -c --argjson row "$row" --arg commit "$(git rev-parse HEAD)" \
+  --argjson source_dirty "$source_dirty" \
   --arg run_url "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
-  '{suite_revision, platform, agent_base, fixture_dependencies, commit:$commit, run_url:$run_url, row:$row}' ci/matrix.json)
+  '{suite_revision, platform, agent_base, fixture_dependencies, commit:$commit, source_dirty:$source_dirty, run_url:$run_url, row:$row}' ci/matrix.json)
 
 cleanup() {
   status=$?
@@ -42,11 +55,16 @@ cleanup() {
   "${compose[@]}" exec -T manager cat /var/ossec/logs/ossec.log > "$results/manager.log" 2>&1 || true
   "${compose[@]}" exec -T manager cat /var/ossec/logs/api.log > "$results/api.log" 2>&1 || true
   "${compose[@]}" exec -T agent cat /var/ossec/logs/ossec.log > "$results/agent.log" 2>&1 || true
+  if [[ "$upgrade" == true ]]; then
+    "${compose[@]}" exec -T upgrade-agent cat /var/ossec/logs/ossec.log > "$results/upgrade-agent.log" 2>&1 || true
+  fi
   cleanup_status=0
   "${compose[@]}" down --volumes --remove-orphans --timeout 15 || cleanup_status=1
-  if docker image inspect "$AGENT_IMAGE" >/dev/null 2>&1; then
-    docker image rm "$AGENT_IMAGE" >/dev/null 2>&1 || cleanup_status=1
-  fi
+  for image in "$AGENT_IMAGE" "$UPGRADE_AGENT_IMAGE"; do
+    if docker image inspect "$image" >/dev/null 2>&1; then
+      docker image rm "$image" >/dev/null 2>&1 || cleanup_status=1
+    fi
+  done
   for resource in container volume network; do
     resource_options=()
     if [[ "$resource" == container ]]; then resource_options+=(--all); fi
@@ -136,19 +154,41 @@ chmod 755 "$MATRIX_TMP/manager-init.sh"
 
 phase=images
 "${compose[@]}" pull manager indexer
-curl --fail --silent --show-error --retry 3 \
-  "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${version}-1_amd64.deb" \
-  -o "$MATRIX_TMP/agent/wazuh-agent.deb"
-printf '%s  %s\n' "$(jq -r .agent_sha256 <<< "$row")" "$MATRIX_TMP/agent/wazuh-agent.deb" | sha256sum --check
 curl --fail --silent --show-error --retry 3 "$(jq -r .fixture_dependencies.ca_package ci/matrix.json)" \
-  -o "$MATRIX_TMP/agent/ca-certificates.deb"
-printf '%s  %s\n' "$(jq -r .fixture_dependencies.ca_sha256 ci/matrix.json)" "$MATRIX_TMP/agent/ca-certificates.deb" | sha256sum --check
-cp ci/fixtures/{agent.Dockerfile,agent.conf,sca.yaml,marker.sh,agent-entrypoint.sh} "$MATRIX_TMP/agent/"
-docker build --platform linux/amd64 --build-arg "AGENT_BASE=$(jq -r .agent_base ci/matrix.json)" \
-  --build-arg "UBUNTU_SNAPSHOT=$(jq -r .fixture_dependencies.ubuntu_snapshot ci/matrix.json)" \
-  --tag "$AGENT_IMAGE" --file "$MATRIX_TMP/agent/agent.Dockerfile" "$MATRIX_TMP/agent"
+  -o "$MATRIX_TMP/ca-certificates.deb"
+printf '%s  %s\n' "$(jq -r .fixture_dependencies.ca_sha256 ci/matrix.json)" "$MATRIX_TMP/ca-certificates.deb" | sha256sum --check
+
+build_agent() {
+  local agent_version=$1 checksum=$2 image=$3 context=$4 name=$5
+  mkdir -p "$context"
+  curl --fail --silent --show-error --retry 3 \
+    "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${agent_version}-1_amd64.deb" \
+    -o "$context/wazuh-agent.deb"
+  printf '%s  %s\n' "$checksum" "$context/wazuh-agent.deb" | sha256sum --check
+  cp "$MATRIX_TMP/ca-certificates.deb" "$context/"
+  cp ci/fixtures/{agent.Dockerfile,agent.conf,sca.yaml,marker.sh,agent-entrypoint.sh} "$context/"
+  sed -i "s#<agent_name>matrix-agent</agent_name>#<agent_name>$name</agent_name>#" "$context/agent.conf"
+  docker build --platform linux/amd64 --build-arg "AGENT_BASE=$(jq -r .agent_base ci/matrix.json)" \
+    --build-arg "UBUNTU_SNAPSHOT=$(jq -r .fixture_dependencies.ubuntu_snapshot ci/matrix.json)" \
+    --tag "$image" --file "$context/agent.Dockerfile" "$context"
+}
+
+build_agent "$version" "$(jq -r .agent_sha256 <<< "$row")" "$AGENT_IMAGE" "$MATRIX_TMP/agent" matrix-agent
 WAZUH_MATRIX_ENV=$(jq -c --arg image "$(docker image inspect "$AGENT_IMAGE" --format '{{.Id}}')" \
   '. + {fixture_agent_image:$image}' <<< "$WAZUH_MATRIX_ENV")
+
+# The upgrade agent enrolls at an older version and is upgraded to this row's
+# version during the catch-up tests, from a WPK staged in the manager's cache.
+if [[ "$upgrade" == true ]]; then
+  UPGRADE_AGENT_IMAGE="wazuh-rs-upgrade-fixture:$project"
+  cp -a "$MATRIX_TMP/fixtures" "$MATRIX_TMP/upgrade-fixtures"
+  build_agent "$(jq -r .upgrade.from <<< "$row")" "$(jq -r .upgrade.agent_sha256 <<< "$row")" \
+    "$UPGRADE_AGENT_IMAGE" "$MATRIX_TMP/upgrade-agent" matrix-upgrade-agent
+  WAZUH_MATRIX_ENV=$(jq -c --arg image "$(docker image inspect "$UPGRADE_AGENT_IMAGE" --format '{{.Id}}')" \
+    '. + {fixture_upgrade_agent_image:$image}' <<< "$WAZUH_MATRIX_ENV")
+  curl --fail --silent --show-error --retry 3 "$(jq -r .upgrade.wpk <<< "$row")" -o "$MATRIX_TMP/upgrade.wpk"
+  printf '%s  %s\n' "$(jq -r .upgrade.wpk_sha512 <<< "$row")" "$MATRIX_TMP/upgrade.wpk" | sha512sum --check
+fi
 
 phase=startup
 "${compose[@]}" up --detach
@@ -196,10 +236,51 @@ while ((SECONDS < deadline)); do
 done
 [[ $ready == true ]] || { printf 'Enrolled agent inventory/response readiness timed out\n' >&2; exit 1; }
 export WAZUH_TEST_AGENT="$agent"
+if [[ "$upgrade" == true ]]; then
+  phase=upgrade_agent_readiness
+  ready=false
+  deadline=$((SECONDS + 180))
+  while ((SECONDS < deadline)); do
+    upgrade_agent=$(curl --fail --silent --max-time 3 --cacert "$WAZUH_API_CA" \
+      -H "Authorization: Bearer $token" --get --data-urlencode 'q=name=matrix-upgrade-agent;status=active' \
+      "$WAZUH_API_URL/agents" | jq -r '.data.affected_items[0].id // empty') || upgrade_agent=''
+    if [[ -n "$upgrade_agent" ]]; then
+      ready=true
+      break
+    fi
+    sleep 2
+  done
+  [[ $ready == true ]] || { printf 'Upgrade agent readiness timed out\n' >&2; exit 1; }
+  export WAZUH_UPGRADE_AGENT="$upgrade_agent"
+  # The manager checks a cached WPK against repository metadata before sending
+  # it; the checksum is read back afterwards so a fallback download is noticed.
+  "${compose[@]}" exec -T manager mkdir -p /var/ossec/var/upgrade
+  "${compose[@]}" cp "$MATRIX_TMP/upgrade.wpk" "manager:/var/ossec/var/upgrade/$(jq -r .upgrade.wpk_filename <<< "$row")"
+fi
 phase=tests
 cargo test --locked --test compatibility -- --ignored --nocapture 2>&1 | tee "$results/tests.log"
 if [[ "$required" == true ]]; then
   export WAZUH_CATCHUP_REPORT="$results/catchup-result.json"
   phase=catchup_tests
   cargo test --locked --test catchup -- --ignored --nocapture 2>&1 | tee "$results/catchup-tests.log"
+fi
+if [[ "$upgrade" == true ]]; then
+  phase=upgrade_verification
+  binary_version=$("${compose[@]}" exec -T upgrade-agent /var/ossec/bin/wazuh-control info -v)
+  package_version=$("${compose[@]}" exec -T upgrade-agent dpkg-query -W -f="\${Version}" wazuh-agent)
+  wpk_checksum=$("${compose[@]}" exec -T manager sha512sum "/var/ossec/var/upgrade/$(jq -r .upgrade.wpk_filename <<< "$row")" | cut -d ' ' -f 1)
+  verified=false
+  if [[ "$binary_version" == "v$version" && "$package_version" == "$version-1" \
+    && "$wpk_checksum" == "$(jq -r .upgrade.wpk_sha512 <<< "$row")" ]]; then
+    verified=true
+  fi
+  jq --arg binary "$binary_version" --arg package "$package_version" --arg checksum "$wpk_checksum" --argjson verified "$verified" \
+    '. + {upgrade_verification:{binary:$binary,package:$package,wpk_sha512:$checksum,verified:$verified}} |
+     .cases |= map(if .name == "upgrades.version_change_and_reconnect" then
+       .passed = (.passed and $verified) |
+       if $verified then . else .detail = "upgrade binary/package/WPK verification failed" end
+       else . end)' \
+    "$results/catchup-result.json" > "$results/verified.json"
+  mv "$results/verified.json" "$results/catchup-result.json"
+  [[ $verified == true ]] || { printf 'Upgrade binary/package/WPK verification failed\n' >&2; exit 1; }
 fi

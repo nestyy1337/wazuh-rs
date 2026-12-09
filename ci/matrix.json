@@ -96,7 +96,17 @@
       "indexer": "wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea",
       "docker_source": "5eb6bcd01bd1b231f391d20634a3e34b443090e2",
       "indexer_config_root": "/usr/share/wazuh-indexer/config",
-      "agent_sha256": "af1dd6e83350ecdb3e9c26a6467e3cc701766bf5519f63b3f213148dd5e8e89d"
+      "agent_sha256": "af1dd6e83350ecdb3e9c26a6467e3cc701766bf5519f63b3f213148dd5e8e89d",
+      "upgrade": {
+        "from": "4.13.1",
+        "agent_sha256": "7a56b53dc154be7e17f6ec800142454c7c5c0606e69a3d6096fa560cd8e45ba3",
+        "wpk": "https://packages.wazuh.com/4.x/wpk/linux/deb/amd64/wazuh_agent_v4.14.11_linux_amd64.deb.wpk",
+        "wpk_sha512": "85e6e285daecb54f63a5450c0711502b89e62c5f20a1fa2e1893f505f90c9cb16e9a7373397db29d010c437d6787f194d37e9d887cc94fdd45470330370a3f99",
+        "wpk_filename": "wazuh_agent_v4.14.11_linux_amd64.deb.wpk"
+      },
+      "upgrade_cases": [
+        "upgrades.version_change_and_reconnect"
+      ]
     }
   ]
 }

@@ -15,7 +15,7 @@ use wazuh_rs::{
     poll::{WaitOptions, WaitOutcome},
     rule_authoring::{CustomRule, ListLookup, RuleFile},
     security::{Effect, PolicyDefinition},
-    tasks::UpgradeOptions,
+    tasks::{PackageType, UpgradeOptions},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -25,6 +25,8 @@ struct Fixture {
     indexer: IndexerClient,
     agent: AgentId,
     version: String,
+    /// A second agent enrolled at an older version, with that version.
+    upgrade: Option<(AgentId, String)>,
     files: PathBuf,
     options: ConnectionOptions,
     manager_url: String,
@@ -81,6 +83,13 @@ impl Fixture {
             .as_str()
             .ok_or("matrix row has no version")?
             .to_owned();
+        let upgrade = match environment["row"]["upgrade"]["from"].as_str() {
+            Some(from) => Some((
+                AgentId::new(env::var("WAZUH_UPGRADE_AGENT")?)?,
+                from.to_owned(),
+            )),
+            None => None,
+        };
         let manager_url = env::var("WAZUH_API_URL")?;
         let indexer_url = env::var("WAZUH_INDEXER_URL")?;
         for url in [&manager_url, &indexer_url] {
@@ -115,6 +124,7 @@ impl Fixture {
             indexer,
             agent: AgentId::new(env::var("WAZUH_TEST_AGENT")?)?,
             version,
+            upgrade,
             files: env::var("WAZUH_MATRIX_FIXTURES")?.into(),
             options,
             manager_url,
@@ -941,6 +951,64 @@ impl Fixture {
         let _results = self.manager.upgrades().results(&targets).await?;
         Ok(())
     }
+
+    /// Upgrades the older agent to the target version. The WPK is staged in
+    /// the manager's cache by `run-matrix.sh`; the script also reads back the
+    /// agent's binary and package versions afterwards.
+    async fn upgrade_version(&self, agent: &AgentId, from: &str) -> Result<()> {
+        let initial = successful(self.manager.agents().get(agent).await?)?;
+        if initial.affected_items.len() != 1
+            || initial.affected_items[0].version.as_deref()
+                != Some(format!("Wazuh v{from}").as_str())
+            || initial.affected_items[0].status.as_deref() != Some("active")
+        {
+            return Err("upgrade agent does not match the enrolled source version".into());
+        }
+
+        let accepted = successful(
+            self.manager
+                .upgrades()
+                .submit(
+                    &AgentTargets::one(agent.clone()),
+                    &UpgradeOptions::new(self.version.as_str())?.package_type(PackageType::Deb),
+                )
+                .await?,
+        )?;
+        if accepted.affected_items.len() != 1 || accepted.affected_items[0].agent != *agent {
+            return Err("upgrade did not return exactly one matching receipt".into());
+        }
+
+        let outcome = self
+            .manager
+            .tasks()
+            .wait_for_upgrade(
+                &accepted.affected_items[0],
+                WaitOptions::new(Duration::from_secs(180)).interval(Duration::from_secs(2)),
+            )
+            .await?;
+        match outcome {
+            WaitOutcome::Ready(batch)
+                if batch.is_success()
+                    && batch.affected_items.len() == 1
+                    && matches!(
+                        batch.affected_items[0].status.as_deref(),
+                        Some("Done" | "Updated")
+                    )
+                    && batch.affected_items[0].error_message.is_none() => {}
+            outcome => {
+                return Err(format!("upgrade did not finish successfully: {outcome:?}").into());
+            }
+        }
+
+        eventually(async || {
+            let batch = successful(self.manager.agents().get(agent).await?)?;
+            Ok(batch.affected_items.len() == 1
+                && batch.affected_items[0].status.as_deref() == Some("active")
+                && batch.affected_items[0].version.as_deref()
+                    == Some(format!("Wazuh v{}", self.version).as_str()))
+        })
+        .await
+    }
 }
 
 #[tokio::test]
@@ -984,6 +1052,12 @@ async fn native_configuration_content_rbac_and_upgrade_contracts() -> Result<()>
         "upgrades.same_version_rejection_and_task_reads",
         fixture.upgrade_rejection()
     );
+    if let Some((agent, from)) = &fixture.upgrade {
+        case!(
+            "upgrades.version_change_and_reconnect",
+            fixture.upgrade_version(agent, from)
+        );
+    }
     case!(
         "content.configuration_activation_ingestion_and_cdb",
         fixture.content_and_configuration()
