@@ -16,13 +16,20 @@ pub enum SortOrder {
 #[non_exhaustive]
 pub enum Aggregation {
     #[non_exhaustive]
-    Terms { field: String, size: usize },
+    Terms {
+        field: String,
+        size: usize,
+        /// Computed within each bucket; see [`Aggregation::with`].
+        aggregations: BTreeMap<String, Aggregation>,
+    },
     #[non_exhaustive]
     DateHistogram {
         field: String,
         fixed_interval: String,
         /// Emits empty buckets across this range, so gaps stay visible.
         bounds: Option<TimeRange>,
+        /// Computed within each bucket; see [`Aggregation::with`].
+        aggregations: BTreeMap<String, Aggregation>,
     },
     /// Indexer DSL, including nested aggregations and metrics.
     Raw(Value),
@@ -33,6 +40,7 @@ impl Aggregation {
         Self::Terms {
             field: field.into(),
             size,
+            aggregations: BTreeMap::new(),
         }
     }
 
@@ -41,6 +49,7 @@ impl Aggregation {
             field: field.into(),
             fixed_interval: fixed_interval.into(),
             bounds: None,
+            aggregations: BTreeMap::new(),
         }
     }
 
@@ -56,22 +65,57 @@ impl Aggregation {
             field: field.into(),
             fixed_interval: fixed_interval.into(),
             bounds: Some(range.clone()),
+            aggregations: BTreeMap::new(),
         }
     }
 
+    /// Adds an aggregation computed within each bucket, such as the top rule
+    /// description under each rule ID. Decode it with
+    /// [`TermsBucket::aggregation`] or [`DateHistogramBucket::aggregation`].
+    /// On `Raw`, the sub-aggregation is added to the object's `aggs`; an
+    /// invalid one fails the search.
+    #[must_use]
+    pub fn with(mut self, name: impl Into<String>, aggregation: Aggregation) -> Self {
+        match &mut self {
+            Self::Terms { aggregations, .. } | Self::DateHistogram { aggregations, .. } => {
+                aggregations.insert(name.into(), aggregation);
+            }
+            Self::Raw(value) => {
+                // `Raw` has nowhere to keep a deferred error, so an invalid
+                // sub-aggregation is stored as null and rejected by `body`.
+                let sub = aggregation.body().unwrap_or(Value::Null);
+                if let Some(object) = value.as_object_mut() {
+                    let aggs = object.entry("aggs").or_insert_with(|| json!({}));
+                    if let Some(aggs) = aggs.as_object_mut() {
+                        aggs.insert(name.into(), sub);
+                    }
+                }
+            }
+        }
+        self
+    }
+
     fn body(&self) -> Result<Value> {
-        match self {
-            Self::Terms { field, size } => {
+        let (mut body, aggregations) = match self {
+            Self::Terms {
+                field,
+                size,
+                aggregations,
+            } => {
                 field_name(field)?;
                 if !(1..=5000).contains(size) {
                     return Err(Error::invalid("size", "must be 1 to 5000"));
                 }
-                Ok(json!({"terms":{"field":field,"size":size,"show_term_doc_count_error":true}}))
+                (
+                    json!({"terms":{"field":field,"size":size,"show_term_doc_count_error":true}}),
+                    aggregations,
+                )
             }
             Self::DateHistogram {
                 field,
                 fixed_interval,
                 bounds,
+                aggregations,
             } => {
                 field_name(field)?;
                 let number_end = fixed_interval
@@ -95,18 +139,40 @@ impl Aggregation {
                         "max": range.end().as_millisecond(),
                     });
                 }
-                Ok(json!({"date_histogram":histogram}))
+                (json!({"date_histogram":histogram}), aggregations)
             }
-            Self::Raw(value)
-                if value.is_object() && value.as_object().is_some_and(|v| !v.is_empty()) =>
-            {
-                Ok(value.clone())
+            Self::Raw(value) => {
+                let object = value
+                    .as_object()
+                    .filter(|object| !object.is_empty())
+                    .ok_or(Error::invalid(
+                        "aggregation",
+                        "must be a nonempty JSON object",
+                    ))?;
+                let nested = object.get("aggs").and_then(Value::as_object);
+                if nested.is_some_and(|aggs| {
+                    aggs.values()
+                        .any(|sub| sub.as_object().is_none_or(serde_json::Map::is_empty))
+                }) {
+                    return Err(Error::invalid(
+                        "aggregation",
+                        "contains an invalid sub-aggregation",
+                    ));
+                }
+                return Ok(value.clone());
             }
-            Self::Raw(_) => Err(Error::invalid(
-                "aggregation",
-                "must be a nonempty JSON object",
-            )),
+        };
+        if !aggregations.is_empty() {
+            let mut nested = serde_json::Map::new();
+            for (name, aggregation) in aggregations {
+                if name.trim().is_empty() {
+                    return Err(Error::invalid("aggregation_name", "cannot be empty"));
+                }
+                nested.insert(name.clone(), aggregation.body()?);
+            }
+            body["aggs"] = Value::Object(nested);
         }
+        Ok(body)
     }
 }
 

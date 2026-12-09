@@ -370,3 +370,63 @@ async fn search_after_pages_past_the_offset_window() {
     );
     assert_eq!(server.requests().len(), 2);
 }
+
+#[tokio::test]
+async fn sub_aggregations_build_and_decode_per_bucket() {
+    let server = Server::start(|request| {
+        assert_eq!(
+            request.body["aggs"]["rules"],
+            json!({"terms":{"field":"rule.id","size":10,"show_term_doc_count_error":true},
+                "aggs":{"description":{"terms":{"field":"rule.description","size":1,"show_term_doc_count_error":true}}}})
+        );
+        assert_eq!(
+            request.body["aggs"]["unique"]["aggs"]["per_hour"]["date_histogram"]["fixed_interval"],
+            "1h"
+        );
+        let mut response = search(json!([]), 3);
+        response["aggregations"] = json!({
+            "rules":{"buckets":[{"key":"5763","doc_count":3,
+                "description":{"buckets":[{"key":"sshd: brute force","doc_count":3}],"sum_other_doc_count":0,"doc_count_error_upper_bound":0}}],
+                "sum_other_doc_count":0,"doc_count_error_upper_bound":0},
+            "unique":{"value":1,"per_hour":{"buckets":[]}}
+        });
+        Reply::json(200, response)
+    })
+    .await;
+    let client = server.indexer();
+    let options = SearchOptions::new()
+        .aggregate(
+            "rules",
+            Aggregation::terms("rule.id", 10)
+                .with("description", Aggregation::terms("rule.description", 1)),
+        )
+        .aggregate(
+            "unique",
+            Aggregation::Raw(json!({"cardinality":{"field":"agent.id"}}))
+                .with("per_hour", Aggregation::date_histogram("timestamp", "1h")),
+        )
+        .aggregations_only();
+    let result = client
+        .search_alerts(&AlertQuery::new(interval()).options(options))
+        .await
+        .unwrap();
+    let rules: TermsAggregation = result.aggregation("rules").unwrap();
+    let description: TermsAggregation = rules.buckets[0].aggregation("description").unwrap();
+    assert_eq!(description.buckets[0].key_str(), Some("sshd: brute force"));
+
+    for aggregation in [
+        Aggregation::terms("rule.id", 10).with("bad", Aggregation::terms("rule.id", 0)),
+        Aggregation::Raw(json!({"cardinality":{"field":"agent.id"}}))
+            .with("bad", Aggregation::date_histogram("timestamp", "1y")),
+    ] {
+        let error = client
+            .search_alerts(
+                &AlertQuery::new(interval())
+                    .options(SearchOptions::new().aggregate("x", aggregation)),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::InvalidInput { .. }), "{error:?}");
+    }
+    assert_eq!(server.requests().len(), 1);
+}
