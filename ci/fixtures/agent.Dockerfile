@@ -8,7 +8,9 @@ RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca-bootstrap \
     && rm -rf /tmp/ca-bootstrap /tmp/ca-certificates.deb /etc/apt/sources.list.d/* \
     && printf 'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/%s/ %s main universe\n' \
       "$UBUNTU_SNAPSHOT" jammy "$UBUNTU_SNAPSHOT" jammy-updates "$UBUNTU_SNAPSHOT" jammy-security > /etc/apt/sources.list
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+# snapshot.ubuntu.com returns intermittent 5xx errors; apt retries them with backoff.
+RUN printf 'Acquire::Retries "8";\n' > /etc/apt/apt.conf.d/80-retries \
+    && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates lsb-release debconf adduser procps \
     && rm -rf /var/lib/apt/lists/*
 COPY wazuh-agent.deb /tmp/wazuh-agent.deb
