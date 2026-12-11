@@ -221,7 +221,7 @@ impl Query {
         self.filters.insert(name.into(), value.into());
         self
     }
-    /// Sends the expression as the manager’s `q` parameter.
+    /// Sends the expression as the manager's `q` parameter.
     pub fn wql(self, expression: impl Into<String>) -> Self {
         self.filter("q", expression)
     }
@@ -313,7 +313,7 @@ impl<T> Batch<T> {
     pub fn is_success(&self) -> bool {
         self.error == 0 && self.total_failed_items == 0 && self.failed_items.is_empty()
     }
-    /// Compares this page’s starting offset plus its affected count with the server total.
+    /// Compares this page's starting offset plus its affected count with the server total.
     pub fn has_more(&self, offset: usize) -> bool {
         offset.saturating_add(self.affected_items.len()) < self.total_affected_items
     }

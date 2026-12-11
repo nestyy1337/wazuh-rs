@@ -583,7 +583,7 @@ pub struct SearchHit<T> {
     pub id: String,
     #[serde(rename = "_source")]
     pub source: T,
-    /// Pass the last hit’s values to [`SearchOptions::search_after`] to continue the same sort.
+    /// Pass the last hit's values to [`SearchOptions::search_after`] to continue the same sort.
     #[serde(default)]
     pub sort: Vec<Value>,
     #[serde(flatten)]

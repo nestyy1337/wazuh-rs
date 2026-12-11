@@ -30,7 +30,7 @@ pub struct Synchronization {
 #[derive(Debug, Clone, Copy)]
 pub struct Configuration<'a>(pub(crate) &'a ManagerClient);
 
-/// One node’s response to a reload. Check [`Self::warnings`] even on success.
+/// One node's response to a reload. Check [`Self::warnings`] even on success.
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct ReloadReceipt {

@@ -351,7 +351,7 @@ impl Security<'_> {
             .await
     }
 
-    /// Returns the current user’s processed permissions as a single action map.
+    /// Returns the current user's processed permissions as a single action map.
     ///
     /// `GET /security/users/me/policies`.
     pub async fn effective_policies(self) -> Result<EffectivePolicies> {
@@ -365,7 +365,7 @@ impl Security<'_> {
             .await
     }
 
-    /// Lists RBAC action definitions, optionally filtered by endpoint, not the caller’s grants.
+    /// Lists RBAC action definitions, optionally filtered by endpoint, not the caller's grants.
     ///
     /// `GET /security/actions`. RBAC: `security:read_config`.
     pub async fn actions(

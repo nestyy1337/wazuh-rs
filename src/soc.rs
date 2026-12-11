@@ -292,7 +292,7 @@ impl TriageOptions {
     }
 }
 
-/// One policy’s failed checks, with pagination independent of the policy list.
+/// One policy's failed checks, with pagination independent of the policy list.
 #[derive(Debug, Serialize)]
 #[non_exhaustive]
 pub struct PolicyChecks {
