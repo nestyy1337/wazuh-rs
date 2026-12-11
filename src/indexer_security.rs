@@ -1,4 +1,4 @@
-//! Native `OpenSearch` Security administration, independent of manager RBAC.
+//! Indexer `OpenSearch` Security administration, independent of manager RBAC.
 
 use crate::{
     Error, IndexerClient, Method, Result, SecretString,
@@ -103,6 +103,10 @@ pub struct UserEdit {
 }
 
 impl User {
+    /// Copies writable settings from a user fetched by name or through the user list.
+    ///
+    /// The PUT body omits both password and hash by default, so the indexer
+    /// keeps the stored hash. Use [`UserEdit::password`] to change it.
     pub fn edit(&self) -> Result<UserEdit> {
         Ok(UserEdit {
             name: self.name.clone().ok_or(Error::invalid(
@@ -163,6 +167,7 @@ impl fmt::Debug for UserDefinition {
 pub struct IndexPermission {
     pub index_patterns: Vec<String>,
     pub allowed_actions: Vec<String>,
+    /// Document-level query encoded as JSON text. An empty string omits the restriction.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub dls: String,
     #[serde(default)]
@@ -193,6 +198,7 @@ impl IndexPermission {
         self
     }
 
+    /// Replaces the field-level security list rather than appending to it.
     pub fn fls(mut self, fields: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.fls = fields.into_iter().map(Into::into).collect();
         self
@@ -348,6 +354,7 @@ pub struct RoleEdit {
 }
 
 impl Role {
+    /// Copies the writable definition and name from a fetched role, excluding server flags.
     pub fn edit(&self) -> Result<RoleEdit> {
         Ok(RoleEdit {
             name: self.name.clone().ok_or(Error::invalid(
@@ -381,6 +388,7 @@ pub struct RoleMappingEdit {
 }
 
 impl RoleMapping {
+    /// Binds the writable mapping to its fetched name, excluding server flags.
     pub fn edit(&self) -> Result<RoleMappingEdit> {
         Ok(RoleMappingEdit {
             name: self.name.clone().ok_or(Error::invalid(
@@ -425,10 +433,13 @@ pub struct Mutation {
     pub message: String,
 }
 
+/// Native `/_plugins/_security/api` requests return direct results, not manager batches.
+/// PUT replaces writable settings without checking for concurrent changes.
 #[derive(Debug, Clone, Copy)]
 pub struct IndexerSecurity<'a>(pub(crate) &'a IndexerClient);
 
 impl IndexerSecurity<'_> {
+    /// Reads the authenticated indexer account via `GET /_plugins/_security/api/account`.
     pub async fn account(self) -> Result<Account> {
         self.read(
             Method::GET,
@@ -438,6 +449,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
+    /// Reads internal users keyed by name via `GET /_plugins/_security/api/internalusers`.
     pub async fn users(self) -> Result<BTreeMap<String, User>> {
         let mut users: BTreeMap<String, User> = self
             .read(
@@ -452,6 +464,7 @@ impl IndexerSecurity<'_> {
         Ok(users)
     }
 
+    /// Reads the internal user by name via `GET /_plugins/_security/api/internalusers/{name}`.
     pub async fn user(self, name: &str) -> Result<User> {
         name_valid(name)?;
         let mut users: BTreeMap<String, User> = self
@@ -468,6 +481,7 @@ impl IndexerSecurity<'_> {
         Ok(user)
     }
 
+    /// Creates or replaces the internal user via `PUT /_plugins/_security/api/internalusers/{name}`.
     pub async fn put_user(self, name: &str, user: &UserDefinition) -> Result<Mutation> {
         name_valid(name)?;
         strings("backend_roles", &user.backend_roles)?;
@@ -487,11 +501,13 @@ impl IndexerSecurity<'_> {
         .await
     }
 
+    /// Sends a full replacement through [`Self::put_user`] using the fetched name.
     pub async fn edit_user(self, edit: &UserEdit) -> Result<Mutation> {
         edit.invalid.check()?;
         self.put_user(&edit.name, &edit.definition).await
     }
 
+    /// Deletes a single internal user via `DELETE /_plugins/_security/api/internalusers/{name}`.
     pub async fn delete_user(self, name: &str) -> Result<Mutation> {
         name_valid(name)?;
         self.read(
@@ -502,6 +518,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
+    /// Reads roles keyed by name via `GET /_plugins/_security/api/roles`.
     pub async fn roles(self) -> Result<BTreeMap<String, Role>> {
         let mut roles: BTreeMap<String, Role> = self
             .read(
@@ -516,6 +533,7 @@ impl IndexerSecurity<'_> {
         Ok(roles)
     }
 
+    /// Reads the role by name via `GET /_plugins/_security/api/roles/{name}`.
     pub async fn role(self, name: &str) -> Result<Role> {
         name_valid(name)?;
         let mut roles: BTreeMap<String, Role> = self
@@ -532,6 +550,7 @@ impl IndexerSecurity<'_> {
         Ok(role)
     }
 
+    /// Creates or replaces the role via `PUT /_plugins/_security/api/roles/{name}`.
     pub async fn put_role(self, name: &str, role: &RoleDefinition) -> Result<Mutation> {
         name_valid(name)?;
         strings("cluster_permissions", &role.cluster_permissions)?;
@@ -569,10 +588,12 @@ impl IndexerSecurity<'_> {
         .await
     }
 
+    /// Sends a full replacement through [`Self::put_role`] using the fetched name.
     pub async fn edit_role(self, edit: &RoleEdit) -> Result<Mutation> {
         self.put_role(&edit.name, &edit.definition).await
     }
 
+    /// Deletes a single role via `DELETE /_plugins/_security/api/roles/{name}`.
     pub async fn delete_role(self, name: &str) -> Result<Mutation> {
         name_valid(name)?;
         self.read(
@@ -583,6 +604,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
+    /// Reads role mappings keyed by name via `GET /_plugins/_security/api/rolesmapping`.
     pub async fn role_mappings(self) -> Result<BTreeMap<String, RoleMapping>> {
         let mut mappings: BTreeMap<String, RoleMapping> = self
             .read(
@@ -597,6 +619,7 @@ impl IndexerSecurity<'_> {
         Ok(mappings)
     }
 
+    /// Reads the role mapping by name via `GET /_plugins/_security/api/rolesmapping/{name}`.
     pub async fn role_mapping(self, name: &str) -> Result<RoleMapping> {
         name_valid(name)?;
         let mut mappings: BTreeMap<String, RoleMapping> = self
@@ -613,6 +636,7 @@ impl IndexerSecurity<'_> {
         Ok(mapping)
     }
 
+    /// Creates or replaces the role mapping via `PUT /_plugins/_security/api/rolesmapping/{name}`.
     pub async fn put_role_mapping(
         self,
         name: &str,
@@ -631,6 +655,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
+    /// Deletes a single role mapping via `DELETE /_plugins/_security/api/rolesmapping/{name}`.
     pub async fn delete_role_mapping(self, name: &str) -> Result<Mutation> {
         name_valid(name)?;
         self.read(
@@ -641,6 +666,7 @@ impl IndexerSecurity<'_> {
         .await
     }
 
+    /// Sends a full replacement through [`Self::put_role_mapping`] using the fetched name.
     pub async fn edit_role_mapping(self, edit: &RoleMappingEdit) -> Result<Mutation> {
         self.put_role_mapping(&edit.name, &edit.definition).await
     }

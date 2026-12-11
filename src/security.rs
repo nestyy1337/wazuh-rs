@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt};
 
+/// A positive manager RBAC object ID, not an agent ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u64", into = "u64")]
 pub struct SecurityId(u64);
@@ -86,6 +87,7 @@ pub struct Policy {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// A manager role mapping rule (`/security/rules`), unrelated to detection rules.
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct MappingRule {
@@ -125,6 +127,8 @@ impl PolicyEdit {
         self
     }
 
+    /// Replaces the entire policy object, dropping any unmodeled fields.
+    /// Use individual setters to preserve them.
     pub fn definition(mut self, definition: &PolicyDefinition) -> Self {
         self.policy = json!(definition);
         self
@@ -236,6 +240,7 @@ struct PolicyFields {
 }
 
 impl PolicyDefinition {
+    /// Requires at least one action and one resource. The manager evaluates the policy.
     pub fn new(
         effect: Effect,
         actions: impl IntoIterator<Item = impl Into<String>>,
@@ -263,6 +268,10 @@ impl PolicyDefinition {
     }
 }
 
+/// Manager `/security` operations. ID slices must be nonempty.
+///
+/// Batch methods retain item failures. Assigning or removing associations is
+/// a separate request from creating, replacing or deleting the objects.
 #[derive(Debug, Clone, Copy)]
 pub struct Security<'a>(pub(crate) &'a ManagerClient);
 
@@ -291,7 +300,9 @@ pub struct EffectiveRole {
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct EffectivePolicies {
+    /// The manager reports `white` or `black`.
     pub rbac_mode: String,
+    /// Maps action names to resource names and their allow or deny effects.
     #[serde(flatten)]
     pub actions: BTreeMap<String, BTreeMap<String, Effect>>,
 }
@@ -317,11 +328,13 @@ pub struct ResourceDescription {
 
 macro_rules! list {
     ($method:ident, $model:ty, $route:literal, $pages:ident) => {
+        #[doc = concat!("Reads one page from `GET /security/", $route, "` (`security:read`).")]
         pub async fn $method(self, query: &Query) -> Result<Batch<$model>> {
             self.0
                 .batch(Method::GET, &["security", $route], &query.params()?, None)
                 .await
         }
+        #[doc = concat!("Streams [`Self::", stringify!($method), "`] from the query offset, stopping after a failed batch.")]
         pub fn $pages(self, query: Query) -> Pages<$model> {
             self.0.pages(vec!["security".into(), $route.into()], query)
         }
@@ -329,12 +342,18 @@ macro_rules! list {
 }
 
 impl Security<'_> {
+    /// Returns the authenticated user and expanded roles in a batch.
+    ///
+    /// `GET /security/users/me`.
     pub async fn current_user(self) -> Result<Batch<CurrentUser>> {
         self.0
             .batch(Method::GET, &["security", "users", "me"], &[], None)
             .await
     }
 
+    /// Returns the current user’s processed permissions as a single action map.
+    ///
+    /// `GET /security/users/me/policies`.
     pub async fn effective_policies(self) -> Result<EffectivePolicies> {
         self.0
             .data(
@@ -346,6 +365,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Lists RBAC action definitions, optionally filtered by endpoint, not the caller’s grants.
+    ///
+    /// `GET /security/actions`. RBAC: `security:read_config`.
     pub async fn actions(
         self,
         endpoint: Option<&str>,
@@ -359,6 +381,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Lists resource definitions, optionally filtered by resource name.
+    ///
+    /// `GET /security/resources`. RBAC: `security:read_config`.
     pub async fn resources(
         self,
         resource: Option<&str>,
@@ -376,6 +401,9 @@ impl Security<'_> {
     list!(policies, Policy, "policies", policies_pages);
     list!(mapping_rules, MappingRule, "rules", mapping_rules_pages);
 
+    /// Creates a manager user without assigning roles.
+    ///
+    /// `POST /security/users`. RBAC: `security:create_user`.
     pub async fn create_user(self, username: &str, password: &SecretString) -> Result<Batch<User>> {
         name(username)?;
         password_nonempty(password)?;
@@ -389,6 +417,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Updates the password by numeric user ID, not username.
+    ///
+    /// `PUT /security/users/{user_id}`. RBAC: `security:update`.
     pub async fn change_password(
         self,
         user: SecurityId,
@@ -405,6 +436,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Deletes users by ID and retains per-item failures.
+    ///
+    /// `DELETE /security/users`. RBAC: `security:delete`.
     pub async fn delete_users(self, users: &[SecurityId]) -> Result<Batch<User>> {
         self.0
             .batch(
@@ -416,6 +450,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Creates a named role without assigning policies or users.
+    ///
+    /// `POST /security/roles`. RBAC: `security:create`.
     pub async fn create_role(self, role_name: &str) -> Result<Batch<Role>> {
         name(role_name)?;
         self.0
@@ -428,6 +465,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Changes only the role name, addressing the role by ID.
+    ///
+    /// `PUT /security/roles/{role_id}`. RBAC: `security:update`.
     pub async fn rename_role(self, role: SecurityId, role_name: &str) -> Result<Batch<Role>> {
         name(role_name)?;
         self.0
@@ -440,6 +480,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Deletes roles by ID and retains per-item failures.
+    ///
+    /// `DELETE /security/roles`. RBAC: `security:delete`.
     pub async fn delete_roles(self, roles: &[SecurityId]) -> Result<Batch<Role>> {
         self.0
             .batch(
@@ -451,6 +494,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Creates the policy without attaching it to a role.
+    ///
+    /// `POST /security/policies`. RBAC: `security:create`.
     pub async fn create_policy(
         self,
         policy_name: &str,
@@ -504,6 +550,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Deletes policies by ID and retains per-item failures.
+    ///
+    /// `DELETE /security/policies`. RBAC: `security:delete`.
     pub async fn delete_policies(self, policies: &[SecurityId]) -> Result<Batch<Policy>> {
         self.0
             .batch(
@@ -515,6 +564,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Creates a role mapping from a nonempty JSON object.
+    ///
+    /// `POST /security/rules`. RBAC: `security:create`.
     pub async fn create_mapping_rule(
         self,
         rule_name: &str,
@@ -532,6 +584,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Replaces the name and entire rule object, not its role associations.
+    ///
+    /// `PUT /security/rules/{rule_id}`. RBAC: `security:update`.
     pub async fn replace_mapping_rule(
         self,
         id: SecurityId,
@@ -550,11 +605,15 @@ impl Security<'_> {
             .await
     }
 
+    /// Submits the bound name and rule through [`Self::replace_mapping_rule`].
     pub async fn edit_mapping_rule(self, edit: &MappingRuleEdit) -> Result<Batch<MappingRule>> {
         self.replace_mapping_rule(edit.id, &edit.name, &edit.rule)
             .await
     }
 
+    /// Deletes mapping rules by ID and retains per-item failures.
+    ///
+    /// `DELETE /security/rules`. RBAC: `security:delete`.
     pub async fn delete_mapping_rules(self, rules: &[SecurityId]) -> Result<Batch<MappingRule>> {
         self.0
             .batch(
@@ -566,6 +625,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Attaches the selected roles to one user.
+    ///
+    /// `POST /security/users/{user_id}/roles`. RBAC: `security:update`.
     pub async fn assign_roles(self, user: SecurityId, roles: &[SecurityId]) -> Result<Batch<User>> {
         self.0
             .batch(
@@ -577,6 +639,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Detaches roles from one user without deleting them.
+    ///
+    /// `DELETE /security/users/{user_id}/roles`. RBAC: `security:delete`.
     pub async fn remove_roles(self, user: SecurityId, roles: &[SecurityId]) -> Result<Batch<User>> {
         self.0
             .batch(
@@ -588,6 +653,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Attaches the selected policies to one role.
+    ///
+    /// `POST /security/roles/{role_id}/policies`. RBAC: `security:update`.
     pub async fn assign_policies(
         self,
         role: SecurityId,
@@ -603,6 +671,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Detaches policies from one role without deleting them.
+    ///
+    /// `DELETE /security/roles/{role_id}/policies`. RBAC: `security:delete`.
     pub async fn remove_policies(
         self,
         role: SecurityId,
@@ -618,6 +689,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Attaches the selected mapping rules to one role.
+    ///
+    /// `POST /security/roles/{role_id}/rules`. RBAC: `security:update`.
     pub async fn assign_mapping_rules(
         self,
         role: SecurityId,
@@ -633,6 +707,9 @@ impl Security<'_> {
             .await
     }
 
+    /// Detaches mapping rules from one role without deleting them.
+    ///
+    /// `DELETE /security/roles/{role_id}/rules`. RBAC: `security:delete`.
     pub async fn remove_mapping_rules(
         self,
         role: SecurityId,
