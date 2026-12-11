@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+/// Selects both the inventory index pattern and the keyword field for name searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -34,6 +35,7 @@ impl InventoryKind {
         }
     }
 
+    /// Uses `package.name` for browser extensions as well as installed packages.
     pub fn name_field(self) -> &'static str {
         match self {
             Self::Packages | Self::BrowserExtensions => "package.name",
@@ -44,6 +46,7 @@ impl InventoryKind {
     }
 }
 
+/// Searches one inventory kind across the fleet unless an agent filter is supplied.
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct InventoryQuery {
@@ -76,10 +79,12 @@ impl InventoryQuery {
             .push(json!({"term":{(self.kind.name_field()):name.into()}}));
         self
     }
+    /// Adds one JSON query clause to `bool.filter`, not a complete search body.
     pub fn filter(mut self, query_dsl: Value) -> Self {
         self.filters.push(query_dsl);
         self
     }
+    /// Requests 1 to 5000 hits per page (default 100). Validation runs at search time.
     pub fn page_size(mut self, size: usize) -> Self {
         self.size = size;
         self

@@ -1,4 +1,4 @@
-//! Alert, vulnerability and inventory searches with explicit async scroll cleanup.
+//! Indexer alert, vulnerability and inventory searches with explicit async scroll cleanup.
 
 pub use crate::inventory_search::{InventoryDocument, InventoryKind, InventoryQuery};
 pub use crate::search::{
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt, net::IpAddr, sync::Arc, time::Duration};
 
+/// Credentials sent directly to the indexer, without a manager JWT exchange.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum IndexerAuth {
@@ -39,6 +40,10 @@ impl IndexerAuth {
     }
 }
 
+/// An `OpenSearch` client with its own credentials and connection pool.
+///
+/// Typed searches use `POST /{index}/_search` and reject missing indices.
+/// Timeouts and shard failures can still leave usable hits in a response.
 #[derive(Clone)]
 pub struct IndexerClient(Arc<Inner>, RequestOptions);
 
@@ -83,10 +88,12 @@ impl IndexerBuilder {
         self.connection = options;
         self
     }
+    /// Overrides `wazuh-alerts-*` for both searches and scrolls.
     pub fn alert_indices(mut self, pattern: impl Into<String>) -> Self {
         self.alerts = pattern.into();
         self
     }
+    /// Overrides `wazuh-states-vulnerabilities-*` for both searches and scrolls.
     pub fn vulnerability_indices(mut self, pattern: impl Into<String>) -> Self {
         self.vulnerabilities = pattern.into();
         self
@@ -128,6 +135,7 @@ pub struct TimeRange {
 }
 
 impl TimeRange {
+    /// Includes both endpoints in alert searches and rejects a start after the end.
     pub fn new(start: Timestamp, end: Timestamp) -> Result<Self> {
         if start > end {
             return Err(Error::invalid("time_range", "starts after it ends"));
@@ -150,6 +158,8 @@ impl TimeRange {
     }
 }
 
+/// Normalizes the prefix to `CVE` and checks for a four-digit year and at least
+/// four sequence digits. It does not check whether the ID was issued.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CveId(String);
@@ -196,15 +206,21 @@ impl std::str::FromStr for CveId {
     }
 }
 
+/// Matches any one of the built-in alert fields with an exact term query.
+/// Use [`AlertQuery::filter`] for deployment-specific mappings.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Indicator {
+    /// Searches `data.srcip`, `data.dstip` and `data.win.eventdata.ipAddress`.
     Ip(IpAddr),
+    /// Searches FIM before and after hashes, `data.virustotal` and `data`.
     FileHash(String),
+    /// Searches `data.srcuser`, `data.dstuser` and `data.win.eventdata.targetUserName`.
     User(String),
 }
 
 impl Indicator {
+    /// Validates and lowercases an MD5, SHA-1 or SHA-256 hex digest.
     pub fn file_hash(hash: impl Into<String>) -> Result<Self> {
         let hash = hash.into();
         if !matches!(hash.len(), 32 | 40 | 64) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -260,6 +276,7 @@ impl Indicator {
     }
 }
 
+/// Searches alert history in a fixed time range, newest first by default.
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct AlertQuery {
@@ -311,10 +328,12 @@ impl AlertQuery {
         }
         self
     }
+    /// Adds one JSON query clause to `bool.filter`, not a complete search body.
     pub fn filter(mut self, query_dsl: Value) -> Self {
         self.filters.push(query_dsl);
         self
     }
+    /// Requests 1 to 5000 hits per page (default 100). Validation runs at search time.
     pub fn page_size(mut self, size: usize) -> Self {
         self.size = size;
         self
@@ -337,6 +356,7 @@ impl AlertQuery {
     }
 }
 
+/// Searches indexed vulnerability state, not a history of detections.
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct VulnerabilityQuery {
@@ -386,10 +406,12 @@ impl VulnerabilityQuery {
             .push(json!({"term": {"package.name": name.into()}}));
         self
     }
+    /// Adds one JSON query clause to `bool.filter`, not a complete search body.
     pub fn filter(mut self, query_dsl: Value) -> Self {
         self.filters.push(query_dsl);
         self
     }
+    /// Requests 1 to 5000 hits per page (default 100). Validation runs at search time.
     pub fn page_size(mut self, size: usize) -> Self {
         self.size = size;
         self
@@ -444,6 +466,7 @@ pub(crate) fn search_body(filters: &[Value], size: usize) -> Result<Value> {
     Ok(json!({"size": size, "track_total_hits": true, "query": {"bool": {"filter": filters}}}))
 }
 
+/// Agent identity as indexed with the document, not a live manager lookup.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct EventAgent {
@@ -550,6 +573,7 @@ impl VulnerabilityDetails {
     }
 }
 
+/// An indexed document with its original index and document ID.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SearchHit<T> {
@@ -559,12 +583,14 @@ pub struct SearchHit<T> {
     pub id: String,
     #[serde(rename = "_source")]
     pub source: T,
+    /// Pass the last hit’s values to [`SearchOptions::search_after`] to continue the same sort.
     #[serde(default)]
     pub sort: Vec<Value>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
 
+/// The reported hit count can be a lower bound rather than an exact total.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TotalHits {
@@ -577,6 +603,7 @@ impl TotalHits {
             Self::Object { value, .. } | Self::Number(value) => *value,
         }
     }
+    /// Treats numeric totals and objects with `relation` equal to `eq` as exact.
     pub fn is_exact(&self) -> bool {
         match self {
             Self::Object { relation, .. } => relation == "eq",
@@ -600,6 +627,7 @@ pub struct Shards {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// One page of hits, which can be incomplete even after HTTP success.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SearchResponse<T> {
@@ -618,6 +646,7 @@ pub struct SearchResponse<T> {
 }
 
 impl<T> SearchResponse<T> {
+    /// Decodes a named result without consuming it. A missing name is a protocol error.
     pub fn aggregation<A: DeserializeOwned>(&self, name: &str) -> Result<A> {
         let value = self
             .aggregations
@@ -625,9 +654,12 @@ impl<T> SearchResponse<T> {
             .ok_or(Error::protocol("requested aggregation is missing"))?;
         serde_json::from_value(value.clone()).map_err(Error::decode)
     }
+    /// Checks for server timeouts and failed shards, not whether all hits fit on this page.
     pub fn is_complete(&self) -> bool {
         !self.timed_out && self.shards.failed == 0
     }
+    /// Returns true if this page alone holds fewer hits than reported or the total is inexact.
+    /// Use [`Self::has_more`] with the page offset to account for previous pages.
     pub fn is_truncated(&self) -> bool {
         self.has_more(0)
     }
@@ -640,6 +672,7 @@ impl<T> SearchResponse<T> {
 }
 
 impl IndexerClient {
+    /// Administers native indexer users, roles and mappings, not manager RBAC.
     pub fn security(&self) -> crate::indexer_security::IndexerSecurity<'_> {
         crate::indexer_security::IndexerSecurity(self)
     }
@@ -657,6 +690,7 @@ impl IndexerClient {
         Self::builder(base, auth).build()
     }
 
+    /// Shares the pool and credentials while keeping request options local to this clone.
     #[must_use]
     pub fn with_request_options(&self, options: RequestOptions) -> Self {
         Self(self.0.clone(), options)
@@ -674,6 +708,7 @@ impl IndexerClient {
         Ok(self.request(method, path, query, body, safe).await?.value)
     }
 
+    /// Sends a same-origin request and defers status checks to the bounded body readers.
     pub async fn raw(
         &self,
         method: Method,
@@ -720,9 +755,11 @@ impl IndexerClient {
             .await?;
         JsonResponse::read(response).await
     }
+    /// Reads one page from the alert indices. Use [`Self::scroll_alerts`] for a snapshot.
     pub async fn search_alerts(&self, query: &AlertQuery) -> Result<SearchResponse<Alert>> {
         self.search(&self.0.alerts, query.body()?).await
     }
+    /// Reads one page of vulnerability state. Check [`SearchResponse::is_complete`].
     pub async fn search_vulnerabilities(
         &self,
         query: &VulnerabilityQuery,
@@ -744,6 +781,7 @@ impl IndexerClient {
         self.search(self.inventory_indices(query.kind()), query.body()?)
             .await
     }
+    /// Opens a snapshot of fleet inventory and buffers the first page for [`Scroll::next_page`].
     pub async fn scroll_inventory(
         &self,
         query: &InventoryQuery,
@@ -776,6 +814,7 @@ impl IndexerClient {
             .await?;
         response.decode()
     }
+    /// Opens a snapshot of alert history and buffers the first page for [`Scroll::next_page`].
     pub async fn scroll_alerts(
         &self,
         query: &AlertQuery,
@@ -789,6 +828,7 @@ impl IndexerClient {
         )
         .await
     }
+    /// Opens a snapshot of vulnerability state and buffers the first page for [`Scroll::next_page`].
     pub async fn scroll_vulnerabilities(
         &self,
         query: &VulnerabilityQuery,
@@ -869,7 +909,13 @@ impl IndexerClient {
     }
 }
 
-/// Snapshot pagination. Call `close().await` when stopping early, including on
+/// Snapshot pagination with a server cursor.
+///
+/// `keep_alive` is sent in whole seconds (1 to 300). The default sort is `_doc`
+/// unless the query supplies an explicit sort. Scrolls reject aggregations,
+/// nonzero offsets and `search_after`.
+///
+/// Call `close().await` when stopping early, including on
 /// errors. Dropping a cursor leaves its server context until `keep_alive` expires.
 /// A failed advance is terminal because retrying could silently skip a page.
 pub struct Scroll<T> {
@@ -890,6 +936,10 @@ impl<T> fmt::Debug for Scroll<T> {
 }
 
 impl<T: DeserializeOwned> Scroll<T> {
+    /// Returns the buffered first page, then advances with `POST /_search/scroll`.
+    ///
+    /// A complete empty page closes the cursor and returns `None`. An incomplete
+    /// page is returned once and stops iteration. Call [`Self::close`] in that case.
     pub async fn next_page(&mut self) -> Result<Option<SearchResponse<T>>> {
         if self.finished {
             return Ok(None);
@@ -934,6 +984,8 @@ impl<T: DeserializeOwned> Scroll<T> {
         }
         Ok(Some(page))
     }
+    /// Discards unread hits and clears the latest cursor with `DELETE /_search/scroll`.
+    /// A failed cleanup retains the ID so you can try closing again.
     pub async fn close(&mut self) -> Result<()> {
         self.finished = true;
         self.first = None;

@@ -36,6 +36,7 @@ pub enum Aggregation {
 }
 
 impl Aggregation {
+    /// Requests 1 to 5000 term buckets with per-bucket count error bounds.
     pub fn terms(field: impl Into<String>, size: usize) -> Self {
         Self::Terms {
             field: field.into(),
@@ -44,6 +45,8 @@ impl Aggregation {
         }
     }
 
+    /// Groups dates by a positive fixed interval such as `15m` or `1h`.
+    /// Supported units are `ms`, `s`, `m`, `h` and `d`.
     pub fn date_histogram(field: impl Into<String>, fixed_interval: impl Into<String>) -> Self {
         Self::DateHistogram {
             field: field.into(),
@@ -210,6 +213,8 @@ impl SearchOptions {
         self
     }
 
+    /// Adds a named aggregation, replacing any previous one with that name.
+    /// Run aggregations separately from scrolls.
     pub fn aggregate(mut self, name: impl Into<String>, aggregation: Aggregation) -> Self {
         self.aggregations.insert(name.into(), aggregation);
         self
@@ -340,12 +345,14 @@ impl TermsBucket {
     }
 }
 
+/// Bucket coverage and count accuracy are independent of shard and timeout status.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TermsAggregation {
     pub buckets: Vec<TermsBucket>,
     #[serde(default)]
     pub doc_count_error_upper_bound: Option<i64>,
+    /// Documents counted in buckets outside the requested top values.
     #[serde(default)]
     pub sum_other_doc_count: Option<u64>,
     #[serde(flatten)]
