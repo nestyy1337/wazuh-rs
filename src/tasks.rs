@@ -1,4 +1,4 @@
-//! Agent upgrades and task observations. Acceptance and completion are separate.
+//! Manager agent upgrades and `/tasks/status` observations.
 
 use crate::{
     AgentId, AgentTargets, Batch, Error, ManagerClient, Method, Query, Result,
@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// A positive manager task number, distinct from an agent ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u64", into = "u64")]
 pub struct TaskId(u64);
@@ -37,6 +38,7 @@ impl From<TaskId> for u64 {
     }
 }
 
+/// Receipt identifying the agent and task to pass to [`Tasks::wait_for_upgrade`].
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct UpgradeTask {
@@ -57,6 +59,8 @@ pub struct Task {
         deserialize_with = "deserialize_optional_agent"
     )]
     pub agent_id: Option<AgentId>,
+    /// The upgrade wait keeps polling for `Pending`, `In progress`, `In queue`
+    /// or `Updating`. It stops for inspection on unrecognized values.
     #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]
@@ -69,6 +73,7 @@ pub struct Task {
     pub error_message: Option<String>,
     #[serde(default)]
     pub create_time: Option<String>,
+    /// Also accepts `update_time` from older task responses.
     #[serde(default, alias = "update_time")]
     pub last_update_time: Option<String>,
     #[serde(flatten)]
@@ -106,6 +111,7 @@ pub struct UpgradeOptions {
 }
 
 impl UpgradeOptions {
+    /// Accepts `major.minor.patch` with an optional leading `v`, but no prerelease suffix.
     pub fn new(version: &str) -> Result<Self> {
         let parts: Vec<_> = version
             .strip_prefix('v')
@@ -171,6 +177,7 @@ fn wpk_repository(url: &str, allow_http: bool) -> Result<url::Url> {
     Ok(url)
 }
 
+/// A package already on the manager, not a local file to upload.
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct CustomWpk {
@@ -253,6 +260,10 @@ impl Upgrades<'_> {
             .await
     }
 
+    /// Requests installation from a manager-local WPK.
+    ///
+    /// `PUT /agents/upgrade_custom`. RBAC: `agent:upgrade`.
+    /// Inspect both accepted task IDs and per-agent failures before waiting.
     pub async fn submit_custom(
         self,
         targets: &AgentTargets,
@@ -286,12 +297,16 @@ impl Upgrades<'_> {
 pub struct Tasks<'a>(pub(crate) &'a ManagerClient);
 
 impl Tasks<'_> {
+    /// Reads one page of task observations, which can include failed tasks.
+    ///
+    /// `GET /tasks/status`. RBAC: `task:status`.
     pub async fn list(self, query: &Query) -> Result<Batch<Task>> {
         self.0
             .batch(Method::GET, &["tasks", "status"], &query.params()?, None)
             .await
     }
 
+    /// Streams [`Self::list`] from the query offset, stopping after a failed batch.
     pub fn pages(self, query: Query) -> Pages<Task> {
         self.0.pages(vec!["tasks".into(), "status".into()], query)
     }

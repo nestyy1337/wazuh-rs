@@ -1,4 +1,4 @@
-//! Agent listing, enrollment, removal, restarts, groups and per-agent configuration.
+//! Manager `/agents` and `/groups` operations, including enrollment and active settings.
 
 use crate::{
     Acknowledgement, AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
@@ -17,7 +17,8 @@ pub struct Agent {
     pub id: AgentId,
     #[serde(default)]
     pub name: Option<String>,
-    /// Retains new statuses introduced by future servers.
+    /// Wazuh 4.14 reports `active`, `pending`, `never_connected` or `disconnected`.
+    /// Other values are preserved.
     #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]
@@ -32,6 +33,8 @@ pub struct Agent {
     pub date_added: Option<String>,
     #[serde(default)]
     pub os: Option<OperatingSystem>,
+    /// Cached status can still say `synced` before a new group file arrives.
+    /// Use [`Agents::configuration_sync`] to check delivery.
     #[serde(default)]
     pub group_config_status: Option<String>,
     #[serde(flatten)]
@@ -100,6 +103,7 @@ pub struct ConfigurationSync {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// Enrollment ID and secret key, not confirmation that the agent connected.
 #[derive(Debug, Deserialize)]
 #[non_exhaustive]
 pub struct Registration {
@@ -107,6 +111,7 @@ pub struct Registration {
     pub key: SecretString,
 }
 
+/// Controls `force_single_group` on both single and bulk assignments.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GroupAssignment {
     /// Retain existing memberships and add the selected group.
@@ -133,15 +138,20 @@ impl Agents<'_> {
             .batch(Method::GET, &["agents", agent.as_str(), "key"], &[], None)
             .await
     }
+    /// Reads one page of agents, including the manager as `000` when present.
+    ///
+    /// `GET /agents`. RBAC: `agent:read`.
     pub async fn list(self, query: &Query) -> Result<Batch<Agent>> {
         self.0
             .batch(Method::GET, &["agents"], &query.params()?, None)
             .await
     }
+    /// Streams [`Self::list`] from the query offset, stopping after a failed batch.
     pub fn pages(self, query: Query) -> Pages<Agent> {
         self.0.pages(vec!["agents".into()], query)
     }
 
+    /// Filters [`Self::list`] by `agents_list`, retaining item failures even for a single ID.
     pub async fn get(self, id: &AgentId) -> Result<Batch<Agent>> {
         self.get_with_query(id, &Query::new()).await
     }
@@ -156,6 +166,10 @@ impl Agents<'_> {
         self.get_with_query(id, &Query::new().select("id,name,status").limit(1))
             .await
     }
+    /// Registers an agent and returns its enrollment key directly.
+    ///
+    /// `POST /agents`. RBAC: `agent:create`.
+    /// An immediate read can briefly report item error 1701 (agent does not exist).
     pub async fn register(self, name: &str, ip: &str) -> Result<Registration> {
         if name.is_empty() {
             return Err(Error::invalid("name", "cannot be empty"));
@@ -172,6 +186,11 @@ impl Agents<'_> {
             )
             .await
     }
+    /// Removes the selected IDs regardless of status or age (`all`, `0s`).
+    ///
+    /// `DELETE /agents`. RBAC: `agent:delete`.
+    /// `purge` requests permanent key removal. The manager can enforce purge
+    /// even when this argument is false.
     pub async fn remove(self, targets: &AgentTargets, purge: bool) -> Result<Batch<AgentId>> {
         let mut query = targets.query()?;
         query.extend([
@@ -183,21 +202,31 @@ impl Agents<'_> {
             .batch(Method::DELETE, &["agents"], &query, None)
             .await
     }
+    /// Reports which restarts the manager dispatched, not which agents reconnected.
+    ///
+    /// `PUT /agents/restart`. RBAC: `agent:restart`.
     pub async fn restart(self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
         self.0
             .batch(Method::PUT, &["agents", "restart"], &targets.query()?, None)
             .await
     }
+    /// Reads one page of manager groups, not local OS groups.
+    ///
+    /// `GET /groups`. RBAC: `group:read`.
     pub async fn groups(self, query: &Query) -> Result<Batch<Group>> {
         self.0
             .batch(Method::GET, &["groups"], &query.params()?, None)
             .await
     }
 
+    /// Streams [`Self::groups`] from the query offset until exhaustion or failure.
     pub fn groups_pages(self, query: Query) -> Pages<Group> {
         self.0.pages(vec!["groups".into()], query)
     }
 
+    /// Returns an acknowledgement rather than a batch of group records.
+    ///
+    /// `POST /groups`. RBAC: `group:create`.
     pub async fn create_group(self, group: &str) -> Result<Acknowledgement> {
         segment("group", group)?;
         self.0
@@ -210,6 +239,9 @@ impl Agents<'_> {
             .await
     }
 
+    /// Deletes one group other than `default`, retaining item failures.
+    ///
+    /// `DELETE /groups`. RBAC: `group:delete`.
     pub async fn delete_group(self, group: &str) -> Result<Batch<String>> {
         segment("group", group)?;
         if group == "default" || group.contains(',') {
@@ -240,7 +272,8 @@ impl Agents<'_> {
             .await
     }
 
-    /// Changes membership for explicit targets. Inspect batch failures and wait
+    /// Changes membership with `PUT /agents/group` (`agent:modify_group`
+    /// and `group:modify_assignments`). Inspect batch failures and wait
     /// for configuration synchronization separately.
     pub async fn assign_group_many_with_mode(
         self,
@@ -262,6 +295,9 @@ impl Agents<'_> {
             .await
     }
 
+    /// Removes selected members and preserves per-agent failures.
+    ///
+    /// `DELETE /agents/group`. RBAC: `agent:modify_group`, `group:modify_assignments`.
     pub async fn remove_from_group_many(
         self,
         targets: &AgentTargets,
@@ -282,6 +318,9 @@ impl Agents<'_> {
     }
 
     /// Changes one endpoint's membership without waiting for synchronization.
+    ///
+    /// `PUT /agents/{agent_id}/group/{group_id}`. RBAC: `agent:modify_group`,
+    /// `group:modify_assignments`.
     pub async fn assign_group_with_mode(
         self,
         agent: &AgentId,
@@ -302,6 +341,9 @@ impl Agents<'_> {
             )
             .await
     }
+    /// Removes one member and returns an acknowledgement, unlike the bulk route.
+    ///
+    /// `DELETE /agents/{agent_id}/group/{group_id}`. RBAC: `agent:modify_group`, `group:modify_assignments`.
     pub async fn remove_from_group(self, agent: &AgentId, group: &str) -> Result<Acknowledgement> {
         agent.require_endpoint()?;
         segment("group", group)?;
@@ -314,6 +356,9 @@ impl Agents<'_> {
             )
             .await
     }
+    /// Reads one page of parsed `agent.conf` blocks, not the raw XML.
+    ///
+    /// `GET /groups/{group_id}/configuration`. RBAC: `group:read`.
     pub async fn group_configuration(
         self,
         group: &str,
@@ -329,6 +374,10 @@ impl Agents<'_> {
             )
             .await
     }
+    /// Compares shared configuration checksums to check delivery, not activation.
+    ///
+    /// `GET /agents/{agent_id}/group/is_sync`. RBAC: `agent:read`.
+    /// Wazuh has deprecated this route.
     pub async fn configuration_sync(self, agent: &AgentId) -> Result<Batch<ConfigurationSync>> {
         self.0
             .batch(
@@ -339,6 +388,9 @@ impl Agents<'_> {
             )
             .await
     }
+    /// Reads the settings in use on the agent as JSON, not a batch of stored settings.
+    ///
+    /// `GET /agents/{agent_id}/config/{component}/{configuration}`. RBAC: `agent:read`.
     pub async fn active_configuration(
         self,
         agent: &AgentId,

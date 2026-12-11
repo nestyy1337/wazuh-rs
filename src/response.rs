@@ -1,4 +1,4 @@
-//! Active-response dispatch to explicit agents.
+//! Manager active-response dispatch to explicit agents.
 
 use crate::{AgentId, AgentTargets, Batch, Error, ManagerClient, Result, types::Deferred};
 use reqwest::Method;
@@ -62,6 +62,7 @@ impl ResponseCommand {
 pub struct DispatchReceipt {
     pub command: String,
     pub requested_agents: Vec<AgentId>,
+    /// Client time just before dispatch, not the time the agent ran the command.
     pub requested_at: jiff::Timestamp,
     pub dispatch: Batch<AgentId>,
 }
@@ -69,6 +70,10 @@ pub struct DispatchReceipt {
 #[derive(Debug, Clone, Copy)]
 pub struct ActiveResponse<'a>(pub(crate) &'a ManagerClient);
 impl ActiveResponse<'_> {
+    /// Returns per-agent dispatch failures in [`DispatchReceipt::dispatch`].
+    ///
+    /// `PUT /active-response`. RBAC: `active-response:command`.
+    /// An accepted command need not run, even on a connected agent during a reload.
     pub async fn dispatch(
         self,
         targets: &AgentTargets,
