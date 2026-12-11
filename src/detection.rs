@@ -1,4 +1,4 @@
-//! Rule and decoder reads and logtest sessions.
+//! Manager `/rules` and `/decoders` catalogs and `/logtest` sessions.
 
 use crate::{
     Batch, Error, ManagerClient, NumericId, Query, Result, SecretString, pagination::Pages,
@@ -36,6 +36,7 @@ pub struct Decoder {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// Direct result of `PUT /logtest`, not a manager batch.
 #[derive(Deserialize)]
 #[non_exhaustive]
 pub struct LogtestResult {
@@ -75,6 +76,7 @@ impl LogtestResult {
 pub struct LogtestOutput {
     #[serde(default)]
     pub rule: Option<LogtestRule>,
+    /// Both JSON `null` and the string `"None"` mean no decoder.
     #[serde(default, deserialize_with = "logtest_decoder")]
     pub decoder: Option<LogtestDecoder>,
     #[serde(flatten)]
@@ -207,6 +209,9 @@ impl std::fmt::Debug for LogtestSession<'_> {
 }
 
 impl<'a> Detection<'a> {
+    /// Closes the manager session identified by a raw logtest token.
+    ///
+    /// `DELETE /logtest/sessions/{token}`. RBAC: `logtest:run`.
     pub async fn close_logtest_session(self, token: &SecretString) -> Result<ClosedSession> {
         crate::types::segment("session", token.expose_secret())?;
         self.0
@@ -218,22 +223,30 @@ impl<'a> Detection<'a> {
             )
             .await
     }
+    /// Reads one page of rule definitions, not rule files.
+    ///
+    /// `GET /rules`. RBAC: `rules:read`.
     pub async fn rules(self, query: &Query) -> Result<Batch<Rule>> {
         self.0
             .batch(Method::GET, &["rules"], &query.params()?, None)
             .await
     }
 
+    /// Streams [`Self::rules`] from the query offset, stopping after a failed batch.
     pub fn rules_pages(self, query: Query) -> Pages<Rule> {
         self.0.pages(vec!["rules".into()], query)
     }
 
+    /// Reads one page of decoder definitions, not decoder files.
+    ///
+    /// `GET /decoders`. RBAC: `decoders:read`.
     pub async fn decoders(self, query: &Query) -> Result<Batch<Decoder>> {
         self.0
             .batch(Method::GET, &["decoders"], &query.params()?, None)
             .await
     }
 
+    /// Streams [`Self::decoders`] from the query offset, stopping after a failed batch.
     pub fn decoders_pages(self, query: Query) -> Pages<Decoder> {
         self.0.pages(vec!["decoders".into()], query)
     }
@@ -249,7 +262,8 @@ impl<'a> Detection<'a> {
         }
     }
 
-    /// Optional session tokens allow testing stateful detection rules. A new
+    /// Tests an event with `PUT /logtest` (`logtest:run`).
+    /// Reuse a session token to test stateful detection rules. A new
     /// session reads the rule and decoder files from disk when it starts
     /// (`analysisd/logtest.c` in 4.14.8), so it reflects uploaded files even
     /// before `reload_analysisd`; it does not show what analysisd is running.

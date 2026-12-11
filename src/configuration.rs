@@ -1,4 +1,4 @@
-//! Full-file configuration replacement. Activation is a separate observation.
+//! Manager and group configuration files, cluster synchronization and analysisd reloads.
 
 use crate::{
     Acknowledgement, AgentId, Batch, Error, ManagerClient, Method, RequestBody, Result,
@@ -30,6 +30,7 @@ pub struct Synchronization {
 #[derive(Debug, Clone, Copy)]
 pub struct Configuration<'a>(pub(crate) &'a ManagerClient);
 
+/// One node’s response to a reload. Check [`Self::warnings`] even on success.
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct ReloadReceipt {
@@ -73,6 +74,7 @@ fn log_code(text: &str) -> bool {
         .is_some_and(|(code, _)| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether a node has synchronized custom ruleset files, not whether it loaded them.
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct RulesetSynchronization {
@@ -118,6 +120,8 @@ impl Configuration<'_> {
     /// `msg`; check [`ReloadReceipt::warnings`] after deploying rules. On a cluster worker the API
     /// only sets a flag and the reload happens later.
     /// There is no restart fallback.
+    ///
+    /// `PUT /manager/analysisd/reload`. RBAC: `manager:read`, `manager:restart`.
     pub async fn reload_analysisd(self) -> Result<Batch<ReloadReceipt>> {
         self.require_ruleset_support().await?;
         self.0
@@ -129,6 +133,8 @@ impl Configuration<'_> {
     /// receipts and failures are retained, including partial dispatch. The
     /// master's receipt means its reload finished; workers reload
     /// asynchronously after the request.
+    ///
+    /// `PUT /cluster/analysisd/reload`. RBAC: `cluster:read`, `cluster:restart`.
     pub async fn reload_cluster_analysisd(self, nodes: &[&str]) -> Result<Batch<ReloadReceipt>> {
         let query = nodes_query(nodes)?;
         self.require_ruleset_support().await?;
@@ -210,6 +216,9 @@ impl Configuration<'_> {
         .await
     }
 
+    /// Reads the complete `ossec.conf` as text with `raw=true`.
+    ///
+    /// `GET /manager/configuration`. RBAC: `manager:read`.
     pub async fn manager(self) -> Result<String> {
         self.0
             .raw(
@@ -251,6 +260,8 @@ impl Configuration<'_> {
             .await
     }
 
+    /// Reads raw `agent.conf` via `GET /groups/{group_id}/files/agent.conf` (`group:read`).
+    /// For parsed blocks use [`crate::agents::Agents::group_configuration`].
     pub async fn group(self, group: &str) -> Result<String> {
         segment("group", group)?;
         self.0

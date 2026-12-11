@@ -1,4 +1,4 @@
-//! Builders for new custom rule files, not editors for existing XML.
+//! Builders for new manager rule files, not editors for existing XML.
 //!
 //! Validation covers the supported XML structure, not regex compilation, decoder
 //! availability, parent existence or collisions with rules already on a manager.
@@ -29,6 +29,7 @@ impl RegexType {
     }
 }
 
+/// A pattern and its Wazuh regex engine. The client does not compile the expression.
 #[derive(Clone, Debug)]
 #[must_use]
 pub struct Pattern {
@@ -119,6 +120,8 @@ pub struct CustomRule {
 }
 
 impl CustomRule {
+    /// Builds a rule for [`RuleFile::to_xml`], which checks IDs (100000 to 120000)
+    /// and levels (0 to 16) at serialization time.
     pub fn new(id: u32, level: u8, description: impl Into<String>) -> Self {
         Self {
             id,
@@ -207,6 +210,7 @@ impl CustomRule {
         self
     }
 
+    /// Matches a decoded field against a CDB list at a path beneath `etc/lists/`.
     pub fn list(
         mut self,
         field: impl Into<String>,
@@ -390,6 +394,10 @@ impl RuleFile {
         self
     }
 
+    /// Validates and serializes the file without contacting the manager.
+    ///
+    /// Supply at least one rule, use unique IDs and put parents before children.
+    /// References to parents outside this file are not checked.
     pub fn to_xml(&self) -> Result<String> {
         text("groups", &(self.groups.join(",") + ","))?;
         for group in &self.groups {

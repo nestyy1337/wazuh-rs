@@ -1,4 +1,4 @@
-//! File-based detection content. Upload acceptance does not activate a ruleset.
+//! Manager rule, decoder and CDB list files. Uploads do not activate a ruleset.
 
 use crate::{
     Batch, Error, ManagerClient, Method, Query, RequestBody, Result,
@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 pub enum ContentKind {
     Rules,
     Decoders,
+    /// CDB lists, which do not accept a directory or require an XML suffix.
     Lists,
 }
 
@@ -43,6 +44,11 @@ pub struct ContentFile {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// File operations under `/rules/files`, `/decoders/files` or `/lists/files`.
+///
+/// The manager uses the matching RBAC prefix (`rules`, `decoders` or `lists`).
+/// Reads use `:read`, deletions use `:delete`, and the upload specification
+/// lists both `:update` and `:delete`.
 #[derive(Debug)]
 pub struct ContentFiles<'a> {
     client: &'a ManagerClient,
@@ -93,6 +99,7 @@ impl<'a> ContentFiles<'a> {
             .unwrap_or_default())
     }
 
+    /// Reads one page of file metadata from `GET /{kind}/files`, not file contents.
     pub async fn list(&self, query: &Query) -> Result<Batch<ContentFile>> {
         self.client
             .batch(
@@ -104,13 +111,14 @@ impl<'a> ContentFiles<'a> {
             .await
     }
 
+    /// Streams [`Self::list`] from the query offset, stopping after a failed batch.
     pub fn pages(&self, query: Query) -> Pages<ContentFile> {
         self.client
             .pages(vec![self.kind.route().into(), "files".into()], query)
     }
 
     /// Raw XML or CDB text, with response-size limits still enforced. A file
-    /// the manager cannot read, such as a missing one, is
+    /// the manager cannot read can produce HTTP 200 with a JSON batch. This becomes
     /// [`Error::PartialBatch`] with the manager's item failure (code 1415 for a
     /// missing rule file).
     pub async fn read(&self, filename: &str) -> Result<String> {
@@ -183,6 +191,7 @@ impl<'a> ContentFiles<'a> {
             .await
     }
 
+    /// Deletes one file via `DELETE /{kind}/files/{filename}`, retaining item failures.
     pub async fn delete(&self, filename: &str) -> Result<Batch<String>> {
         let query = self.file_query(filename)?;
         self.client
