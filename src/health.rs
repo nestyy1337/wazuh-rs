@@ -1,5 +1,5 @@
-//! Collection health observations. Connectivity alone does not establish that
-//! events are collected, processed, or indexed. Counters can reset on restart.
+//! Manager API observations of agent, manager and cluster health.
+//! Counters can reset on restart. Connectivity alone does not prove event delivery.
 
 use crate::{AgentId, Batch, Error, ManagerClient, Query, Result, types::segment};
 use reqwest::Method;
@@ -64,6 +64,7 @@ observation!(LogEntry {
     description: String
 });
 
+/// Wazuh reports both flags as `yes` or `no` strings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ClusterStatus {
@@ -105,6 +106,7 @@ observation!(NodeSynchronization {
     last_sync_agentinfo: Value,
 });
 
+/// Filters daemon statistics. Only manager and node queries accept [`Self::Db`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Daemon {
@@ -149,6 +151,9 @@ fn logs_query(query: &Query) -> Result<Vec<(String, String)>> {
 pub struct Health<'a>(pub(crate) &'a ManagerClient);
 
 impl Health<'_> {
+    /// Reads endpoint send and buffer counters.
+    ///
+    /// `GET /agents/{agent_id}/stats/agent`. RBAC: `agent:read`.
     pub async fn agent_stats(self, agent: &AgentId) -> Result<Batch<AgentStats>> {
         self.0
             .batch(
@@ -160,6 +165,11 @@ impl Health<'_> {
             .await
     }
 
+    /// Reads collection intervals, file counts and target drops.
+    ///
+    /// `GET /agents/{agent_id}/stats/logcollector`. RBAC: `agent:read`.
+    /// Before the first snapshot the manager can return item error 1117.
+    /// The client leaves this in the batch rather than retrying.
     pub async fn logcollector_stats(self, agent: &AgentId) -> Result<Batch<LogcollectorStats>> {
         self.0
             .batch(
@@ -171,7 +181,8 @@ impl Health<'_> {
             .await
     }
 
-    /// An empty daemon list selects all available daemons.
+    /// Reads manager-side processing counters for this agent, not endpoint counters.
+    /// An empty list selects both `analysisd` and `remoted`.
     pub async fn agent_daemon_stats(
         self,
         agent: &AgentId,
@@ -193,6 +204,9 @@ impl Health<'_> {
             .await
     }
 
+    /// Reads daemon states on the manager serving the request.
+    ///
+    /// `GET /manager/status`. RBAC: `manager:read`.
     pub async fn manager_status(self) -> Result<Batch<DaemonStatus>> {
         self.0
             .batch(Method::GET, &["manager", "status"], &[], None)
@@ -218,12 +232,18 @@ impl Health<'_> {
             .await
     }
 
+    /// Returns cluster configuration and runtime flags directly, without a batch.
+    ///
+    /// `GET /cluster/status`. RBAC: `cluster:status`.
     pub async fn cluster_status(self) -> Result<ClusterStatus> {
         self.0
             .data(Method::GET, &["cluster", "status"], &[], None)
             .await
     }
 
+    /// Reads one page of nodes, not their synchronization state.
+    ///
+    /// `GET /cluster/nodes`. RBAC: `cluster:read`.
     pub async fn cluster_nodes(self, query: &Query) -> Result<Batch<ClusterNode>> {
         self.0
             .batch(Method::GET, &["cluster", "nodes"], &query.params()?, None)
@@ -249,6 +269,9 @@ impl Health<'_> {
             .await
     }
 
+    /// Reads daemon states on a named cluster node.
+    ///
+    /// `GET /cluster/{node_id}/status`. RBAC: `cluster:read`.
     pub async fn node_status(self, node: &str) -> Result<Batch<DaemonStatus>> {
         segment("node", node)?;
         self.0
@@ -256,6 +279,9 @@ impl Health<'_> {
             .await
     }
 
+    /// Reads node counters for the selected daemons, or all daemons for an empty slice.
+    ///
+    /// `GET /cluster/{node_id}/daemons/stats`. RBAC: `cluster:read`.
     pub async fn node_daemon_stats(
         self,
         node: &str,

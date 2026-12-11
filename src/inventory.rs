@@ -1,4 +1,5 @@
-//! Per-agent syscollector inventory reads.
+//! Manager `/syscollector` inventory for one agent (`syscollector:read`).
+//! Hotfixes are Windows updates. Groups are local OS groups, not agent assignments.
 
 use crate::{AgentId, Batch, ManagerClient, NumericId, Query, Result, pagination::Pages};
 use reqwest::Method;
@@ -156,6 +157,7 @@ pub struct ServiceDetails {
     pub state: Option<String>,
     #[serde(default)]
     pub sub_state: Option<String>,
+    /// The wire type varies across platforms, so this is not a boolean.
     #[serde(default)]
     pub enabled: Option<Value>,
     #[serde(default)]
@@ -173,6 +175,7 @@ pub struct ServiceProcess {
     pub pid: Option<NumericId>,
     #[serde(default)]
     pub executable: Option<String>,
+    /// The argument format varies across platforms.
     #[serde(default)]
     pub args: Option<Value>,
     #[serde(default)]
@@ -226,6 +229,7 @@ pub struct Inventory<'a>(pub(crate) &'a ManagerClient);
 
 macro_rules! inventory_method {
     ($method:ident, $model:ty, $pages:ident) => {
+        #[doc = concat!("Reads one page from `GET /syscollector/{agent_id}/", stringify!($method), "`.")]
         pub async fn $method(self, agent: &AgentId, query: &Query) -> Result<Batch<$model>> {
             self.0
                 .batch(
@@ -237,6 +241,7 @@ macro_rules! inventory_method {
                 .await
         }
 
+        #[doc = concat!("Streams [`Self::", stringify!($method), "`] from the query offset, stopping after a failed batch.")]
         pub fn $pages(self, agent: &AgentId, query: Query) -> Pages<$model> {
             self.0.pages(
                 vec![
@@ -266,6 +271,9 @@ impl Inventory<'_> {
     inventory_method!(services, Service, services_pages);
     inventory_method!(users, User, users_pages);
     inventory_method!(hotfixes, Hotfix, hotfixes_pages);
+    /// Reads OS inventory without pagination. The manager rejects `limit` and `offset`.
+    ///
+    /// `GET /syscollector/{agent_id}/os`. RBAC: `syscollector:read`.
     pub async fn os(self, agent: &AgentId) -> Result<Batch<OsInventory>> {
         self.0
             .batch(
@@ -276,6 +284,9 @@ impl Inventory<'_> {
             )
             .await
     }
+    /// Reads hardware inventory without pagination. The manager rejects `limit` and `offset`.
+    ///
+    /// `GET /syscollector/{agent_id}/hardware`. RBAC: `syscollector:read`.
     pub async fn hardware(self, agent: &AgentId) -> Result<Batch<Hardware>> {
         self.0
             .batch(

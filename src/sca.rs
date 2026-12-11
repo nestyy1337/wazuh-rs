@@ -1,4 +1,4 @@
-//! Security configuration assessment policies and checks.
+//! Manager `/sca` policy summaries and individual check results.
 
 use crate::{AgentId, Batch, ManagerClient, Query, Result, pagination::Pages, types::segment};
 use reqwest::Method;
@@ -14,6 +14,7 @@ pub struct Policy {
     pub name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// Percentage of checks that passed.
     #[serde(default)]
     pub score: Option<f64>,
     #[serde(default)]
@@ -46,6 +47,7 @@ pub struct Check {
     pub policy_id: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
+    /// Wazuh 4.14 reports `passed`, `failed` or `not applicable`.
     #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
@@ -61,10 +63,12 @@ pub struct Check {
 #[derive(Debug, Clone, Copy)]
 pub struct Sca<'a>(pub(crate) &'a ManagerClient);
 impl Sca<'_> {
+    /// Streams [`Self::policies`] from the query offset, stopping after a failed batch.
     pub fn policies_pages(self, agent: &AgentId, query: Query) -> Pages<Policy> {
         self.0.pages(vec!["sca".into(), agent.to_string()], query)
     }
 
+    /// Streams [`Self::checks`] from the query offset, stopping after a failed batch.
     pub fn checks_pages(self, agent: &AgentId, policy: &str, query: Query) -> Pages<Check> {
         self.0.pages(
             vec![
@@ -77,6 +81,10 @@ impl Sca<'_> {
         )
     }
 
+    /// Reads one page of policy summaries.
+    ///
+    /// `GET /sca/{agent_id}`. RBAC: `sca:read`.
+    /// On the first scan a summary can arrive before its checks.
     pub async fn policies(self, agent: &AgentId, query: &Query) -> Result<Batch<Policy>> {
         self.0
             .batch(
@@ -87,6 +95,9 @@ impl Sca<'_> {
             )
             .await
     }
+    /// Reads one page of checks for a policy on this agent.
+    ///
+    /// `GET /sca/{agent_id}/checks/{policy_id}`. RBAC: `sca:read`.
     pub async fn checks(
         self,
         agent: &AgentId,

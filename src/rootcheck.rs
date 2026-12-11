@@ -1,4 +1,4 @@
-//! Native rootcheck observations and explicit scan requests.
+//! Manager `/rootcheck` findings, scan timestamps and scan requests.
 
 use crate::{AgentId, AgentTargets, Batch, ManagerClient, Method, Query, Result, fim::LastScan};
 use serde::Deserialize;
@@ -34,6 +34,9 @@ impl Finding {
 pub struct Rootcheck<'a>(pub(crate) &'a ManagerClient);
 
 impl Rootcheck<'_> {
+    /// Reads one page of findings for an agent.
+    ///
+    /// `GET /rootcheck/{agent_id}`. RBAC: `rootcheck:read`.
     pub async fn findings(self, agent: &AgentId, query: &Query) -> Result<Batch<Finding>> {
         self.0
             .batch(
@@ -44,6 +47,9 @@ impl Rootcheck<'_> {
             )
             .await
     }
+    /// Reads rootcheck scan times, independent of file integrity scans.
+    ///
+    /// `GET /rootcheck/{agent_id}/last_scan`. RBAC: `rootcheck:read`.
     pub async fn last_scan(self, agent: &AgentId) -> Result<Batch<LastScan>> {
         self.0
             .batch(
@@ -54,7 +60,8 @@ impl Rootcheck<'_> {
             )
             .await
     }
-    /// Dispatch is not evidence that the endpoint completed a scan.
+    /// Requests a scan with `PUT /rootcheck` (`rootcheck:run`).
+    /// The batch reports dispatch, not completion.
     pub async fn run_scan(self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
         self.0
             .batch(Method::PUT, &["rootcheck"], &targets.query()?, None)

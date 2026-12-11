@@ -1,4 +1,4 @@
-//! File integrity monitoring records, last-scan times, scan requests and scan waits.
+//! Manager `/syscheck` file inventory, scan requests and completion waits.
 
 use crate::{
     AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// Current file state, not a history of indexed change events.
+/// The manager can return empty strings for checksums and `mtime`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct FileRecord {
@@ -21,10 +23,12 @@ pub struct FileRecord {
     pub sha1: Option<String>,
     #[serde(default)]
     pub md5: Option<String>,
+    /// Time of the alert, distinct from the file modification time (`mtime`).
     #[serde(default)]
     pub date: Option<String>,
     #[serde(default)]
     pub mtime: Option<String>,
+    /// File size in bytes.
     #[serde(default)]
     pub size: Option<u64>,
     #[serde(default)]
@@ -43,6 +47,7 @@ impl FileRecord {
         wazuh_time(self.date.as_deref())
     }
 
+    /// Parses `mtime`. An empty string is a parse error, not a missing value.
     pub fn modified_time(&self) -> Result<Option<jiff::Timestamp>> {
         wazuh_time(self.mtime.as_deref())
     }
@@ -73,11 +78,15 @@ impl LastScan {
 #[derive(Debug, Clone, Copy)]
 pub struct Fim<'a>(pub(crate) &'a ManagerClient);
 impl Fim<'_> {
+    /// Streams [`Self::files`] from the query offset, stopping after a failed batch.
     pub fn files_pages(self, agent: &AgentId, query: Query) -> Pages<FileRecord> {
         self.0
             .pages(vec!["syscheck".into(), agent.to_string()], query)
     }
 
+    /// Reads one page of current file records.
+    ///
+    /// `GET /syscheck/{agent_id}`. RBAC: `syscheck:read`.
     pub async fn files(self, agent: &AgentId, query: &Query) -> Result<Batch<FileRecord>> {
         self.0
             .batch(
@@ -88,6 +97,9 @@ impl Fim<'_> {
             )
             .await
     }
+    /// Reads scan timestamps to use as a baseline for [`Self::wait_for_scan`].
+    ///
+    /// `GET /syscheck/{agent_id}/last_scan`. RBAC: `syscheck:read`.
     pub async fn last_scan(self, agent: &AgentId) -> Result<Batch<LastScan>> {
         self.0
             .batch(
@@ -98,7 +110,8 @@ impl Fim<'_> {
             )
             .await
     }
-    /// Requests a scan. Poll `last_scan` and inspect indexed events separately.
+    /// Requests a scan with `PUT /syscheck` (`syscheck:run`).
+    /// Poll `last_scan` and inspect indexed events separately.
     pub async fn run_scan(self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
         self.0
             .batch(Method::PUT, &["syscheck"], &targets.query()?, None)
