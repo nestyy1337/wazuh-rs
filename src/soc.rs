@@ -1,4 +1,4 @@
-//! Bounded investigations that retain partial data and evidence provenance.
+//! Endpoint triage across manager and indexer data, and bounded indexer hunts.
 
 use crate::{
     AgentId, AgentRef, Batch, Error, IndexerClient, ManagerClient, Query, Result,
@@ -20,17 +20,21 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
+/// One independently retrieved part of a triage report.
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Section<T> {
+    /// Data was returned, possibly with item failures or incomplete search results.
     #[non_exhaustive]
     Available {
         retrieved_at: Timestamp,
+        /// True for skipped or remaining items, partial results or incomplete nested checks.
         limited: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         pagination: Option<Pagination>,
         data: T,
     },
+    /// Retrieval failed. The report retains diagnostics and omits the raw error on serialization.
     #[non_exhaustive]
     Unavailable {
         retrieved_at: Timestamp,
@@ -178,19 +182,23 @@ pub enum TriageSection {
     Vulnerabilities,
 }
 
+/// Bounds each triage section independently rather than setting a report-wide limit.
 #[derive(Debug, Clone)]
 #[must_use]
 #[non_exhaustive]
 pub struct TriageOptions {
+    /// Restricts alerts and file changes, not inventory or vulnerability state.
     pub time: TimeRange,
     pub page_size: usize,
     pub minimum_alert_level: u8,
+    /// Limits failed-check lookups within the returned policy page (1 to 100, default 20).
     pub max_policies: usize,
     pages: BTreeMap<TriageSection, Page>,
     checks_pages: BTreeMap<String, Page>,
 }
 
 impl TriageOptions {
+    /// Defaults to 100 items per page, alert level 10 or higher and 20 policy lookups.
     pub fn new(time: TimeRange) -> Self {
         Self {
             time,
@@ -284,6 +292,7 @@ impl TriageOptions {
     }
 }
 
+/// One policy’s failed checks, with pagination independent of the policy list.
 #[derive(Debug, Serialize)]
 #[non_exhaustive]
 pub struct PolicyChecks {
@@ -291,6 +300,7 @@ pub struct PolicyChecks {
     pub checks: Section<Batch<Check>>,
 }
 
+/// A successful triage can contain unavailable or limited sections.
 #[derive(Debug, Serialize)]
 #[non_exhaustive]
 pub struct TriageReport {
@@ -312,6 +322,7 @@ pub struct TriageReport {
     pub vulnerabilities: Section<SearchResponse<Vulnerability>>,
 }
 
+/// Indicator hunts search alert history. CVE and inventory hunts search indexed state.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum HuntQuery {
@@ -339,20 +350,26 @@ pub struct EndpointEvidence {
     pub evidence: Vec<Evidence>,
 }
 
+/// One search page grouped by agent, with unmatched identities kept separately.
 #[derive(Debug, Serialize)]
 #[non_exhaustive]
 pub struct HuntReport {
     pub deployment: String,
     pub retrieved_at: Timestamp,
     pub query: Value,
+    /// Reported document count before grouping, not a count of endpoints.
     pub total_hits: usize,
+    /// No server timeout or failed shards. This does not imply `truncated` is false.
     pub complete: bool,
+    /// The page omits hits or the reported total is inexact.
     pub truncated: bool,
     pub endpoints: Vec<EndpointEvidence>,
+    /// Hits that lack an agent ID, even if an agent name is present.
     pub unattributed: Vec<Evidence>,
     pub aggregations: BTreeMap<String, Value>,
 }
 
+/// Pairs a manager and indexer under a caller-supplied deployment label.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SocClient {
@@ -362,6 +379,7 @@ pub struct SocClient {
 }
 
 impl SocClient {
+    /// Uses `deployment` to distinguish identical agent IDs in different installations.
     pub fn new(
         deployment: impl Into<String>,
         manager: ManagerClient,
