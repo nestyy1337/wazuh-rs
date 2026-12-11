@@ -1,7 +1,22 @@
 //! Async Wazuh manager and indexer clients for security operations.
 //!
 //! All network operations require a Tokio runtime. There is no blocking client.
-//! Manager mutations report dispatch/acceptance, not endpoint execution.
+//! For actions sent to agents, manager acceptance does not prove execution.
+//!
+//! # Reading responses
+//!
+//! The manager or indexer can omit `Option` fields, for example when a query
+//! selects only some fields. Absence alone does not indicate a failed request.
+//! Wazuh adds fields across releases, so response models are `#[non_exhaustive]`.
+//! Models with an `extra` map retain fields the client does not yet name.
+//!
+//! Timestamp accessors parse Wazuh's date strings into `jiff::Timestamp` on
+//! demand. They accept offsets such as `+0000` and `+00:00` and treat the
+//! manager's `9999-12-31` sentinel as absent. Invalid dates return an error.
+//!
+//! For manager methods returning a [`Batch`], `Ok` can include failed items,
+//! even if every item failed. Inspect [`Batch::failed_items`] alongside the
+//! affected items, or use [`Batch::into_result`] to require full success.
 
 #![doc = include_str!("../README.md")]
 

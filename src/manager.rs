@@ -19,10 +19,12 @@ use tokio::sync::Mutex;
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum ManagerAuth {
+    /// Obtains and refreshes a JWT through `POST /security/user/authenticate`.
     Credentials {
         username: String,
         password: SecretString,
     },
+    /// Uses a caller-supplied token without refreshing it.
     Bearer(SecretString),
 }
 
@@ -38,6 +40,7 @@ impl ManagerAuth {
     }
 }
 
+/// Clones share a connection pool, request permits and a manager JWT cache.
 #[derive(Clone)]
 pub struct ManagerClient(Arc<Inner>, RequestOptions);
 
@@ -104,6 +107,7 @@ impl ManagerBuilder {
     }
 }
 
+/// Identity reported by `GET /`, before any compatibility check.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ManagerInfo {
@@ -122,6 +126,7 @@ impl ManagerClient {
             connection: ConnectionOptions::default(),
         }
     }
+    /// Builds a client without logging in or checking the manager version.
     pub fn new(base: impl Into<String>, auth: ManagerAuth) -> Result<Self> {
         Self::builder(base, auth).build()
     }

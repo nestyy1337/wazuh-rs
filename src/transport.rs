@@ -52,6 +52,7 @@ impl Default for ConnectionOptions {
 }
 
 impl ConnectionOptions {
+    /// Sets the HTTP request timeout (default 30 seconds), not a whole-operation deadline.
     pub fn timeout(mut self, value: Duration) -> Self {
         self.timeout = value;
         self
@@ -60,14 +61,18 @@ impl ConnectionOptions {
         self.connect_timeout = value;
         self
     }
+    /// Limits the whole response body, including streamed reads (default 8 MiB).
     pub fn max_response_bytes(mut self, value: usize) -> Self {
         self.max_response_bytes = value;
         self
     }
+    /// Limits concurrent requests across clones (default 16).
+    /// A raw response holds its permit until consumed or dropped.
     pub fn max_in_flight(mut self, value: usize) -> Self {
         self.max_in_flight = value;
         self
     }
+    /// Allows up to five retries for replayable reads (default two), not mutations.
     pub fn read_retries(mut self, value: usize) -> Self {
         self.read_retries = value;
         self
@@ -76,6 +81,7 @@ impl ConnectionOptions {
         self.allow_http = value;
         self
     }
+    /// Adds a PEM trust root without disabling certificate verification.
     pub fn root_certificate_pem(mut self, pem: impl Into<Vec<u8>>) -> Self {
         self.roots.push(pem.into());
         self
@@ -85,6 +91,7 @@ impl ConnectionOptions {
         self.proxy = Proxy::Explicit(SecretString::new(url));
         self
     }
+    /// Disables proxy discovery as well as any explicit proxy.
     pub fn no_proxy(mut self) -> Self {
         self.proxy = Proxy::Disabled;
         self

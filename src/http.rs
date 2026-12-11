@@ -1,4 +1,4 @@
-//! Same-origin raw requests and bounded response readers.
+//! Same-origin manager and indexer requests and bounded response readers.
 
 use crate::{
     Error, Result,
@@ -348,6 +348,9 @@ impl HttpResponse {
         }
     }
 
+    /// Streams a successful body under one cumulative byte limit.
+    ///
+    /// A non-success status yields [`Error::Http`] instead of body chunks.
     pub fn bytes_stream(mut self) -> impl Stream<Item = Result<Vec<u8>>> + Send {
         async_stream::try_stream! {
             if !self.status().is_success() {
@@ -394,6 +397,7 @@ impl HttpResponse {
         Ok(bytes)
     }
 
+    /// Reads a bounded body as UTF-8, rejecting invalid byte sequences.
     pub async fn text(self) -> Result<String> {
         let metadata = self.metadata();
         let bytes = self.bytes().await?;
@@ -402,6 +406,7 @@ impl HttpResponse {
         })
     }
 
+    /// Decodes the bounded body without interpreting manager API error codes.
     pub async fn json<T: DeserializeOwned>(self) -> Result<T> {
         self.json_with_evidence().await.map(|(value, _, _)| value)
     }

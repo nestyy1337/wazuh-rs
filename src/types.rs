@@ -51,6 +51,7 @@ impl<'de> Deserialize<'de> for SecretString {
 pub struct AgentId(String);
 
 impl AgentId {
+    /// Accepts 3 to 32 ASCII digits, including `000` for the manager.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         if !(3..=32).contains(&value.len()) || !value.bytes().all(|b| b.is_ascii_digit()) {
@@ -125,6 +126,7 @@ impl fmt::Display for NumericId {
     }
 }
 
+/// Identifies an agent across deployments where the same numeric ID can recur.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AgentRef {
@@ -146,9 +148,11 @@ impl AgentRef {
 pub struct AgentTargets(Vec<AgentId>);
 
 impl AgentTargets {
+    /// Defers the check for manager ID `000` until the request is built.
     pub fn one(id: AgentId) -> Self {
         Self(vec![id])
     }
+    /// Sorts and deduplicates IDs, rejecting an empty set or manager ID `000`.
     pub fn selected(ids: impl IntoIterator<Item = AgentId>) -> Result<Self> {
         let mut ids: Vec<_> = ids.into_iter().collect();
         ids.sort();
@@ -203,6 +207,7 @@ impl Query {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Sets the page size (1 to 5000, default 500), not a limit on the whole stream.
     pub fn limit(mut self, limit: usize) -> Self {
         self.limit = limit;
         self
@@ -211,10 +216,12 @@ impl Query {
         self.offset = offset;
         self
     }
+    /// Sets a query parameter, replacing any previous value with the same name.
     pub fn filter(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.filters.insert(name.into(), value.into());
         self
     }
+    /// Sends the expression as the manager’s `q` parameter.
     pub fn wql(self, expression: impl Into<String>) -> Self {
         self.filter("q", expression)
     }
@@ -246,6 +253,7 @@ impl Query {
     }
 }
 
+/// One manager error can cover several IDs, so counting failures need not count failed items.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ItemFailure {
@@ -301,9 +309,11 @@ pub struct Batch<T> {
 }
 
 impl<T> Batch<T> {
+    /// Requires both a zero API code and no reported item failures.
     pub fn is_success(&self) -> bool {
         self.error == 0 && self.total_failed_items == 0 && self.failed_items.is_empty()
     }
+    /// Compares this page’s starting offset plus its affected count with the server total.
     pub fn has_more(&self, offset: usize) -> bool {
         offset.saturating_add(self.affected_items.len()) < self.total_affected_items
     }

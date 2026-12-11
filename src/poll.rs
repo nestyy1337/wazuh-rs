@@ -1,9 +1,10 @@
-//! Deadline-bounded observations. A terminal result is not necessarily success.
+//! Polling manager operations until a deadline or a terminal observation.
 
 use crate::{Error, Result};
 use std::{future::Future, time::Duration};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
+/// One timeout covers all observations and the delays between them.
 #[derive(Debug, Clone, Copy)]
 #[must_use]
 #[non_exhaustive]
@@ -13,6 +14,7 @@ pub struct WaitOptions {
 }
 
 impl WaitOptions {
+    /// Polls immediately, then waits one second between observations by default.
     pub fn new(timeout: Duration) -> Self {
         Self {
             timeout,
@@ -25,14 +27,19 @@ impl WaitOptions {
     }
 }
 
+/// The last observation and the reason polling ended.
 #[derive(Debug)]
 pub enum WaitOutcome<T> {
     /// The workflow's completion condition holds. Inspect per-item outcomes.
     Ready(T),
+    /// The polling deadline elapsed.
     TimedOut {
+        /// `None` if the deadline preceded the first result.
         last: Option<T>,
     },
+    /// A previously observed result disappeared.
     Vanished {
+        /// The observation immediately before the result disappeared.
         last: T,
     },
     /// Unknown statuses, partial failures or incomplete observations need inspection.

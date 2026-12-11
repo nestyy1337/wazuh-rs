@@ -1,4 +1,4 @@
-//! Error types that keep delivery uncertainty and response evidence without leaking bodies.
+//! Manager and indexer errors, request delivery and redacted diagnostics.
 
 use std::{fmt, time::Duration};
 
@@ -108,6 +108,7 @@ pub enum Error {
         #[source]
         source: reqwest::Error,
     },
+    /// A non-success HTTP status. The body excerpt can be truncated or interrupted.
     #[error("server returned HTTP {status}")]
     #[non_exhaustive]
     Http {
@@ -119,6 +120,7 @@ pub enum Error {
         #[source]
         body_error: Option<Box<Error>>,
     },
+    /// The manager reported an API error inside an HTTP response.
     #[error("Wazuh API returned error {code}")]
     #[non_exhaustive]
     Api {
@@ -141,6 +143,7 @@ pub enum Error {
         #[source]
         source: reqwest::Error,
     },
+    /// The operation ran out of time. Check `delivery` before repeating a mutation.
     #[error("operation deadline exceeded; request delivery: {delivery:?}")]
     #[non_exhaustive]
     Deadline {
@@ -163,6 +166,7 @@ pub enum Error {
         message: &'static str,
         response: Option<Box<ResponseMetadata>>,
     },
+    /// Item failures surfaced by [`crate::Batch::into_result`] or item traversal.
     #[error("item traversal stopped on a failed batch, API code {code}")]
     #[non_exhaustive]
     PartialBatch {
@@ -311,6 +315,7 @@ impl fmt::Debug for Error {
 }
 
 impl Error {
+    /// Summarizes the failure without server messages, headers or response bodies.
     pub fn diagnostics(&self) -> ErrorDiagnostics {
         let mut diagnostics = ErrorDiagnostics {
             field: None,
