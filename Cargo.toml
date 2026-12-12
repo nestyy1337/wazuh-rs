@@ -12,6 +12,7 @@ categories = ["api-bindings", "asynchronous", "web-programming::http-client"]
 include = [
     "/src", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE-APACHE", "/LICENSE-MIT",
     "/ci/contracts.json", "/ci/indexer-security-contracts.json",
+    "/tests/common/mod.rs",
 ]
 
 [package.metadata.docs.rs]
