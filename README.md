@@ -1,6 +1,6 @@
 # wazuh-rs
 
-Async Rust client for the Wazuh 4.14.x manager API and Wazuh indexer. Requires Rust 1.88 or later and Tokio. The API can change between 0.x minor releases.
+Async Rust client for the Wazuh manager API and indexer. Targets stable Wazuh releases from 4.10.5 through 4.14.x. Requires Rust 1.88 or later and Tokio. The API can change between 0.x minor releases.
 
 - `ManagerClient` manages agents, reads endpoint inventory and updates configuration and rules.
 - `IndexerClient` searches alerts, vulnerabilities and fleet inventory.
@@ -10,7 +10,7 @@ The manager and indexer use separate URLs and credentials. Both clients verify H
 
 ## List active agents
 
-Add these dependencies to `Cargo.toml`. Before the first release, use `wazuh-rs = { path = "../wazuh-rs" }` for a checkout next to your project.
+Add these dependencies to `Cargo.toml`:
 
 ```toml
 [dependencies]

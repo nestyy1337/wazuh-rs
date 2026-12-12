@@ -2,11 +2,11 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0, minor releases can contain breaking changes.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-12)
 
 First public release.
 
-- Async `ManagerClient` for the Wazuh 4.14.x manager API: agents, groups, inventory, collection health, FIM, SCA, rules, decoders, logtest, configuration, content files, upgrades and tasks, RBAC, rootcheck, MITRE and active response.
+- Async `ManagerClient` for stable Wazuh 4.10.5 through 4.14.x, with version-specific endpoints: agents, groups, inventory, collection health, FIM, SCA, rules, decoders, logtest, configuration, content files, upgrades and tasks, RBAC, rootcheck, MITRE and active response.
 - Async `IndexerClient` for alert, vulnerability and inventory searches with aggregations and scroll exports, plus indexer security users, roles and role mappings.
 - `SocClient` triage and hunt workflows that keep partial results and per-section errors.
 - `rule_authoring` builders for new custom rule files.
