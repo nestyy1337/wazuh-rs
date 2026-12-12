@@ -357,12 +357,17 @@ pub struct EndpointEvidence {
 pub struct HuntReport {
     pub deployment: String,
     pub retrieved_at: Timestamp,
+    /// Indicator queries contain `indicator: {kind, value}` and `time`.
+    /// Kinds are `ip`, `file_hash` and `user`; values are strings.
+    /// File hash values are lowercase, matching the executed search.
     pub query: Value,
     /// Reported document count before grouping, not a count of endpoints.
     pub total_hits: usize,
     /// No server timeout or failed shards. This does not imply `truncated` is false.
     pub complete: bool,
     /// The page omits hits or the reported total is inexact.
+    /// This does not indicate whether a continuation page exists. An inventory
+    /// hunt with an offset can omit earlier hits even on its final page.
     pub truncated: bool,
     pub endpoints: Vec<EndpointEvidence>,
     /// Hits that lack an agent ID, even if an agent name is present.
@@ -560,10 +565,18 @@ impl SocClient {
                 let search = AlertQuery::new(time.clone())
                     .indicator(indicator)
                     .page_size(page_size);
+                let description = match indicator {
+                    Indicator::Ip(ip) => json!({"kind": "ip", "value": ip.to_string()}),
+                    Indicator::FileHash(hash) => {
+                        json!({"kind": "file_hash", "value": hash.to_ascii_lowercase()})
+                    }
+                    Indicator::User(user) => json!({"kind": "user", "value": user}),
+                };
+
                 Found::new(
                     self.indexer.search_alerts(&search).await?,
                     Evidence::Alert,
-                    json!({"indicator": format!("{indicator:?}"), "time": time}),
+                    json!({"indicator": description, "time": time}),
                 )
             }
             HuntQuery::Cve(cve) => {

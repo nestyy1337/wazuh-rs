@@ -263,6 +263,32 @@ async fn inventory_hunt_retains_partial_search_and_groups_evidence_by_endpoint()
 }
 
 #[tokio::test]
+async fn final_inventory_hunt_page_still_omits_earlier_hits() {
+    let server = Server::start(|request| {
+        assert_eq!(request.body["from"], 2);
+        assert_eq!(request.body["size"], 2);
+        Reply::json(
+            200,
+            search(
+                json!([
+                    {"_index":"inventory","_id":"last","_source":{"agent":{"id":"001"}}}
+                ]),
+                3,
+            ),
+        )
+    })
+    .await;
+    let soc = SocClient::new("deployment-a", server.manager(), server.indexer()).unwrap();
+    let query = InventoryQuery::new(InventoryKind::Packages).options(SearchOptions::new().from(2));
+    let report = soc.hunt(&HuntQuery::Inventory(query), 2).await.unwrap();
+
+    assert!(report.complete);
+    assert!(report.truncated);
+    assert_eq!(report.total_hits, 3);
+    assert_eq!(report.endpoints.len(), 1);
+}
+
+#[tokio::test]
 async fn offset_pages_stay_within_the_hit_window_and_never_scroll() {
     let server = Server::start(|request| {
         assert_eq!(request.body["from"], 40);

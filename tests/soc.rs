@@ -5,7 +5,7 @@ use common::{Reply, Server, batch, interval, search};
 use serde_json::json;
 use wazuh_rs::{
     AgentId, AgentTargets, Error, Query, RequestOptions,
-    indexer::CveId,
+    indexer::{CveId, Indicator},
     response::ResponseCommand,
     soc::{HuntQuery, Section, SocClient, TriageOptions, TriageSection},
 };
@@ -481,6 +481,50 @@ async fn triage_retains_manager_data_when_indexer_is_unavailable() {
             .contains("2020-01-01T00:00:00Z")
     );
     assert_eq!(report.agent.deployment, "deployment-a");
+}
+
+#[tokio::test]
+async fn hunt_serializes_each_indicator_as_a_kind_and_value() {
+    let manager = Server::start(|_| Reply::json(200, batch(json!([]), 0))).await;
+    let indexer = Server::start(|_| Reply::json(200, search(json!([]), 0))).await;
+    let client = SocClient::new("fixture", manager.manager(), indexer.indexer()).unwrap();
+    let time = interval();
+    let cases = [
+        (
+            Indicator::Ip("192.0.2.1".parse().unwrap()),
+            json!({"kind": "ip", "value": "192.0.2.1"}),
+        ),
+        (
+            Indicator::Ip("2001:db8::1".parse().unwrap()),
+            json!({"kind": "ip", "value": "2001:db8::1"}),
+        ),
+        (
+            Indicator::FileHash("AB".repeat(32)),
+            json!({"kind": "file_hash", "value": "ab".repeat(32)}),
+        ),
+        (
+            Indicator::User("DOMAIN\\alice\"".into()),
+            json!({"kind": "user", "value": "DOMAIN\\alice\""}),
+        ),
+    ];
+
+    for (indicator, expected) in cases {
+        let report = client
+            .hunt(
+                &HuntQuery::Indicator {
+                    indicator,
+                    time: time.clone(),
+                },
+                10,
+            )
+            .await
+            .unwrap();
+        let serialized = serde_json::to_value(report).unwrap();
+        assert_eq!(
+            serialized["query"],
+            json!({"indicator": expected, "time": time}),
+        );
+    }
 }
 
 #[tokio::test]
