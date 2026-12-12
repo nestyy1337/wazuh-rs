@@ -297,6 +297,7 @@ impl TriageOptions {
 #[non_exhaustive]
 pub struct PolicyChecks {
     pub policy_id: String,
+    /// Also marked limited when the total disagrees with the policy's failure count.
     pub checks: Section<Batch<Check>>,
 }
 
@@ -503,22 +504,32 @@ impl SocClient {
             Section::Unavailable { source, .. } => return Section::unavailable(source.clone()),
         };
         let limited = limited || data.affected_items.len() > options.max_policies;
-        let policy_ids: Vec<_> = data
+        let policies: Vec<_> = data
             .affected_items
             .iter()
             .take(options.max_policies)
-            .map(|policy| policy.policy_id.clone())
+            .map(|policy| (policy.policy_id.clone(), policy.fail))
             .collect();
+
         let sca = self.manager.sca();
-        let mut checks: Vec<_> = stream::iter(policy_ids)
-            .map(|policy_id| {
+        let mut checks: Vec<_> = stream::iter(policies)
+            .map(|(policy_id, expected_failures)| {
                 let sca = &sca;
                 let page = options.checks_page(&policy_id);
                 let checks_query = page.query().filter("result", "failed");
                 async move {
-                    let checks =
+                    let mut checks =
                         batch_section(sca.checks(agent, &policy_id, &checks_query), Some(page))
                             .await;
+
+                    // The first policy summary can arrive before the check records.
+                    if let Some(expected) = expected_failures
+                        && let Section::Available { data, limited, .. } = &mut checks
+                        && usize::try_from(expected) != Ok(data.total_affected_items)
+                    {
+                        *limited = true;
+                    }
+
                     PolicyChecks { policy_id, checks }
                 }
             })

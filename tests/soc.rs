@@ -129,6 +129,52 @@ async fn triage_retains_structured_diagnostics_without_logging_response_values()
 }
 
 #[tokio::test]
+async fn triage_flags_failed_checks_that_disagree_with_the_policy_summary() {
+    let manager = Server::start(|request| {
+        let body = match request.path.as_str() {
+            "/sca/001" => batch(
+                json!([
+                    {"policy_id":"delayed", "fail":1},
+                    {"policy_id":"empty", "fail":0},
+                    {"policy_id":"unknown"},
+                ]),
+                3,
+            ),
+            _ => batch(json!([]), 0),
+        };
+        Reply::json(200, body)
+    })
+    .await;
+    let indexer = Server::start(|_| Reply::json(200, search(json!([]), 0))).await;
+    let client = SocClient::new("fixture", manager.manager(), indexer.indexer()).unwrap();
+    let report = client
+        .triage(
+            &AgentId::new("001").unwrap(),
+            &TriageOptions::new(interval()),
+        )
+        .await
+        .unwrap();
+
+    let Section::Available { data, limited, .. } = report.failed_checks else {
+        panic!("expected per-policy results")
+    };
+    assert!(limited);
+    assert_eq!(data.len(), 3);
+    for policy in data {
+        let Section::Available {
+            limited,
+            pagination,
+            ..
+        } = policy.checks
+        else {
+            panic!("expected a successful checks response")
+        };
+        assert_eq!(limited, policy.policy_id == "delayed");
+        assert!(!pagination.unwrap().has_more);
+    }
+}
+
+#[tokio::test]
 async fn triage_pages_every_collection_and_each_policy_independently() {
     let collections = [
         (
@@ -414,8 +460,13 @@ async fn triage_retains_manager_data_when_indexer_is_unavailable() {
         report.packages,
         Section::Available { limited: true, .. }
     ));
-    let Section::Available { data: checks, .. } = &report.failed_checks else {
-        panic!("missing checks")
+    let Section::Available {
+        data: checks,
+        limited: false,
+        ..
+    } = &report.failed_checks
+    else {
+        panic!("expected a complete set of failed checks")
     };
     let Section::Available { data, .. } = &checks[0].checks else {
         panic!("missing check results")
