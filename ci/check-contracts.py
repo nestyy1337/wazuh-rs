@@ -162,50 +162,96 @@ def release_candidates(releases, reviewed):
     return candidates
 
 
-def watch_upstream(manifest, current, reviewed, releases, directory):
-    """Compare stable releases with the pinned contract and write reports.
+def prerelease_version(tag):
+    base, _, suffix = tag.partition("-")
+    version = stable_version(base)
+    match = re.fullmatch(r"(alpha|beta|rc)(?:\.?([0-9]+))?", suffix)
+    if not version or not match:
+        return None
+    stage, number = match.groups()
+    return (*version, {"alpha": 0, "beta": 1, "rc": 2}[stage], int(number or 0))
 
-    Pins are never changed here: a new release needs its notes and source
-    reviewed and the live matrix run, even when no schema changed.
+
+def prerelease_candidates(releases, reviewed):
+    """Select the newest preview per tracked or newer line, using version order.
+
+    A stable release supersedes previews of the same or earlier patch. GitHub's
+    prerelease flag alone cannot identify alpha/beta/RC tags reliably.
     """
+    reviewed_lines = {stable_version(version)[:2] for version in reviewed}
+    newest_line = max(reviewed_lines)
+    stable = [stable_version(version) for version in reviewed]
+    for row in releases:
+        version = stable_version(row["tag_name"])
+        if version and not row["draft"] and not row["prerelease"]:
+            stable.append(version)
+    candidates = {}
+    for row in releases:
+        version = prerelease_version(row["tag_name"])
+        if row["draft"] or version is None:
+            continue
+        line = version[:2]
+        if line not in reviewed_lines and line <= newest_line:
+            continue
+        if any(item[:2] == line and item >= version[:3] for item in stable):
+            continue
+        previous = candidates.get(line)
+        if previous is None or version > prerelease_version(previous["tag_name"]):
+            candidates[line] = row
+    return [candidates[line] for line in sorted(candidates)]
+
+
+def watch_upstream(manifest, current, reviewed, releases, directory, *, prerelease=False):
+    """Report each release against its own reviewed stable line, without changing pins."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     pinned = manifest["spec"]
+    pins = {pin["version"]: pin for pin in [pinned, *manifest.get("comparisons", [])]}
+    candidates = prerelease_candidates if prerelease else release_candidates
     rows = []
-    for release in release_candidates(releases, reviewed):
+    for release in candidates(releases, reviewed):
         tag = release["tag_name"]
-        version = ".".join(map(str, stable_version(tag)))
-        line = stable_version(tag)[:2]
+        version = tag.removeprefix("v")
+        line = stable_version(version.split("-", 1)[0])[:2]
         known = [item for item in reviewed if stable_version(item)[:2] == line]
         baseline = max(known, key=stable_version) if known else pinned["version"]
         url = f"https://raw.githubusercontent.com/wazuh/wazuh/{tag}/api/api/spec/spec.yaml"
         row = {"version": version, "release_url": release["html_url"], "spec_url": url,
-               "reviewed": baseline, "new_line": not known,
-               "needs_review": stable_version(tag) != stable_version(baseline),
+               "reviewed": baseline, "new_line": not known, "needs_review": version != baseline,
                "source_compare_url": f"https://github.com/wazuh/wazuh/compare/v{baseline}...{tag}"}
         try:
+            pin = pins[baseline]
+            reference = current
+            if version != baseline and baseline != pinned["version"]:
+                baseline_spec, baseline_digest = load_spec(pin["url"])
+                if baseline_digest != pin["sha256"]:
+                    raise ValueError(f"baseline {baseline} SHA256 differs from the reviewed pin")
+                reference = fingerprints(baseline_spec)
             candidate, digest = load_spec(url)
-            compared = fingerprints(candidate)
+            if version == baseline and digest != pin["sha256"]:
+                raise ValueError(f"{baseline} SHA256 differs from the reviewed pin")
+            # A matching SHA256 already proves the reviewed contract is unchanged.
+            changes = (operation_changes(reference, fingerprints(candidate)) if version != baseline
+                       else {"added": [], "removed": [], "changed": []})
         except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, subprocess.SubprocessError) as error:
             row.update(needs_review=True, specification_error=f"{type(error).__name__}: {error}")
         else:
-            changes = operation_changes(current, compared)
             row.update(sha256=digest, changes=changes,
                        typed_changes={kind: [key for key in keys if key in manifest["typed"]] for kind, keys in changes.items()})
-            if version == pinned["version"] and digest != pinned["sha256"]:
-                row["needs_review"] = True
         rows.append(row)
 
     report = {"needs_review": any(row["needs_review"] for row in rows),
               "specification_errors": any("specification_error" in row for row in rows), "releases": rows}
-    (directory / "upstream.json").write_text(json.dumps(report, indent=2) + "\n")
-    lines = ["# Wazuh upstream compatibility review", "",
-             f"Contract changes are relative to the {pinned['version']} pin. Stable releases only; pins are never updated automatically.",
-             "A newer release needs its release notes and source reviewed and the live matrix run, even with no schema change.", ""]
+    name = "upstream-prereleases" if prerelease else "upstream"
+    title = "Wazuh prerelease compatibility review" if prerelease else "Wazuh upstream compatibility review"
+    (directory / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
+    lines = [f"# {title}", "",
+             "Each release is compared with its reviewed stable line, or the current contract pin for a new line.",
+             "Check release notes and deployed behavior before changing any pins.", ""]
     for row in rows:
-        lines += [f'## {row["version"]}: {"review required" if row["needs_review"] else "matches the reviewed version"}',
+        lines += [f'## {row["version"]}: {"review required" if row["needs_review"] else "matches the reviewed version"}', "",
                   f'- [Release]({row["release_url"]}), [manager specification]({row["spec_url"]}), [source comparison]({row["source_compare_url"]})',
-                  f'- Newest reviewed version in this line: {row["reviewed"] if not row["new_line"] else "none, new line"}.',
+                  f'- Baseline: {row["reviewed"]}{" from the current stable pin, new line" if row["new_line"] else " from this line"}.',
                   f'- SHA256 `{row.get("sha256", "unavailable")}`.']
         if "specification_error" in row:
             lines.append(f'- Specification could not be checked: {row["specification_error"]}. Changes are unknown, not zero.')
@@ -213,8 +259,11 @@ def watch_upstream(manifest, current, reviewed, releases, directory):
             lines.append(f'- {kind}: {len(keys)} operations, {len(row["typed_changes"][kind])} typed.')
             lines.extend(f"  - `{key}`" for key in row["typed_changes"][kind])
         lines.append("")
-    (directory / "upstream.md").write_text("\n".join(lines) + "\n")
-    print(f'upstream review required: {report["needs_review"]}; report: {directory / "upstream.md"}')
+    if not rows:
+        lines.append("No active prereleases found.")
+    path = directory / f"{name}.md"
+    path.write_text("\n".join(lines) + "\n")
+    print(f'{name} review required: {report["needs_review"]}; report: {path}')
     return report
 
 
@@ -313,19 +362,35 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", help="offline copy of the pinned specification")
-    parser.add_argument("--compare", help="candidate specification URL or file; reports drift without changing the pin")
+    comparison_args = parser.add_mutually_exclusive_group()
+    comparison_args.add_argument("--compare", help="candidate specification URL or file; reports drift without changing the pin")
+    comparison_args.add_argument("--compare-pins", type=Path, metavar="DIRECTORY", help="validate all pinned comparison fixtures and write drift reports")
     parser.add_argument("--compare-report", type=Path, help="write field-level Markdown changes for --compare")
     parser.add_argument("--compare-fixtures", help="validate fixtures applicable to a reviewed comparison version")
     parser.add_argument("--update", action="store_true", help="explicitly regenerate operation fingerprints for the existing pin")
     parser.add_argument("--self-test", action="store_true", help="exercise the contract fingerprint drift detector")
     parser.add_argument("--list-missing", action="store_true", help="list operations without declared typed coverage")
-    parser.add_argument("--watch-upstream", metavar="DIRECTORY", help="compare the newest stable releases with the pin and write reports; never changes pins")
-    parser.add_argument("--releases", help="offline GitHub releases JSON array for --watch-upstream")
+    parser.add_argument("--watch-upstream", metavar="DIRECTORY", help="write separate stable and prerelease reports; never changes pins")
+    parser.add_argument("--list-prereleases", action="store_true", help="print active prerelease versions as a JSON array without downloading specifications")
+    parser.add_argument("--releases", help="offline GitHub releases JSON array for upstream monitoring or prerelease discovery")
     args = parser.parse_args()
     if (args.compare_report or args.compare_fixtures) and not args.compare:
         parser.error("--compare-report and --compare-fixtures require --compare")
     if args.self_test:
         self_test()
+    if args.watch_upstream or args.list_prereleases:
+        if args.releases:
+            releases = json.loads(Path(args.releases).read_text())
+        else:
+            pages = json.loads(subprocess.run(
+                ["gh", "api", "--paginate", "--slurp", "repos/wazuh/wazuh/releases?per_page=100"],
+                check=True, capture_output=True, timeout=120,
+            ).stdout)
+            releases = [release for page in pages for release in page]
+        reviewed = [row["version"] for row in json.loads((ROOT / "ci/matrix.json").read_text())["include"]]
+        if args.list_prereleases:
+            print(json.dumps([row["tag_name"].removeprefix("v") for row in prerelease_candidates(releases, reviewed)]))
+            return
     manifest = json.loads(MANIFEST.read_text())
     spec, digest = load_spec(args.spec or manifest["spec"]["url"])
     if digest != manifest["spec"]["sha256"]:
@@ -346,33 +411,32 @@ def main():
     if args.list_missing:
         for key in sorted(actual.keys() - manifest["typed"].keys()):
             print(key)
-    if args.compare:
-        candidate, candidate_digest = load_spec(args.compare)
-        if args.compare_fixtures:
-            pins = {pin["version"]: pin for pin in manifest.get("comparisons", [])}
-            pin = pins.get(args.compare_fixtures)
-            if not pin or candidate_digest != pin["sha256"] or candidate["info"]["version"] != args.compare_fixtures:
-                raise ValueError("comparison fixture version or SHA256 differs from the reviewed pin")
-            checked = validate_fixtures(candidate, manifest, args.compare_fixtures)
-            print(f'{checked} fixture bodies/query fields validated against {args.compare_fixtures}; not deployed compatibility evidence')
-        compared = fingerprints(candidate)
-        for label, keys in operation_changes(actual, compared).items():
-            print(f"{label}: {len(keys)}")
-            for key in keys:
-                print(f"  {key}")
-        if args.compare_report:
-            args.compare_report.write_text(drift_report(spec, candidate, digest, candidate_digest, manifest["typed"]))
+    pins = {pin["version"]: pin for pin in manifest.get("comparisons", [])}
+    comparisons = []
+    if args.compare_pins:
+        args.compare_pins.mkdir(parents=True, exist_ok=True)
+        comparisons = [(pin["url"], version, args.compare_pins / f"{version}.md") for version, pin in pins.items()]
+    elif args.compare:
+        comparisons = [(args.compare, args.compare_fixtures, args.compare_report)]
+
+    for location, version, report in comparisons:
+        candidate, candidate_digest = load_spec(location)
+        if version:
+            pin = pins.get(version)
+            if not pin or candidate_digest != pin["sha256"] or candidate["info"]["version"] != version:
+                raise ValueError(f"comparison fixture version or SHA256 differs from the reviewed {version} pin")
+            checked = validate_fixtures(candidate, manifest, version)
+            print(f'{checked} fixture bodies/query fields validated against {version}; not deployed compatibility evidence')
+        if args.compare:
+            for label, keys in operation_changes(actual, fingerprints(candidate)).items():
+                print(f"{label}: {len(keys)}")
+                for key in keys:
+                    print(f"  {key}")
+        if report:
+            report.write_text(drift_report(spec, candidate, digest, candidate_digest, manifest["typed"]))
     if args.watch_upstream:
-        if args.releases:
-            releases = json.loads(Path(args.releases).read_text())
-        else:
-            pages = json.loads(subprocess.run(
-                ["gh", "api", "--paginate", "--slurp", "repos/wazuh/wazuh/releases?per_page=100"],
-                check=True, capture_output=True, timeout=120,
-            ).stdout)
-            releases = [release for page in pages for release in page]
-        reviewed = [row["version"] for row in json.loads((ROOT / "ci/matrix.json").read_text())["include"]]
         watch_upstream(manifest, actual, reviewed, releases, args.watch_upstream)
+        watch_upstream(manifest, actual, reviewed, releases, args.watch_upstream, prerelease=True)
 
 
 if __name__ == "__main__":

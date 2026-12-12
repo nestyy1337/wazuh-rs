@@ -268,14 +268,14 @@ async fn image_compatibility() -> Result<()> {
     report.environment["crate_version"] = json!(env!("CARGO_PKG_VERSION"));
     report.save().await?;
     let ca = tokio::fs::read(env::var("WAZUH_API_CA")?).await?;
-    let options = ConnectionOptions::default()
-        .root_certificate_pem(ca)
-        .timeout(Duration::from_secs(10));
+    // Creating seeded indices can take over 10s while native templates are
+    // being installed. Keep the normal indexer timeout, without replaying PUTs.
+    let options = ConnectionOptions::default().root_certificate_pem(ca);
     let manager = ManagerClient::builder(
         loopback("WAZUH_API_URL")?,
         ManagerAuth::credentials(env::var("WAZUH_API_USER")?, env::var("WAZUH_API_PASSWORD")?),
     )
-    .connection(options.clone())
+    .connection(options.clone().timeout(Duration::from_secs(10)))
     .build()?;
     let indexer = IndexerClient::builder(
         loopback("WAZUH_INDEXER_URL")?,
@@ -291,9 +291,20 @@ async fn image_compatibility() -> Result<()> {
     let agent = AgentId::new(env::var("WAZUH_TEST_AGENT")?)?;
     let targets = AgentTargets::one(agent.clone());
     let fixtures = PathBuf::from(env::var("WAZUH_MATRIX_FIXTURES")?);
-    let info = manager.info().await?;
+    // Prerelease binaries can report just the numeric version. The resolver
+    // verifies the stage separately before pinning the images and agent.
+    let (info, base) = if let Some((base, _)) = expected.split_once('-') {
+        (manager.info().await?, base)
+    } else {
+        (manager.check_compatibility().await?, expected.as_str())
+    };
+    let matches_version = |version: &str| version == expected || version == base;
     require(
-        info.api_version.trim_start_matches('v') == expected,
+        matches_version(
+            info.api_version
+                .strip_prefix('v')
+                .unwrap_or(&info.api_version),
+        ),
         "running API version differs from pinned matrix row",
     )?;
     let identity = successful(manager.agents().get(&agent).await?)?;
@@ -302,8 +313,11 @@ async fn image_compatibility() -> Result<()> {
         "fixture agent was not found",
     )?;
     require(
-        identity.affected_items[0].version.as_deref()
-            == Some(format!("Wazuh v{expected}").as_str()),
+        identity.affected_items[0]
+            .version
+            .as_deref()
+            .and_then(|version| version.strip_prefix("Wazuh v"))
+            .is_some_and(matches_version),
         "fixture agent version differs from matrix row",
     )?;
     report.environment["reported_manager_version"] = json!(info.api_version);

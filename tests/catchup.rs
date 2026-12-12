@@ -76,8 +76,8 @@ impl Fixture {
             return Err("disposable matrix fixture required".into());
         }
         let environment: Value = serde_json::from_str(&env::var("WAZUH_MATRIX_ENV")?)?;
-        if environment["row"]["policy"] != "required" {
-            return Err("catch-up workflows require the pinned current target".into());
+        if environment["row"]["native_workflows"] != true {
+            return Err("this row does not enable native workflows".into());
         }
         let version = environment["row"]["version"]
             .as_str()

@@ -1,5 +1,5 @@
 {
-  "suite_revision": 2,
+  "suite_revision": 3,
   "platform": "linux/amd64",
   "catchup_cases": [
     "groups.add_replace_and_checksum_synchronization",
@@ -50,7 +50,8 @@
   "include": [
     {
       "version": "4.10.5",
-      "policy": "observe",
+      "policy": "required",
+      "native_workflows": false,
       "extended_inventory": false,
       "manager": "wazuh/wazuh-manager:4.10.5@sha256:cbcd285690c9105148bed5f888f615dda1a7c3f5bb1752d97e8f70de51c9a702",
       "indexer": "wazuh/wazuh-indexer:4.10.5@sha256:dc8961822b6b0f64b22c62cb5541532353325662043e83c531fc45134b6c5868",
@@ -60,7 +61,8 @@
     },
     {
       "version": "4.11.2",
-      "policy": "observe",
+      "policy": "required",
+      "native_workflows": false,
       "extended_inventory": false,
       "manager": "wazuh/wazuh-manager:4.11.2@sha256:d4becaac12c791703a8dd99463aa1b484222d01f4f9dc58dfdac1040c0f69845",
       "indexer": "wazuh/wazuh-indexer:4.11.2@sha256:f2ab22b5330eec80e8cdfc6402384d58d507619b692d834eda9b7ddc9abdc99a",
@@ -70,7 +72,8 @@
     },
     {
       "version": "4.12.0",
-      "policy": "observe",
+      "policy": "required",
+      "native_workflows": false,
       "extended_inventory": false,
       "manager": "wazuh/wazuh-manager:4.12.0@sha256:dea2fa1e6d5062147b6a85b241f5f501c5f1ba4b817d12bda06f7870a89ad561",
       "indexer": "wazuh/wazuh-indexer:4.12.0@sha256:3691b3b27658695aad0c6879b412a001caf233ebbc1a5ba15647053aa03a2299",
@@ -80,7 +83,8 @@
     },
     {
       "version": "4.13.1",
-      "policy": "observe",
+      "policy": "required",
+      "native_workflows": false,
       "extended_inventory": false,
       "manager": "wazuh/wazuh-manager:4.13.1@sha256:c14555ff9422b55a36c5e13ecedd84146ba1f583ef1bd78f8528acad9541d169",
       "indexer": "wazuh/wazuh-indexer:4.13.1@sha256:31bd225efed96c85f80953671b7e9514110e8d4376bb4e46dcb9ec6eb12a30b4",
@@ -91,6 +95,7 @@
     {
       "version": "4.14.11",
       "policy": "required",
+      "native_workflows": true,
       "extended_inventory": true,
       "manager": "wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2",
       "indexer": "wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea",

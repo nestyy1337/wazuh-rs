@@ -6,6 +6,21 @@
   },
   "comparisons": [
     {
+      "version": "4.10.5",
+      "url": "https://raw.githubusercontent.com/wazuh/wazuh/v4.10.5/api/api/spec/spec.yaml",
+      "sha256": "b19a9f8537cef49b3f90f668cc2da48990be236d6f72e14d2dda574875668842"
+    },
+    {
+      "version": "4.11.2",
+      "url": "https://raw.githubusercontent.com/wazuh/wazuh/v4.11.2/api/api/spec/spec.yaml",
+      "sha256": "9cd8f8abc234ac20540322c9afd51c81be07060bcb98beba28c13e70164519aa"
+    },
+    {
+      "version": "4.12.0",
+      "url": "https://raw.githubusercontent.com/wazuh/wazuh/v4.12.0/api/api/spec/spec.yaml",
+      "sha256": "2c4e769c04bfe5cc06c10924874b31e9b3d5feef5e3878bd68ae82a094ef18fa"
+    },
+    {
       "version": "4.13.1",
       "url": "https://raw.githubusercontent.com/wazuh/wazuh/v4.13.1/api/api/spec/spec.yaml",
       "sha256": "fce04555705eace77090ba25d6e724c05c20c19bba7535b42a793492fd4d17f0"

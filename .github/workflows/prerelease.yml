@@ -1,0 +1,91 @@
+name: Wazuh prerelease deployments
+on:
+  schedule:
+    - cron: '43 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wazuh-prerelease
+  cancel-in-progress: false
+env:
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      versions: ${{ steps.releases.outputs.versions }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - id: releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Other majors stay in the contract watcher until they have a fixture.
+          versions=$(nix develop -c uv run ci/check-contracts.py --list-prereleases | jq -c 'map(select(startswith("4.")))')
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+          echo "Wazuh 4.x deployment candidates: $versions" >> "$GITHUB_STEP_SUMMARY"
+  deployment:
+    name: Wazuh ${{ matrix.version }} (observe)
+    needs: discover
+    if: needs.discover.outputs.versions != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.discover.outputs.versions) }}
+    env:
+      MATRIX_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - name: Pin candidate images, configuration and agent
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+        shell: bash
+        run: |
+          results="$RUNNER_TEMP/prerelease"
+          mkdir -p "$results"
+          status=0
+          nix develop -c uv run ci/prerelease.py --version "$MATRIX_VERSION" --output "$results/profile.json" \
+            2>&1 | tee "$results/resolution.log" || status=$?
+          if [[ $status == 2 ]]; then
+            echo "::warning::No verifiable deployment for $MATRIX_VERSION"
+            echo "### $MATRIX_VERSION: not run" >> "$GITHUB_STEP_SUMMARY"
+            cat "$results/resolution.log" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ $status == 0 ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            exit "$status"
+          fi
+      - name: Run disposable candidate and report results
+        if: steps.resolve.outputs.ready == 'true'
+        env:
+          MATRIX_EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          sudo sysctl -w vm.max_map_count=262144
+          results="$RUNNER_TEMP/prerelease"
+          export MATRIX_CONFIG="$results/profile.json"
+          status=0
+          nix develop -c bash ci/run-matrix.sh "$MATRIX_VERSION" "$results/matrix-$MATRIX_VERSION" || status=$?
+          bash ci/report-matrix.sh "$results"
+          cat "$results/capabilities.md" "$results/matrix.md" >> "$GITHUB_STEP_SUMMARY"
+          jq -e 'length == 1 and .[0].status == "passed"' "$results/summary.json" >/dev/null
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: prerelease-${{ matrix.version }}
+          path: ${{ runner.temp }}/prerelease/
+          if-no-files-found: warn
+          retention-days: 30

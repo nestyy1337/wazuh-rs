@@ -1,4 +1,4 @@
-name: Tests and compatibility observations
+name: Tests and compatibility
 on:
   push:
     branches: [main]
@@ -59,15 +59,11 @@ jobs:
       - run: nix develop -c cargo test --locked --all-targets --all-features
       - run: nix develop -c cargo test --locked --doc
       - name: Check contracts and comparison fixtures
-        run: >-
-          nix develop -c uv run ci/check-contracts.py --self-test
-          --compare https://raw.githubusercontent.com/wazuh/wazuh/v4.13.1/api/api/spec/spec.yaml
-          --compare-fixtures 4.13.1
-          --compare-report "$RUNNER_TEMP/wazuh-contract-drift.md"
+        run: nix develop -c uv run ci/check-contracts.py --self-test --compare-pins "$RUNNER_TEMP/drift"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wazuh-contract-drift
-          path: ${{ runner.temp }}/wazuh-contract-drift.md
+          path: ${{ runner.temp }}/drift/
           if-no-files-found: error
           retention-days: 30
       - run: nix develop -c bash ci/test-report.sh
@@ -130,7 +126,6 @@ jobs:
     needs: matrix
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    continue-on-error: ${{ matrix.policy == 'observe' }}
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -167,19 +162,20 @@ jobs:
         with:
           pattern: matrix-*
           path: ${{ runner.temp }}/matrix-results
-      - name: Generate matrix and enforce current target
+      - name: Generate reports and enforce all stable rows
         env:
           MATRIX_EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           status=0
           bash ci/report-matrix.sh "$RUNNER_TEMP/matrix-results" || status=$?
-          cat "$RUNNER_TEMP/matrix-results/matrix.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/matrix-results/capabilities.md" "$RUNNER_TEMP/matrix-results/matrix.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: compatibility-matrix
           path: |
+            ${{ runner.temp }}/matrix-results/capabilities.md
             ${{ runner.temp }}/matrix-results/matrix.md
             ${{ runner.temp }}/matrix-results/summary.json
             ${{ runner.temp }}/matrix-results/reports.json

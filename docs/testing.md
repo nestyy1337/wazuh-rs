@@ -1,6 +1,6 @@
 # Testing wazuh-rs
 
-The release gate is the **4.14.11** Linux environment plus the required client and CI checks. Older Wazuh rows record behavior without extending support. Check the [workflow run](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) for the commit you plan to release. The [archived matrix](compatibility-matrix.md) covers 4.14.8, not the current target.
+All five pinned Linux deployments in the [compatibility table](compatibility.md) must pass their applicable tests, along with the required client and CI checks. Check the [workflow run](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) for the commit you plan to release. The [archived matrix](compatibility-matrix.md) covers an earlier suite and cannot establish release readiness.
 
 ## Local checks
 
@@ -25,14 +25,18 @@ This test accepts empty search results. It checks access and decoding, not inges
 ## Check API coverage
 
 ```sh
-nix develop -c uv run ci/check-contracts.py --self-test
+nix develop -c uv run ci/check-contracts.py --self-test --compare-pins /tmp/wazuh-drift
 nix develop -c uv run ci/check-contracts.py --list-missing
 nix develop -c uv run ci/check-contracts.py --compare /path/to/candidate.yaml --compare-report /tmp/wazuh-drift.md
 ```
 
 The checker downloads the manager specification pinned in [contracts.json](../ci/contracts.json). Use `--spec /path/to/spec.yaml` for a local copy with the same SHA256. It checks route mappings, named test calls and the applicable [contract fixtures](../tests/fixtures/contracts). The [indexer security catalogue](../ci/indexer-security-contracts.json) checks routes and test calls only.
 
-`--compare` reports changes without updating the pin. Add `--compare-fixtures 4.13.1` when comparing the reviewed 4.13.1 specification. The [daily watcher](../.github/workflows/upstream.yml) flags new stable releases for review. Check release notes and behavior as well as schema changes before updating a pin.
+`--compare` reports changes without updating the pin. Add `--compare-fixtures VERSION` for a pinned comparison. CI checks the shared fixtures against all five specifications.
+
+The [daily watcher](../.github/workflows/upstream.yml) tracks stable releases and prereleases in separate issues. It compares each active alpha, beta or RC with the reviewed stable release on that line, or the current contract pin for a new line. Check release notes and deployed behavior before changing any pin.
+
+The [prerelease workflow](../.github/workflows/prerelease.yml) runs the core tests separately on Wazuh 4.x candidates. It pins images, Docker configuration and the agent package for that run. An unverifiable candidate, including an agent without an exact stage, is reported as not run. It never substitutes a stable package. Each artifact includes the resolution log and, when available, the profile, reports and container logs. Wazuh 5 gets contract checks only. These jobs do not gate releases.
 
 ## Run the disposable matrix
 
@@ -40,15 +44,17 @@ Use a Linux amd64 host with Docker, Docker Compose and `vm.max_map_count` of at 
 
 ```sh
 results=$(mktemp -d /tmp/wazuh-rs-results.XXXXXXXX)
-nix develop -c bash ci/run-matrix.sh 4.14.11 "$results/matrix-4.14.11"
+for version in $(nix develop -c jq -r '.include[].version' ci/matrix.json); do
+  nix develop -c bash ci/run-matrix.sh "$version" "$results/matrix-$version" || break
+done
 nix develop -c bash ci/report-matrix.sh "$results"
 ```
 
-[The matrix configuration](../ci/matrix.json) pins images, package checksums, fixture dependencies and expected cases. To test another row, use its version in both arguments to `run-matrix.sh`. The report command fails unless the required row passed.
+[The matrix configuration](../ci/matrix.json) pins images, package checksums, fixture dependencies and expected cases. For a single row, run only `run-matrix.sh` with that version. The report command requires all five rows.
 
 Every row exercises a real manager, indexer and enrolled Linux agent. The suite checks known SCA findings, file changes and alert ingestion, command execution and seeded searches. Seeded documents test queries, not whether an older manager produces those documents.
 
-The required row also tests restricted identities, group replacement, ruleset activation, native package indexing and vulnerability detection with a [synthetic feed](native-workflows-research.md#synthetic-feed-review). It upgrades a separate agent from 4.13.1 and verifies the task, running agent, binary and package versions. The suite does not cover other upgrade paths, public CTI, automatic agent reloads, multi-node failover or non-Linux agents. macOS and Windows CI jobs test the Rust client only.
+The 4.14.11 row also tests restricted identities, group replacement, ruleset activation, native package indexing and vulnerability detection with a [synthetic feed](native-workflows-research.md#synthetic-feed-review). It upgrades a separate agent from 4.13.1 and verifies the task, running agent, binary and package versions. The suite does not cover other upgrade paths, public CTI, automatic agent reloads, multi-node failover or non-Linux agents. macOS and Windows CI jobs test the Rust client only.
 
 ### Diagnosing failures
 
@@ -59,7 +65,7 @@ The required row also tests restricted identities, group replacement, ruleset ac
 
 ## Review a release run
 
-Run the full matrix on a clean release commit. Keep the `compatibility-matrix` artifact with the release. It contains `matrix.md`, `summary.json` and `reports.json`. Individual `matrix-VERSION` artifacts include logs.
+Run the full matrix on a clean release commit. Keep the `compatibility-matrix` artifact with the release. It contains `capabilities.md` grouped by workflow, `matrix.md` by test, `summary.json` and `reports.json`. Individual `matrix-VERSION` artifacts include logs.
 
 | Result | Meaning |
 | --- | --- |
@@ -69,4 +75,4 @@ Run the full matrix on a clean release commit. Keep the `compatibility-matrix` a
 | `infrastructure_error` | The environment, expected cases, verification or cleanup was incomplete. |
 | `not_run` | No matching report exists for the requested commit and version. |
 
-Review historical failures even though they do not block release. `REGRESSION` marks a previously passing case that failed or became unavailable under the same environment and suite revision. To adopt a reviewed baseline, copy `reports.json` into the `results` field of [baseline.json](../ci/baseline.json) and retain the corresponding suite revision. Never refresh the baseline just to clear a failure.
+`REGRESSION` marks a previously passing case that failed or became unavailable under the same environment and suite revision. To adopt a reviewed baseline, copy `reports.json` into the `results` field of [baseline.json](../ci/baseline.json) and retain the corresponding suite revision. Never refresh the baseline just to clear a failure.

@@ -1,7 +1,9 @@
 """Regression tests for normalized OpenAPI contracts."""
 
 import copy
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -112,16 +114,82 @@ class ContractTests(unittest.TestCase):
                     checker.validate_fixtures(self.spec, manifest, "old")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def release(tag, draft=False, prerelease=False):
     return {"tag_name": tag, "draft": draft, "prerelease": prerelease,
             "html_url": f"https://github.com/wazuh/wazuh/releases/tag/{tag}"}
 
 
 class UpstreamTests(unittest.TestCase):
+    def test_prerelease_selection_uses_semantic_order_and_skips_superseded_tags(self):
+        releases = [release(tag) for tag in [
+            "v4.10.6-rc2", "v4.10.6-rc10", "v4.10.6-beta20", "v4.10.6-alpha99",
+            "v4.14.11-rc1", "v4.14.11", "v4.13.3-rc1", "v4.13.4",
+            "v4.15.0-beta.2", "v4.15.0-rc.1", "v5.0.0-alpha1",
+            "v4.9.9-rc1", "v4.12.0-rc1", "v6.0.0-preview1", "v6.0.0-rc1-extra",
+        ]]
+        releases += [release("v5.0.0-rc1", draft=True), release("v7.0.0", prerelease=True)]
+        expected = ["v4.10.6-rc10", "v4.15.0-rc.1", "v5.0.0-alpha1"]
+        for rows in [releases, list(reversed(releases))]:
+            self.assertEqual([row["tag_name"] for row in checker.prerelease_candidates(rows, ["4.10.5", "4.13.1", "4.14.11"])], expected)
+
+    def test_prerelease_report_uses_line_baseline_and_counts_typed_changes(self):
+        baseline = {"paths": {"/a": {"get": {"responses": {}}}, "/removed": {"get": {"responses": {}}}}}
+        current = {"paths": {"/current": {"get": {"responses": {}}}}}
+        candidate = {"paths": {"/a": {"get": {"responses": {"200": {}}}}, "/added": {"post": {"responses": {}}}}}
+        manifest = {"spec": {"version": "4.14.11", "sha256": "pin"},
+                    "comparisons": [{"version": "4.13.1", "url": "baseline", "sha256": "old"}],
+                    "typed": {"GET /a": {}}}
+        releases = [release("v4.13.2-rc1"), release("v5.0.0-beta1")]
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(checker, "load_spec", side_effect=[(baseline, "old"), (candidate, "new"), (candidate, "new")]) as loader:
+                report = checker.watch_upstream(manifest, checker.fingerprints(current), ["4.13.1", "4.14.11"], releases, directory, prerelease=True)
+            self.assertEqual(loader.call_count, 3)
+            old, new = report["releases"]
+            self.assertEqual(old["reviewed"], "4.13.1")
+            self.assertEqual(old["changes"], {"added": ["POST /added"], "removed": ["GET /removed"], "changed": ["GET /a"]})
+            self.assertEqual(old["typed_changes"]["changed"], ["GET /a"])
+            self.assertEqual(new["reviewed"], "4.14.11")
+            self.assertTrue(new["new_line"])
+            self.assertEqual(new["changes"]["removed"], ["GET /current"])
+            self.assertIn("changed: 1 operations, 1 typed", (Path(directory) / "upstream-prereleases.md").read_text())
+            self.assertEqual(json.loads((Path(directory) / "upstream-prereleases.json").read_text()), report)
+
+    def test_reviewed_stable_supersedes_preview_even_without_release_feed_entry(self):
+        releases = [release("v4.14.11-rc1")]
+        self.assertEqual(checker.prerelease_candidates(releases, ["4.14.11"]), [])
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = {"spec": {"version": "4.14.11"}, "typed": {}}
+            with patch.object(checker, "load_spec", side_effect=AssertionError("unexpected download")):
+                report = checker.watch_upstream(manifest, {}, ["4.14.11"], releases, directory, prerelease=True)
+            self.assertEqual(report, {"needs_review": False, "specification_errors": False, "releases": []})
+
+    def test_prerelease_reports_unknown_changes_and_baseline_hash_errors(self):
+        manifest = {"spec": {"version": "4.14.11", "sha256": "pin"}, "typed": {},
+                    "comparisons": [{"version": "4.13.1", "url": "baseline", "sha256": "old"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            for candidate, versions, loader in [
+                ("v5.0.0-alpha1", ["4.14.11"], ValueError("spec unavailable")),
+                ("v4.13.2-rc1", ["4.13.1", "4.14.11"], ({"paths": {}}, "wrong")),
+            ]:
+                with self.subTest(candidate=candidate):
+                    with patch.object(checker, "load_spec", side_effect=loader if isinstance(loader, Exception) else None,
+                                      return_value=loader):
+                        report = checker.watch_upstream(manifest, {}, versions, [release(candidate)], directory, prerelease=True)
+                    self.assertTrue(report["specification_errors"])
+                    self.assertNotIn("changes", report["releases"][0])
+                    self.assertIn("Changes are unknown, not zero", (Path(directory) / "upstream-prereleases.md").read_text())
+
+    def test_discovery_outputs_json_without_loading_specifications(self):
+        with tempfile.TemporaryDirectory() as directory:
+            releases = Path(directory) / "releases.json"
+            releases.write_text(json.dumps([release("v5.0.0-rc1"), release("v5.0.0-beta2")]))
+            output = io.StringIO()
+            with patch("sys.argv", ["check-contracts.py", "--list-prereleases", "--releases", str(releases)]), \
+                    patch.object(checker, "load_spec", side_effect=AssertionError("unexpected download")), \
+                    contextlib.redirect_stdout(output):
+                checker.main()
+            self.assertEqual(json.loads(output.getvalue()), ["5.0.0-rc1"])
+
     def test_only_complete_stable_versions_count(self):
         self.assertEqual(checker.stable_version("v4.14.11"), (4, 14, 11))
         for invalid in ["vv4.14.8", "4.14", "4.14.8.1", "4.014.8", "4.14.8-rc1", "v5.0.0-beta5"]:
@@ -156,3 +224,16 @@ class UpstreamTests(unittest.TestCase):
             with patch.object(checker, "load_spec", return_value=(spec, "pinned")):
                 report = checker.watch_upstream(manifest, current, ["4.14.8"], [release("v4.14.8")], directory)
             self.assertFalse(report["needs_review"])
+
+    def test_pins_match_every_required_deployment(self):
+        manifest = json.loads(checker.MANIFEST.read_text())
+        matrix = json.loads((checker.ROOT / "ci/matrix.json").read_text())
+        pins = [pin["version"] for pin in [manifest["spec"], *manifest["comparisons"]]]
+        self.assertCountEqual(pins, [row["version"] for row in matrix["include"]])
+        self.assertTrue(all(row["policy"] == "required" for row in matrix["include"]))
+        self.assertEqual([row["version"] for row in matrix["include"] if row["native_workflows"]],
+                         [manifest["spec"]["version"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

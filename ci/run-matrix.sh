@@ -6,10 +6,15 @@ results=$(realpath -m "${2:?results directory is required}")
 export MATRIX_ROOT
 MATRIX_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$MATRIX_ROOT"
-row=$(jq -ce --arg version "$version" '.include[] | select(.version == $version)' ci/matrix.json)
-# The required row is the current target: it enables native indexing and runs
-# the management workflows that older, observed rows skip.
-required=$(jq -r '.policy == "required"' <<< "$row")
+config=${MATRIX_CONFIG:-ci/matrix.json}
+row=$(jq -ce --arg version "$version" '.include[] | select(.version == $version)' "$config")
+native=$(jq -r '.native_workflows' <<< "$row")
+# A candidate must never fall back to the stable package repository.
+if [[ "$version" == *-* ]]; then
+  jq -e '.policy == "observe" and .native_workflows == false and .upgrade == null and
+    (.agent_url | startswith("https://packages-dev.wazuh.com/pre-release/apt/")) and
+    (.agent_package_version | length > 0)' <<< "$row" >/dev/null
+fi
 mkdir -p "$results"
 export MATRIX_TMP
 MATRIX_TMP=$(mktemp -d "${TMPDIR:-/tmp}/wazuh-rs-matrix.XXXXXXXX")
@@ -38,7 +43,7 @@ fi
 WAZUH_MATRIX_ENV=$(jq -c --argjson row "$row" --arg commit "$(git rev-parse HEAD)" \
   --argjson source_dirty "$source_dirty" \
   --arg run_url "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
-  '{suite_revision, platform, agent_base, fixture_dependencies, commit:$commit, source_dirty:$source_dirty, run_url:$run_url, row:$row}' ci/matrix.json)
+  '{suite_revision, platform, agent_base, fixture_dependencies, commit:$commit, source_dirty:$source_dirty, run_url:$run_url, row:$row}' "$config")
 
 # Downloads come from snapshot.ubuntu.com and packages.wazuh.com, which return
 # bursts of 5xx errors; curl retries those for about a minute and a half.
@@ -127,12 +132,12 @@ sed '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>yes<\/e
     print "<command><name>wazuh-rs-marker</name><executable>wazuh-rs-marker</executable><timeout_allowed>no</timeout_allowed></command>"
     print "<active-response><command>wazuh-rs-marker</command><location>local</location><rules_id>100999</rules_id><timeout>0</timeout></active-response>"
   } {print}' > "$MATRIX_TMP/manager.conf"
-if [[ "$required" == true ]]; then
+if [[ "$native" == true ]]; then
   sed -i '/<indexer>/,/<\/indexer>/s/<enabled>no<\/enabled>/<enabled>yes<\/enabled>/' "$MATRIX_TMP/manager.conf"
   sed -i '/<vulnerability-detection>/,/<\/vulnerability-detection>/s/<enabled>no<\/enabled>/<enabled>yes<\/enabled>/' "$MATRIX_TMP/manager.conf"
   sed -i '/<vulnerability-detection>/a\    <offline-url>file:///matrix-feed/vulnerability-feed.ndjson</offline-url>' "$MATRIX_TMP/manager.conf"
 fi
-feed_sha256=$(jq -r .fixture_dependencies.vulnerability_feed_sha256 ci/matrix.json)
+feed_sha256=$(jq -r .fixture_dependencies.vulnerability_feed_sha256 "$config")
 printf '%s  %s\n' "$feed_sha256" "$MATRIX_ROOT/ci/fixtures/vulnerability-feed.ndjson" | sha256sum --check --status
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=wazuh-rs-fixture-ca' \
@@ -157,22 +162,24 @@ chmod 755 "$MATRIX_TMP/manager-init.sh"
 
 phase=images
 "${compose[@]}" pull manager indexer
-curl --fail --silent --show-error --retry 8 --retry-delay 10 "$(jq -r .fixture_dependencies.ca_package ci/matrix.json)" \
+curl --fail --silent --show-error --retry 8 --retry-delay 10 "$(jq -r .fixture_dependencies.ca_package "$config")" \
   -o "$MATRIX_TMP/ca-certificates.deb"
-printf '%s  %s\n' "$(jq -r .fixture_dependencies.ca_sha256 ci/matrix.json)" "$MATRIX_TMP/ca-certificates.deb" | sha256sum --check
+printf '%s  %s\n' "$(jq -r .fixture_dependencies.ca_sha256 "$config")" "$MATRIX_TMP/ca-certificates.deb" | sha256sum --check
 
 build_agent() {
   local agent_version=$1 checksum=$2 image=$3 context=$4 name=$5
+  local url="https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${agent_version}-1_amd64.deb"
+  if [[ "$agent_version" == *-* ]]; then
+    url=$(jq -er .agent_url <<< "$row")
+  fi
   mkdir -p "$context"
-  curl --fail --silent --show-error --retry 8 --retry-delay 10 \
-    "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${agent_version}-1_amd64.deb" \
-    -o "$context/wazuh-agent.deb"
+  curl --fail --silent --show-error --retry 8 --retry-delay 10 "$url" -o "$context/wazuh-agent.deb"
   printf '%s  %s\n' "$checksum" "$context/wazuh-agent.deb" | sha256sum --check
   cp "$MATRIX_TMP/ca-certificates.deb" "$context/"
   cp ci/fixtures/{agent.Dockerfile,agent.conf,sca.yaml,marker.sh,agent-entrypoint.sh} "$context/"
   sed -i "s#<agent_name>matrix-agent</agent_name>#<agent_name>$name</agent_name>#" "$context/agent.conf"
-  docker build --platform linux/amd64 --build-arg "AGENT_BASE=$(jq -r .agent_base ci/matrix.json)" \
-    --build-arg "UBUNTU_SNAPSHOT=$(jq -r .fixture_dependencies.ubuntu_snapshot ci/matrix.json)" \
+  docker build --platform linux/amd64 --build-arg "AGENT_BASE=$(jq -r .agent_base "$config")" \
+    --build-arg "UBUNTU_SNAPSHOT=$(jq -r .fixture_dependencies.ubuntu_snapshot "$config")" \
     --tag "$image" --file "$context/agent.Dockerfile" "$context"
 }
 
@@ -262,7 +269,7 @@ if [[ "$upgrade" == true ]]; then
 fi
 phase=tests
 cargo test --locked --test compatibility -- --ignored --nocapture 2>&1 | tee "$results/tests.log"
-if [[ "$required" == true ]]; then
+if [[ "$native" == true ]]; then
   export WAZUH_CATCHUP_REPORT="$results/catchup-result.json"
   phase=catchup_tests
   cargo test --locked --test catchup -- --ignored --nocapture 2>&1 | tee "$results/catchup-tests.log"
