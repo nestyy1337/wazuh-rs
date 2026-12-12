@@ -694,7 +694,8 @@
       "source": "src/configuration.rs",
       "test": "tests/reload.rs:native_reload_and_sync_retain_per_node_outcomes",
       "methods": [
-        "Configuration.reload_cluster_analysisd"
+        "Configuration.reload_cluster_analysisd",
+        "Configuration.reload_all_analysisd"
       ]
     },
     "PUT /decoders/files/{filename}": {
