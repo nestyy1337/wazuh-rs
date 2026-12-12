@@ -1,4 +1,11 @@
 //! Shared identifiers, explicit mutation targets, manager queries and batch envelopes.
+//!
+//! A query can select only some fields. A missing optional field does not mean
+//! the request failed. Models with an `extra` map retain unrecognized fields.
+//!
+//! Timestamp accessors parse dates on demand into `jiff::Timestamp`. They accept
+//! offsets like `+0000` and `+00:00`, treat empty strings and the manager's
+//! `9999-12-31` sentinel as absent, and return errors for invalid dates.
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};

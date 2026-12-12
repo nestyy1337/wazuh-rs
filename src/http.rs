@@ -1,4 +1,27 @@
 //! Same-origin manager and indexer requests and bounded response readers.
+//!
+//! # Read a raw response with an operation timeout
+//!
+//! The timeout covers authentication, retries and body reads. The scoped client
+//! shares the original client's connection pool without changing its settings.
+//!
+//! ```no_run
+//! use std::time::Duration;
+//! use wazuh_rs::{ManagerClient, Method, RequestOptions};
+//!
+//! async fn read_rule(manager: &ManagerClient) -> wazuh_rs::Result<Vec<u8>> {
+//!     let options = RequestOptions::new().operation_timeout(Duration::from_secs(10));
+//!     let path = &["rules", "files", "local_rules.xml"];
+//!     let query = &[("raw".into(), "true".into())];
+//!
+//!     let response = manager
+//!         .with_request_options(options)
+//!         .raw(Method::GET, path, query, None)
+//!         .await?;
+//!
+//!     response.bytes().await
+//! }
+//! ```
 
 use crate::{
     Error, Result,

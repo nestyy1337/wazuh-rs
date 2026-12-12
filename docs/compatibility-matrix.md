@@ -1,8 +1,8 @@
-# Recorded compatibility observations
+# Archived compatibility observations for Wazuh 4.14.8 and earlier
 
 Recorded on 2026-09-26 for crate 0.1.0, suite revision 1, at commit [ef0517a](https://github.com/nestyy1337/wazuh-rs/commit/ef0517a60d020355dfb8f7d17556af6eb9fa377d). [CI run and artifacts](https://github.com/nestyy1337/wazuh-rs/actions/runs/36246599784).
 
-All five environments completed: 131 case passes, 8 declared unavailable endpoints and 1 historical regression. All nine new collection-health and inventory-search cases passed on every version, 45 passing observations. The current 4.14.8 target passed all 28 cases. The deterministic checks, including 35 local HTTP/TLS tests, one doctest, Clippy, dependency audit and Rust 1.88, passed.
+All five environments completed: 131 case passes, 8 declared unavailable endpoints and 1 historical regression. All nine new collection-health and inventory-search cases passed on every version, 45 passing observations. The required target at the time, 4.14.8, passed all 28 cases. The deterministic checks, including 35 local HTTP/TLS tests, one doctest, Clippy, dependency audit and Rust 1.88, passed.
 
 The 4.11.2 regression is the existing active-response execution test. Its dispatch succeeded, but the marker did not appear within 80 seconds. At startup the agent logged:
 
@@ -12,9 +12,9 @@ The 4.11.2 regression is the existing active-response execution test. Its dispat
 
 In 4.11.2, agentd attempts that queue connection once during startup and leaves a failed connection disabled. Its receiver then skips response execution when the connection is disabled. This explains why later API dispatch can succeed without execution even though the executor socket subsequently exists. No client retry or historical workaround was added. The regression remains visible. [Agent startup source](https://github.com/wazuh/wazuh/blob/v4.11.2/src/client-agent/agentd.c#L119-L128), [receiver source](https://github.com/wazuh/wazuh/blob/v4.11.2/src/client-agent/receiver.c#L105-L122).
 
-These results measure one patch release per minor line on Linux amd64. Inventory indexer cases use seeded documents and do not establish native inventory collection on historical releases. Cluster status is exercised on a standalone manager; node synchronization uses local HTTP fixtures. See the [suite audit and limits](testing.md).
+These results measure one patch release per minor line on Linux amd64. Inventory indexer cases use seeded documents and do not establish native inventory collection on historical releases. Cluster status is exercised on a standalone manager; node synchronization uses local HTTP fixtures. See the [testing guide](testing.md) for the current target.
 
-The full current reports are retained in [compatibility-results.json](compatibility-results.json). `ci/baseline.json` remains the previous reviewed passing baseline from [run 36240020589](https://github.com/nestyy1337/wazuh-rs/actions/runs/36240020589), so this observed failure continues to be marked as a regression. New cases have observations here but have not yet been promoted into that baseline.
+The reports for this run are in [compatibility-results.json](compatibility-results.json). `ci/baseline.json` remains the previous reviewed passing baseline from [run 36240020589](https://github.com/nestyy1337/wazuh-rs/actions/runs/36240020589), so this observed failure continues to be marked as a regression. New cases have observations here but have not yet been promoted into that baseline.
 
 Each column is one pinned manager/indexer/agent tuple. Historical observations do not promise fixes or backports.
 

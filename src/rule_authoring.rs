@@ -5,6 +5,31 @@
 //! Upload, ruleset reload and logtest remain explicit operations.
 //! Wazuh 4.14.8 does not decode XML entities. This builder rejects `<` and `&`
 //! rather than changing pattern meaning through entity escaping.
+//!
+//! # Upload a new rule without overwriting an existing file
+//!
+//! ```no_run
+//! use wazuh_rs::{
+//!     ManagerClient,
+//!     content::ContentKind,
+//!     rule_authoring::{CustomRule, Pattern, RegexType, RuleFile},
+//! };
+//!
+//! async fn upload_rule(manager: &ManagerClient) -> wazuh_rs::Result<()> {
+//!     let rule = CustomRule::new(110001, 5, "Known JSON event.")
+//!         .decoded_as("json")
+//!         .field("event.kind", Pattern::new("^known-event$", RegexType::Pcre2));
+//!     let xml = RuleFile::new("custom_json").rule(rule).to_xml()?;
+//!
+//!     manager
+//!         .content(ContentKind::Rules)
+//!         .directory("etc/rules")
+//!         .put("custom_json.xml", &xml, false)
+//!         .await?
+//!         .into_result()?;
+//!     Ok(())
+//! }
+//! ```
 
 use std::{collections::HashSet, fmt::Write};
 
