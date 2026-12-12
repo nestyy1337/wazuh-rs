@@ -9,7 +9,10 @@ repository = "https://github.com/nestyy1337/wazuh-rs"
 readme = "README.md"
 keywords = ["wazuh", "siem", "security", "soc", "opensearch"]
 categories = ["api-bindings", "asynchronous", "web-programming::http-client"]
-include = ["/src", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
+include = [
+    "/src", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE-APACHE", "/LICENSE-MIT",
+    "/ci/contracts.json", "/ci/indexer-security-contracts.json",
+]
 
 [package.metadata.docs.rs]
 all-features = true
