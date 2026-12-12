@@ -2,91 +2,91 @@
   "source": "https://docs.opensearch.org/2.19/security/access-control/api/",
   "typed": {
     "DELETE /_plugins/_security/api/internalusers/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.delete_user"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "DELETE /_plugins/_security/api/roles/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.delete_role"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "DELETE /_plugins/_security/api/rolesmapping/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.delete_role_mapping"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "GET /_plugins/_security/api/account": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.account"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "GET /_plugins/_security/api/internalusers": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.users"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "GET /_plugins/_security/api/internalusers/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.user"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "GET /_plugins/_security/api/roles": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.roles"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "GET /_plugins/_security/api/roles/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.role"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "GET /_plugins/_security/api/rolesmapping": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.role_mappings"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "GET /_plugins/_security/api/rolesmapping/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.role_mapping"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "PUT /_plugins/_security/api/internalusers/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.put_user"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "PUT /_plugins/_security/api/roles/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.put_role"
       ],
       "test": "tests/indexer_security.rs:native_security_routes_separate_reads_from_full_replacements"
     },
     "PUT /_plugins/_security/api/rolesmapping/{name}": {
-      "source": "src/indexer_security.rs",
+      "source": "src/indexer/security.rs",
       "methods": [
         "IndexerSecurity.put_role_mapping"
       ],

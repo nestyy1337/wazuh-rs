@@ -1,7 +1,7 @@
 use jiff::{SignedDuration, Timestamp};
 use std::env;
 use wazuh_rs::{
-    ConnectionOptions, IndexerAuth, IndexerClient, ManagerAuth, ManagerClient, indexer::TimeRange,
+    ConnectionOptions, IndexerAuth, IndexerClient, ManagerAuth, ManagerClient, domain::TimeRange,
     soc::SocClient,
 };
 

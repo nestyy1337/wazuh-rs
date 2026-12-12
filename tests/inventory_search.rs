@@ -1,7 +1,7 @@
 mod common;
 
 use common::{Reply, Server, interval, search};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 use wazuh_rs::{
     AgentId, Error, IndexerAuth, IndexerClient, StatusCode,
@@ -259,7 +259,7 @@ async fn inventory_hunt_retains_partial_search_and_groups_evidence_by_endpoint()
     );
     assert_eq!(report.aggregations["agents"]["buckets"], json!([]));
     assert_eq!(report.query["inventory"], "packages");
-    assert_ne!(report.query["search"], Value::Null);
+    assert_eq!(report.query["search"], server.requests()[0].body);
 }
 
 #[tokio::test]
@@ -285,6 +285,7 @@ async fn final_inventory_hunt_page_still_omits_earlier_hits() {
     assert!(report.complete);
     assert!(report.truncated);
     assert_eq!(report.total_hits, 3);
+    assert_eq!(report.query["search"], server.requests()[0].body);
     assert_eq!(report.endpoints.len(), 1);
 }
 

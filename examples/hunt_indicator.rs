@@ -1,6 +1,6 @@
 mod common;
 use wazuh_rs::{
-    indexer::{CveId, Indicator},
+    domain::{CveId, Indicator},
     soc::{HuntQuery, TriageOptions},
 };
 

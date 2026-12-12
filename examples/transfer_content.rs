@@ -3,7 +3,7 @@ mod common;
 
 use wazuh_rs::{
     Batch, Result,
-    content::{ContentFiles, ContentKind},
+    manager::content::{ContentFiles, ContentKind},
 };
 
 struct TransferReport {

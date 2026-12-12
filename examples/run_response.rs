@@ -1,6 +1,6 @@
 mod common;
 use std::time::Duration;
-use wazuh_rs::{AgentId, AgentTargets, response::ResponseCommand};
+use wazuh_rs::{AgentId, AgentTargets, manager::response::ResponseCommand};
 
 #[tokio::main]
 async fn main() -> common::Result<()> {

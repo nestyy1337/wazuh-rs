@@ -337,18 +337,40 @@ async fn invalid_triage_pages_fail_before_any_network_request() {
     let manager = Server::start(|_| Reply::json(200, batch(json!([]), 0))).await;
     let indexer = Server::start(|_| Reply::json(200, search(json!([]), 0))).await;
     let client = SocClient::new("fixture", manager.manager(), indexer.indexer()).unwrap();
+    let options = TriageOptions::new(interval());
     let invalid = [
-        TriageOptions::new(interval()).section_page(TriageSection::Packages, 0, 0),
-        TriageOptions::new(interval()).section_page(TriageSection::Alerts, 0, 5001),
-        TriageOptions::new(interval()).section_page(TriageSection::Vulnerabilities, 9901, 100),
-        TriageOptions::new(interval()).section_page(TriageSection::FileChanges, usize::MAX, 1),
-        TriageOptions::new(interval()).policy_checks_page("cis", 0, 0),
+        (
+            options.clone().section_page(TriageSection::Packages, 0, 0),
+            "limit",
+        ),
+        (
+            options.clone().section_page(TriageSection::Alerts, 0, 5001),
+            "limit",
+        ),
+        (
+            options
+                .clone()
+                .section_page(TriageSection::Vulnerabilities, 9901, 100),
+            "offset",
+        ),
+        (
+            options
+                .clone()
+                .section_page(TriageSection::FileChanges, usize::MAX, 1),
+            "offset",
+        ),
+        (options.clone().policy_checks_page("cis", 0, 0), "limit"),
+        (options.policy_checks_page("../cis", 0, 1), "policy_id"),
     ];
-    for options in invalid {
-        assert!(matches!(
-            client.triage(&AgentId::new("001").unwrap(), &options).await,
-            Err(Error::InvalidInput { .. })
-        ));
+    for (options, expected) in invalid {
+        let error = client
+            .triage(&AgentId::new("001").unwrap(), &options)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidInput { field, .. } if field == expected),
+            "{error}"
+        );
     }
     assert!(manager.requests().is_empty());
     assert!(indexer.requests().is_empty());

@@ -172,7 +172,7 @@ pub enum Error {
     PartialBatch {
         code: u64,
         total_failed_items: usize,
-        failed_items: Vec<crate::types::ItemFailure>,
+        failed_items: Vec<crate::manager::ItemFailure>,
         message: Option<String>,
         extra: std::collections::BTreeMap<String, serde_json::Value>,
     },
@@ -505,4 +505,31 @@ pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
                     .unwrap_or_default()
             })
         })
+}
+
+/// The first rejected builder setting, reported when the request is sent so
+/// that builder chains never need `?` part-way through.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Deferred(Option<(&'static str, &'static str)>);
+
+impl Deferred {
+    /// Keeps the value of a successful check and remembers the first failure.
+    pub(crate) fn record<T>(&mut self, result: Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                let (field, reason) = match error {
+                    Error::InvalidInput { field, reason } => (field, reason),
+                    _ => ("input", "was rejected"),
+                };
+                self.0.get_or_insert((field, reason));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn check(self) -> Result<()> {
+        self.0
+            .map_or(Ok(()), |(field, reason)| Err(Error::invalid(field, reason)))
+    }
 }

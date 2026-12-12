@@ -1,38 +1,36 @@
 #![doc = include_str!("../README.md")]
 
-pub mod agents;
-pub mod configuration;
-pub mod content;
-pub mod detection;
+pub mod domain;
 pub mod error;
-pub mod fim;
-pub mod health;
-pub mod http;
 pub mod indexer;
-pub mod indexer_security;
-pub mod inventory;
-pub mod inventory_search;
 pub mod manager;
-pub mod mitre;
-pub mod pagination;
-pub mod poll;
-pub mod response;
-pub mod rootcheck;
-pub mod rule_authoring;
-pub mod sca;
-pub mod search;
-pub mod security;
+mod protocol;
+mod secret;
 pub mod soc;
-pub mod tasks;
 mod transport;
-pub mod types;
 
+pub use domain::{AgentId, AgentRef, AgentTargets, NumericId};
 pub use error::{Error, Result};
 pub use http::{HttpResponse, RequestBody, RequestOptions, ResponseEvent};
 pub use indexer::{IndexerAuth, IndexerClient};
-pub use manager::{ManagerAuth, ManagerClient};
+pub use manager::{Acknowledgement, Batch, ManagerAuth, ManagerClient, Query};
 pub use reqwest::{Method, StatusCode, header::HeaderMap};
-pub use transport::ConnectionOptions;
-pub use types::{
-    Acknowledgement, AgentId, AgentRef, AgentTargets, Batch, NumericId, Query, SecretString,
+pub use secret::SecretString;
+pub use transport::{ConnectionOptions, http};
+
+// Keep existing imports working without listing every endpoint twice in rustdoc.
+#[doc(hidden)]
+pub use indexer::{inventory as inventory_search, search, security as indexer_security};
+#[doc(hidden)]
+pub use manager::{
+    agents, configuration, content, detection, fim, health, inventory, mitre, pagination, poll,
+    response, rootcheck, rule_authoring, sca, security, tasks,
 };
+
+#[doc(hidden)]
+pub mod types {
+    pub use crate::{
+        AgentId, AgentRef, AgentTargets, NumericId, SecretString,
+        manager::{Acknowledgement, ApiFailure, Batch, ItemFailure, Query},
+    };
+}

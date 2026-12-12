@@ -28,28 +28,28 @@
   ],
   "typed": {
     "DELETE /agents": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Agents.remove"
       ]
     },
     "DELETE /agents/group": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/content.rs:group_deletion_and_bulk_membership_keep_explicit_targets",
       "methods": [
         "Agents.remove_from_group_many"
       ]
     },
     "DELETE /agents/{agent_id}/group/{group_id}": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Agents.remove_from_group"
       ]
     },
     "DELETE /decoders/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.delete"
@@ -57,14 +57,14 @@
       "content_kind": "Decoders"
     },
     "DELETE /groups": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/content.rs:group_deletion_and_bulk_membership_keep_explicit_targets",
       "methods": [
         "Agents.delete_group"
       ]
     },
     "DELETE /lists/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.delete"
@@ -72,14 +72,14 @@
       "content_kind": "Lists"
     },
     "DELETE /logtest/sessions/{token}": {
-      "source": "src/detection.rs",
+      "source": "src/manager/detection.rs",
       "methods": [
         "Detection.close_logtest_session"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "DELETE /rules/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.delete"
@@ -87,105 +87,105 @@
       "content_kind": "Rules"
     },
     "DELETE /security/policies": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.delete_policies"
       ]
     },
     "DELETE /security/roles": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.delete_roles"
       ]
     },
     "DELETE /security/roles/{role_id}/policies": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:assignments_have_explicit_nonempty_ids_and_no_response_metadata_in_bodies",
       "methods": [
         "Security.remove_policies"
       ]
     },
     "DELETE /security/roles/{role_id}/rules": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:assignments_have_explicit_nonempty_ids_and_no_response_metadata_in_bodies",
       "methods": [
         "Security.remove_mapping_rules"
       ]
     },
     "DELETE /security/rules": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.delete_mapping_rules"
       ]
     },
     "DELETE /security/users": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.delete_users"
       ]
     },
     "DELETE /security/users/{user_id}/roles": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:assignments_have_explicit_nonempty_ids_and_no_response_metadata_in_bodies",
       "methods": [
         "Security.remove_roles"
       ]
     },
     "GET /": {
-      "source": "src/manager.rs",
+      "source": "src/manager/client.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "ManagerClient.check_compatibility"
       ]
     },
     "GET /agents": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/manager.rs:concurrent_requests_share_login_and_refresh_after_401",
       "methods": [
         "Agents.list"
       ]
     },
     "GET /agents/upgrade_result": {
-      "source": "src/tasks.rs",
+      "source": "src/manager/tasks.rs",
       "test": "tests/tasks.rs:upgrades_are_explicit_acceptance_receipts_and_results_retain_wire_variants",
       "methods": [
         "Upgrades.results"
       ]
     },
     "GET /agents/{agent_id}/config/{component}/{configuration}": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/manager.rs:configuration_inventory_and_registration_use_their_actual_envelopes",
       "methods": [
         "Agents.active_configuration"
       ]
     },
     "GET /agents/{agent_id}/daemons/stats": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:collection_health_preserves_counters_timestamps_and_unknown_metrics",
       "methods": [
         "Health.agent_daemon_stats"
       ]
     },
     "GET /agents/{agent_id}/group/is_sync": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Agents.configuration_sync"
       ]
     },
     "GET /agents/{agent_id}/key": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "methods": [
         "Agents.enrollment_key"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /agents/{agent_id}/stats/{component}": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:collection_health_preserves_counters_timestamps_and_unknown_metrics",
       "methods": [
         "Health.agent_stats",
@@ -193,63 +193,63 @@
       ]
     },
     "GET /cluster/healthcheck": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
       "methods": [
         "Health.cluster_health"
       ]
     },
     "GET /cluster/nodes": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
       "methods": [
         "Health.cluster_nodes"
       ]
     },
     "GET /cluster/ruleset/synchronization": {
-      "source": "src/configuration.rs",
+      "source": "src/manager/configuration.rs",
       "test": "tests/reload.rs:native_reload_and_sync_retain_per_node_outcomes",
       "methods": [
         "Configuration.ruleset_synchronization"
       ]
     },
     "GET /cluster/status": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
       "methods": [
         "Health.cluster_status"
       ]
     },
     "GET /cluster/{node_id}/daemons/stats": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
       "methods": [
         "Health.node_daemon_stats"
       ]
     },
     "GET /cluster/{node_id}/logs": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
       "methods": [
         "Health.node_logs"
       ]
     },
     "GET /cluster/{node_id}/status": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
       "methods": [
         "Health.node_status"
       ]
     },
     "GET /decoders": {
-      "source": "src/detection.rs",
+      "source": "src/manager/detection.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Detection.decoders"
       ]
     },
     "GET /decoders/files": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.list"
@@ -257,7 +257,7 @@
       "content_kind": "Decoders"
     },
     "GET /decoders/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.read"
@@ -265,28 +265,28 @@
       "content_kind": "Decoders"
     },
     "GET /groups": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Agents.groups"
       ]
     },
     "GET /groups/{group_id}/configuration": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Agents.group_configuration"
       ]
     },
     "GET /groups/{group_id}/files/{file_name}": {
-      "source": "src/configuration.rs",
+      "source": "src/manager/configuration.rs",
       "test": "tests/content.rs:configuration_replacement_is_full_content_without_hidden_reload",
       "methods": [
         "Configuration.group"
       ]
     },
     "GET /lists/files": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.list"
@@ -294,7 +294,7 @@
       "content_kind": "Lists"
     },
     "GET /lists/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "methods": [
         "ContentFiles.read",
         "ContentFiles.read_cdb"
@@ -303,98 +303,98 @@
       "content_kind": "Lists"
     },
     "GET /manager/configuration": {
-      "source": "src/configuration.rs",
+      "source": "src/manager/configuration.rs",
       "test": "tests/content.rs:configuration_replacement_is_full_content_without_hidden_reload",
       "methods": [
         "Configuration.manager"
       ]
     },
     "GET /manager/configuration/validation": {
-      "source": "src/configuration.rs",
+      "source": "src/manager/configuration.rs",
       "test": "tests/content.rs:configuration_replacement_is_full_content_without_hidden_reload",
       "methods": [
         "Configuration.validate_manager"
       ]
     },
     "GET /manager/daemons/stats": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:collection_health_preserves_counters_timestamps_and_unknown_metrics",
       "methods": [
         "Health.manager_daemon_stats"
       ]
     },
     "GET /manager/logs": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:collection_health_preserves_counters_timestamps_and_unknown_metrics",
       "methods": [
         "Health.manager_logs"
       ]
     },
     "GET /manager/status": {
-      "source": "src/health.rs",
+      "source": "src/manager/health.rs",
       "test": "tests/health.rs:collection_health_preserves_counters_timestamps_and_unknown_metrics",
       "methods": [
         "Health.manager_status"
       ]
     },
     "GET /mitre/groups": {
-      "source": "src/mitre.rs",
+      "source": "src/manager/mitre.rs",
       "methods": [
         "Mitre.groups"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /mitre/mitigations": {
-      "source": "src/mitre.rs",
+      "source": "src/manager/mitre.rs",
       "methods": [
         "Mitre.mitigations"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /mitre/software": {
-      "source": "src/mitre.rs",
+      "source": "src/manager/mitre.rs",
       "methods": [
         "Mitre.software"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /mitre/tactics": {
-      "source": "src/mitre.rs",
+      "source": "src/manager/mitre.rs",
       "methods": [
         "Mitre.tactics"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /mitre/techniques": {
-      "source": "src/mitre.rs",
+      "source": "src/manager/mitre.rs",
       "methods": [
         "Mitre.techniques"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /rootcheck/{agent_id}": {
-      "source": "src/rootcheck.rs",
+      "source": "src/manager/rootcheck.rs",
       "methods": [
         "Rootcheck.findings"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /rootcheck/{agent_id}/last_scan": {
-      "source": "src/rootcheck.rs",
+      "source": "src/manager/rootcheck.rs",
       "methods": [
         "Rootcheck.last_scan"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /rules": {
-      "source": "src/detection.rs",
+      "source": "src/manager/detection.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Detection.rules"
       ]
     },
     "GET /rules/files": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.list"
@@ -402,7 +402,7 @@
       "content_kind": "Rules"
     },
     "GET /rules/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.read"
@@ -410,266 +410,266 @@
       "content_kind": "Rules"
     },
     "GET /sca/{agent_id}": {
-      "source": "src/sca.rs",
+      "source": "src/manager/sca.rs",
       "test": "tests/manager.rs:assessment_and_fim_reads_use_the_named_routes_and_filters",
       "methods": [
         "Sca.policies"
       ]
     },
     "GET /sca/{agent_id}/checks/{policy_id}": {
-      "source": "src/sca.rs",
+      "source": "src/manager/sca.rs",
       "test": "tests/manager.rs:assessment_and_fim_reads_use_the_named_routes_and_filters",
       "methods": [
         "Sca.checks"
       ]
     },
     "GET /security/actions": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:current_identity_and_privilege_discovery_keep_native_shapes",
       "methods": [
         "Security.actions"
       ]
     },
     "GET /security/policies": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.policies"
       ]
     },
     "GET /security/resources": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:current_identity_and_privilege_discovery_keep_native_shapes",
       "methods": [
         "Security.resources"
       ]
     },
     "GET /security/roles": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.roles"
       ]
     },
     "GET /security/rules": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.mapping_rules"
       ]
     },
     "GET /security/users": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.users"
       ]
     },
     "GET /security/users/me": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:current_identity_and_privilege_discovery_keep_native_shapes",
       "methods": [
         "Security.current_user"
       ]
     },
     "GET /security/users/me/policies": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:current_identity_and_privilege_discovery_keep_native_shapes",
       "methods": [
         "Security.effective_policies"
       ]
     },
     "GET /syscheck/{agent_id}": {
-      "source": "src/fim.rs",
+      "source": "src/manager/fim.rs",
       "test": "tests/manager.rs:assessment_and_fim_reads_use_the_named_routes_and_filters",
       "methods": [
         "Fim.files"
       ]
     },
     "GET /syscheck/{agent_id}/last_scan": {
-      "source": "src/fim.rs",
+      "source": "src/manager/fim.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Fim.last_scan"
       ]
     },
     "GET /syscollector/{agent_id}/browser_extensions": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "methods": [
         "Inventory.browser_extensions"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /syscollector/{agent_id}/groups": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "methods": [
         "Inventory.groups"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /syscollector/{agent_id}/hardware": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:configuration_inventory_and_registration_use_their_actual_envelopes",
       "methods": [
         "Inventory.hardware"
       ]
     },
     "GET /syscollector/{agent_id}/hotfixes": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:inventory_routes_preserve_queries_and_decode_the_selected_source",
       "methods": [
         "Inventory.hotfixes"
       ]
     },
     "GET /syscollector/{agent_id}/netaddr": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:inventory_routes_preserve_queries_and_decode_the_selected_source",
       "methods": [
         "Inventory.netaddr"
       ]
     },
     "GET /syscollector/{agent_id}/netiface": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:inventory_routes_preserve_queries_and_decode_the_selected_source",
       "methods": [
         "Inventory.netiface"
       ]
     },
     "GET /syscollector/{agent_id}/netproto": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "methods": [
         "Inventory.netproto"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "GET /syscollector/{agent_id}/os": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:configuration_inventory_and_registration_use_their_actual_envelopes",
       "methods": [
         "Inventory.os"
       ]
     },
     "GET /syscollector/{agent_id}/packages": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:inventory_routes_preserve_queries_and_decode_the_selected_source",
       "methods": [
         "Inventory.packages"
       ]
     },
     "GET /syscollector/{agent_id}/ports": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:inventory_routes_preserve_queries_and_decode_the_selected_source",
       "methods": [
         "Inventory.ports"
       ]
     },
     "GET /syscollector/{agent_id}/processes": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:inventory_routes_preserve_queries_and_decode_the_selected_source",
       "methods": [
         "Inventory.processes"
       ]
     },
     "GET /syscollector/{agent_id}/services": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:services_and_users_decode_nested_inventory_records",
       "methods": [
         "Inventory.services"
       ]
     },
     "GET /syscollector/{agent_id}/users": {
-      "source": "src/inventory.rs",
+      "source": "src/manager/inventory.rs",
       "test": "tests/manager.rs:services_and_users_decode_nested_inventory_records",
       "methods": [
         "Inventory.users"
       ]
     },
     "GET /tasks/status": {
-      "source": "src/tasks.rs",
+      "source": "src/manager/tasks.rs",
       "test": "tests/contracts.rs:retained_schema_fixtures_exercise_typed_wire_requests_and_decoding",
       "methods": [
         "Tasks.list"
       ]
     },
     "POST /agents": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/manager.rs:configuration_inventory_and_registration_use_their_actual_envelopes",
       "methods": [
         "Agents.register"
       ]
     },
     "POST /groups": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Agents.create_group"
       ]
     },
     "POST /security/policies": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/contracts.rs:retained_schema_fixtures_exercise_typed_wire_requests_and_decoding",
       "methods": [
         "Security.create_policy"
       ]
     },
     "POST /security/roles": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.create_role"
       ]
     },
     "POST /security/roles/{role_id}/policies": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:assignments_have_explicit_nonempty_ids_and_no_response_metadata_in_bodies",
       "methods": [
         "Security.assign_policies"
       ]
     },
     "POST /security/roles/{role_id}/rules": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:assignments_have_explicit_nonempty_ids_and_no_response_metadata_in_bodies",
       "methods": [
         "Security.assign_mapping_rules"
       ]
     },
     "POST /security/rules": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.create_mapping_rule"
       ]
     },
     "POST /security/user/authenticate": {
-      "source": "src/manager.rs",
+      "source": "src/manager/client/auth.rs",
       "test": "tests/manager.rs:concurrent_requests_share_login_and_refresh_after_401",
       "methods": [
         "ManagerClient.token"
       ]
     },
     "POST /security/users": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/contracts.rs:retained_schema_fixtures_exercise_typed_wire_requests_and_decoding",
       "methods": [
         "Security.create_user"
       ]
     },
     "POST /security/users/{user_id}/roles": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:assignments_have_explicit_nonempty_ids_and_no_response_metadata_in_bodies",
       "methods": [
         "Security.assign_roles"
       ]
     },
     "PUT /active-response": {
-      "source": "src/response.rs",
+      "source": "src/manager/response.rs",
       "test": "tests/soc.rs:response_workflow_keeps_dispatch_and_candidate_evidence_separate",
       "methods": [
         "ActiveResponse.dispatch"
       ]
     },
     "PUT /agents/group": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/manager.rs:group_assignment_modes_preserve_defaults_and_observe_synchronization",
       "methods": [
         "Agents.assign_group_many",
@@ -677,28 +677,28 @@
       ]
     },
     "PUT /agents/restart": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/manager.rs:partial_and_total_batch_failures_survive_http_200",
       "methods": [
         "Agents.restart"
       ]
     },
     "PUT /agents/upgrade": {
-      "source": "src/tasks.rs",
+      "source": "src/manager/tasks.rs",
       "test": "tests/contracts.rs:retained_schema_fixtures_exercise_typed_wire_requests_and_decoding",
       "methods": [
         "Upgrades.submit"
       ]
     },
     "PUT /agents/upgrade_custom": {
-      "source": "src/tasks.rs",
+      "source": "src/manager/tasks.rs",
       "methods": [
         "Upgrades.submit_custom"
       ],
       "test": "tests/native_apis.rs:custom_wpk_sources_preserve_explicit_targets_and_receipts"
     },
     "PUT /agents/{agent_id}/group/{group_id}": {
-      "source": "src/agents.rs",
+      "source": "src/manager/agents.rs",
       "test": "tests/manager.rs:group_assignment_modes_preserve_defaults_and_observe_synchronization",
       "methods": [
         "Agents.assign_group",
@@ -706,7 +706,7 @@
       ]
     },
     "PUT /cluster/analysisd/reload": {
-      "source": "src/configuration.rs",
+      "source": "src/manager/configuration.rs",
       "test": "tests/reload.rs:native_reload_and_sync_retain_per_node_outcomes",
       "methods": [
         "Configuration.reload_cluster_analysisd",
@@ -714,7 +714,7 @@
       ]
     },
     "PUT /decoders/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.put"
@@ -722,14 +722,14 @@
       "content_kind": "Decoders"
     },
     "PUT /groups/{group_id}/configuration": {
-      "source": "src/configuration.rs",
+      "source": "src/manager/configuration.rs",
       "test": "tests/content.rs:configuration_replacement_is_full_content_without_hidden_reload",
       "methods": [
         "Configuration.replace_group"
       ]
     },
     "PUT /lists/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.put"
@@ -737,35 +737,35 @@
       "content_kind": "Lists"
     },
     "PUT /logtest": {
-      "source": "src/detection.rs",
+      "source": "src/manager/detection.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Detection.logtest"
       ]
     },
     "PUT /manager/analysisd/reload": {
-      "source": "src/configuration.rs",
+      "source": "src/manager/configuration.rs",
       "test": "tests/reload.rs:native_reload_and_sync_retain_per_node_outcomes",
       "methods": [
         "Configuration.reload_analysisd"
       ]
     },
     "PUT /manager/configuration": {
-      "source": "src/configuration.rs",
+      "source": "src/manager/configuration.rs",
       "test": "tests/content.rs:configuration_replacement_is_full_content_without_hidden_reload",
       "methods": [
         "Configuration.replace_manager"
       ]
     },
     "PUT /rootcheck": {
-      "source": "src/rootcheck.rs",
+      "source": "src/manager/rootcheck.rs",
       "methods": [
         "Rootcheck.run_scan"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
     },
     "PUT /rules/files/{filename}": {
-      "source": "src/content.rs",
+      "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
       "methods": [
         "ContentFiles.put"
@@ -773,35 +773,35 @@
       "content_kind": "Rules"
     },
     "PUT /security/policies/{policy_id}": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.replace_policy"
       ]
     },
     "PUT /security/roles/{role_id}": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.rename_role"
       ]
     },
     "PUT /security/rules/{rule_id}": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.replace_mapping_rule"
       ]
     },
     "PUT /security/users/{user_id}": {
-      "source": "src/security.rs",
+      "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.change_password"
       ]
     },
     "PUT /syscheck": {
-      "source": "src/fim.rs",
+      "source": "src/manager/fim.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
       "methods": [
         "Fim.run_scan"

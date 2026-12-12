@@ -1,0 +1,96 @@
+use crate::{AgentTargets, Error, Result};
+use std::collections::BTreeMap;
+
+pub(in crate::manager) fn target_params(targets: &AgentTargets) -> Result<Vec<(String, String)>> {
+    let ids = targets.checked_ids()?;
+    let mut list = String::with_capacity(ids.len() * 4);
+    for id in ids {
+        if !list.is_empty() {
+            list.push(',');
+        }
+        list.push_str(id.as_str());
+    }
+    Ok(vec![("agents_list".into(), list)])
+}
+
+/// Manager offset pagination and server-side filters. Streams do not provide
+/// snapshot isolation: concurrent inventory changes can affect page membership.
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct Query {
+    pub(in crate::manager) offset: usize,
+    pub(in crate::manager) limit: usize,
+    filters: BTreeMap<String, String>,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            limit: 500,
+            filters: BTreeMap::new(),
+        }
+    }
+}
+
+impl Query {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the page size (1 to 5000, default 500), not a limit on the whole stream.
+    pub fn limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    pub fn offset(mut self, offset: usize) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Sets a query parameter, replacing any previous value with the same name.
+    pub fn filter(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.filters.insert(name.into(), value.into());
+        self
+    }
+
+    /// Sends the expression as the manager's `q` parameter.
+    pub fn wql(self, expression: impl Into<String>) -> Self {
+        self.filter("q", expression)
+    }
+
+    pub fn sort(self, fields: impl Into<String>) -> Self {
+        self.filter("sort", fields)
+    }
+
+    /// Requests only these comma-separated fields. Include `id` when reading agents.
+    pub fn select(self, fields: impl Into<String>) -> Self {
+        self.filter("select", fields)
+    }
+
+    pub(crate) fn validate_limit(limit: usize) -> Result<()> {
+        if !(1..=5000).contains(&limit) {
+            return Err(Error::invalid("limit", "must be 1 to 5000"));
+        }
+        Ok(())
+    }
+
+    pub(in crate::manager) fn params(&self) -> Result<Vec<(String, String)>> {
+        Self::validate_limit(self.limit)?;
+        if self.filters.contains_key("offset") || self.filters.contains_key("limit") {
+            return Err(Error::invalid(
+                "filter",
+                "use the offset and limit methods for pagination",
+            ));
+        }
+        let mut params: Vec<_> = self
+            .filters
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        params.push(("offset".into(), self.offset.to_string()));
+        params.push(("limit".into(), self.limit.to_string()));
+        Ok(params)
+    }
+}
