@@ -12,7 +12,8 @@
 //!
 //! Timestamp accessors parse Wazuh's date strings into `jiff::Timestamp` on
 //! demand. They accept offsets such as `+0000` and `+00:00` and treat the
-//! manager's `9999-12-31` sentinel as absent. Invalid dates return an error.
+//! manager's `9999-12-31` sentinel and empty strings as absent. Invalid dates
+//! return an error.
 //!
 //! For manager methods returning a [`Batch`], `Ok` can include failed items,
 //! even if every item failed. Inspect [`Batch::failed_items`] alongside the

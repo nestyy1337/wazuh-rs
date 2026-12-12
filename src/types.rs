@@ -378,12 +378,14 @@ pub(crate) fn to_json(value: &impl Serialize) -> Result<Value> {
 
 /// Parses a timestamp from a Wazuh response. Wazuh writes
 /// `9999-12-31T23:59:59+00:00` where no time applies, such as the manager's
-/// own keepalive; that sentinel and a missing value are `None`. Any other value
-/// that is not RFC 3339 (offsets may omit the colon) is a protocol error.
+/// own keepalive, and some fields (FIM `mtime`) are allowed to be an empty
+/// string. That sentinel, an empty string and a missing value are `None`. Any
+/// other value that is not RFC 3339 (offsets may omit the colon) is a protocol
+/// error.
 pub(crate) fn wazuh_time(value: Option<&str>) -> Result<Option<jiff::Timestamp>> {
     match value {
         None => Ok(None),
-        Some(text) if text.starts_with("9999-12-31") => Ok(None),
+        Some(text) if text.is_empty() || text.starts_with("9999-12-31") => Ok(None),
         Some(text) => text
             .parse()
             .map(Some)
@@ -462,6 +464,9 @@ mod tests {
             Some(1_796_843_673_123)
         );
         assert_eq!(wazuh_time(None).expect("missing"), None);
+
+        // The 4.14.11 spec declares FIM `mtime` as `date-time_or_empty`.
+        assert_eq!(wazuh_time(Some("")).expect("empty"), None);
     }
 
     #[test]

@@ -47,7 +47,7 @@ impl FileRecord {
         wazuh_time(self.date.as_deref())
     }
 
-    /// Parses `mtime`. An empty string is a parse error, not a missing value.
+    /// When the file was last modified. An empty `mtime` is `None`.
     pub fn modified_time(&self) -> Result<Option<jiff::Timestamp>> {
         wazuh_time(self.mtime.as_deref())
     }
