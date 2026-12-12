@@ -538,8 +538,11 @@ impl SocClient {
         }
     }
 
-    /// A bounded first page grouped by endpoint. Use indexer scroll methods to
-    /// exhaust large result sets. Missing agent identities remain unattributed.
+    /// One bounded page grouped by endpoint. Indicator and CVE hunts read the
+    /// first page. An inventory hunt applies the query's own search options,
+    /// including `from` and `search_after`, so it can continue an earlier hunt;
+    /// only the page size is replaced. Use indexer scroll methods to exhaust
+    /// large result sets. Missing agent identities remain unattributed.
     pub async fn hunt(&self, query: &HuntQuery, page_size: usize) -> Result<HuntReport> {
         let found = match query {
             HuntQuery::Indicator { indicator, time } => {
