@@ -1803,6 +1803,7 @@ dependencies = [
  "jiff",
  "rcgen",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror",

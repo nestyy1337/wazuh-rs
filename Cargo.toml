@@ -30,6 +30,8 @@ futures-util = "0.3.31"
 httpdate = "1"
 jiff = { version = "1.0", default-features = false, features = ["std", "serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "stream"] }
+# reqwest disables rustls defaults. Before 0.23.48 this feature puts hybrid key exchange first.
+rustls = { version = "0.23.31", default-features = false, features = ["prefer-post-quantum"] }
 serde = { version = "1.0.221", features = ["derive"] }
 serde_json = "1.0.37"
 thiserror = "2.0.3"

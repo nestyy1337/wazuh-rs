@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
 env:
+  MSRV: 1.88.0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_INCREMENTAL: 0
@@ -73,8 +74,23 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: rustup toolchain install 1.88.0 --profile minimal
-      - run: cargo +1.88.0 test --locked --all-targets --all-features
+      - run: rustup toolchain install "$MSRV" --profile minimal
+      - run: cargo +"$MSRV" test --locked --all-targets --all-features
+      - name: Build a fresh consumer without our lockfile or dev-dependencies
+        run: |
+          export RUSTUP_TOOLCHAIN="$MSRV"
+          cargo new --vcs none "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          cargo add --path "$GITHUB_WORKSPACE"
+          cat > src/main.rs <<'RS'
+          use wazuh_rs::{ManagerAuth, ManagerClient};
+
+          fn main() -> wazuh_rs::Result<()> {
+              ManagerClient::new("https://localhost:55000", ManagerAuth::bearer("test"))?;
+              Ok(())
+          }
+          RS
+          cargo run --locked
   supply-chain:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -95,18 +111,19 @@ jobs:
         resolution: [updated, direct-minimal]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
-      - name: Resolve dependencies
-        env:
-          RESOLUTION: ${{ matrix.resolution }}
+      - name: Test minimum direct dependencies on the MSRV
+        if: matrix.resolution == 'direct-minimal'
         run: |
-          if [[ "$RESOLUTION" == direct-minimal ]]; then
-            rustup toolchain install nightly --profile minimal
-            nix develop -c rustup run nightly cargo update -Z direct-minimal-versions
-          else
-            nix develop -c cargo update
-          fi
-      - run: nix develop -c cargo test --locked --all-targets --all-features
+          rustup toolchain install nightly "$MSRV" --profile minimal
+          cargo +nightly update -Z direct-minimal-versions
+          cargo +"$MSRV" test --locked --all-targets --all-features
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+        if: matrix.resolution == 'updated'
+      - name: Test updated dependencies
+        if: matrix.resolution == 'updated'
+        run: |
+          nix develop -c cargo update
+          nix develop -c cargo test --locked --all-targets --all-features
   client-platforms:
     name: Client (${{ matrix.os }})
     # macOS and Windows minutes cost more; pull requests rely on the Linux jobs.
