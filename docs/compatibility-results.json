@@ -2,19 +2,21 @@
   {
     "environment": {
       "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
-      "commit": "ef0517a60d020355dfb8f7d17556af6eb9fa377d",
+      "commit": "3c7c4456892818cd967b75f5c5a07f7453f20aae",
       "crate_version": "0.1.0",
-      "fixture_agent_image": "sha256:cbdc048210d792c52d47c4381a281f4125259ff1c87417ffd7d12859faab1d6a",
+      "fixture_agent_image": "sha256:c84c193209bd35282994900e4fbefdb599fa021c242bca28d79f411ba733ff06",
       "fixture_dependencies": {
         "ca_package": "https://snapshot.ubuntu.com/ubuntu/20260901T000000Z/pool/main/c/ca-certificates/ca-certificates_20260601~22.04.1_all.deb",
         "ca_sha256": "6e8cdcc8c86103acd4fc14649eac62ff2037108389074a7b167567af33c32245",
-        "ubuntu_snapshot": "20260901T000000Z"
+        "ubuntu_snapshot": "20260901T000000Z",
+        "vulnerability_feed_sha256": "7431622798ab2937aefd7209d2595658f34e53833e300049a5be8e14c16fb5cf"
       },
+      "fixture_memory_lock": true,
       "platform": "linux/amd64",
       "reported_agent_version": "Wazuh v4.10.5",
       "reported_indexer": {
         "cluster_name": "opensearch",
-        "cluster_uuid": "PAXr1QtISiys3rNdDaaUeA",
+        "cluster_uuid": "nU45c9AcQe-dC61G_k1AcA",
         "name": "wazuh.indexer",
         "tagline": "The OpenSearch Project: https://opensearch.org/",
         "version": {
@@ -36,201 +38,208 @@
         "indexer": "wazuh/wazuh-indexer:4.10.5@sha256:dc8961822b6b0f64b22c62cb5541532353325662043e83c531fc45134b6c5868",
         "indexer_config_root": "/usr/share/wazuh-indexer",
         "manager": "wazuh/wazuh-manager:4.10.5@sha256:cbcd285690c9105148bed5f888f615dda1a7c3f5bb1752d97e8f70de51c9a702",
-        "policy": "observe",
+        "native_workflows": false,
+        "policy": "required",
         "version": "4.10.5"
       },
-      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/36246599784",
-      "suite_revision": 1
+      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/48987830536",
+      "source_dirty": false,
+      "suite_revision": 3
     },
-    "started_at": "2026-09-26T13:57:12.336839674Z",
+    "started_at": "2026-12-12T14:57:48.176630848Z",
     "completed": true,
     "cases": [
       {
         "name": "agents.read_and_pagination",
         "status": "passed",
-        "seconds": 0.025254462,
+        "seconds": 0.070688729,
         "detail": null
       },
       {
         "name": "health.agent_collection",
         "status": "passed",
-        "seconds": 22.154880278,
+        "seconds": 22.266822546,
         "detail": null
       },
       {
         "name": "health.manager",
         "status": "passed",
-        "seconds": 0.025085046,
+        "seconds": 0.046095725,
         "detail": null
       },
       {
         "name": "health.cluster_status",
         "status": "passed",
-        "seconds": 0.013247698,
+        "seconds": 0.023764664,
         "detail": null
       },
       {
         "name": "agents.active_configuration",
         "status": "passed",
-        "seconds": 0.007920795,
+        "seconds": 0.019352102,
         "detail": null
       },
       {
         "name": "inventory.os_hardware",
         "status": "passed",
-        "seconds": 0.015647681,
+        "seconds": 0.031683346,
         "detail": null
       },
       {
         "name": "inventory.packages",
         "status": "passed",
-        "seconds": 0.008861228,
+        "seconds": 0.015698376,
         "detail": null
       },
       {
         "name": "inventory.processes",
         "status": "passed",
-        "seconds": 0.008993895,
+        "seconds": 0.014873597,
         "detail": null
       },
       {
         "name": "inventory.network",
         "status": "passed",
-        "seconds": 0.022162319,
+        "seconds": 0.039858047,
         "detail": null
       },
       {
         "name": "inventory.users",
         "status": "unavailable",
-        "seconds": 0.001957378,
-        "detail": "HTTP 404: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
+        "seconds": 0.003391146,
+        "detail": "HTTP 404 Not Found: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
       },
       {
         "name": "inventory.services",
         "status": "unavailable",
-        "seconds": 0.002539969,
-        "detail": "HTTP 404: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
+        "seconds": 0.003586961,
+        "detail": "HTTP 404 Not Found: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
       },
       {
         "name": "sca.known_pass_and_failure",
         "status": "passed",
-        "seconds": 0.04402118,
+        "seconds": 0.069389596,
         "detail": null
       },
       {
         "name": "fim.scan_and_changed_hash",
         "status": "passed",
-        "seconds": 2.050672643,
+        "seconds": 2.09250069,
         "detail": null
       },
       {
         "name": "detection.rules_decoders_logtest",
         "status": "passed",
-        "seconds": 0.825407928,
+        "seconds": 1.398529895,
         "detail": null
       },
       {
         "name": "response.dispatch_and_execution",
         "status": "passed",
-        "seconds": 2.013255376,
+        "seconds": 0.019585968,
         "detail": null
       },
       {
         "name": "indexer.seeded_alert_queries_and_scroll",
         "status": "passed",
-        "seconds": 0.17248012,
+        "seconds": 0.269886913,
         "detail": null
       },
       {
         "name": "indexer.seeded_vulnerability_queries",
         "status": "passed",
-        "seconds": 0.168889312,
+        "seconds": 0.139383053,
         "detail": null
       },
       {
         "name": "indexer.inventory_packages",
         "status": "passed",
-        "seconds": 0.139074218,
+        "seconds": 0.228828587,
         "detail": null
       },
       {
         "name": "indexer.inventory_processes",
         "status": "passed",
-        "seconds": 0.188501836,
+        "seconds": 0.239713705,
         "detail": null
       },
       {
         "name": "indexer.inventory_services",
         "status": "passed",
-        "seconds": 0.164393917,
+        "seconds": 0.454495575,
         "detail": null
       },
       {
         "name": "indexer.inventory_users",
         "status": "passed",
-        "seconds": 0.132384706,
+        "seconds": 0.223533682,
         "detail": null
       },
       {
         "name": "indexer.inventory_browser_extensions",
         "status": "passed",
-        "seconds": 0.15447725,
+        "seconds": 0.223733803,
         "detail": null
       },
       {
         "name": "indexer.aggregations_and_timeline",
         "status": "passed",
-        "seconds": 0.034676847,
+        "seconds": 0.050829674,
         "detail": null
       },
       {
         "name": "soc.triage_and_hunt",
         "status": "passed",
-        "seconds": 0.117298623,
+        "seconds": 0.226796647,
         "detail": null
       },
       {
         "name": "ingestion.fim_alert",
         "status": "passed",
-        "seconds": 0.045306354,
+        "seconds": 4.079643663,
         "detail": null
       },
       {
         "name": "groups.lifecycle_and_configuration",
         "status": "passed",
-        "seconds": 0.062454511,
+        "seconds": 0.104224188,
         "detail": null
       },
       {
         "name": "agents.restart_dispatch",
         "status": "passed",
-        "seconds": 0.007981657,
+        "seconds": 0.013424254,
         "detail": null
       },
       {
         "name": "agents.registration_and_removal",
         "status": "passed",
-        "seconds": 0.034269767,
+        "seconds": 0.073576252,
         "detail": null
       }
-    ]
+    ],
+    "cleanup": {
+      "completed": true
+    }
   },
   {
     "environment": {
       "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
-      "commit": "ef0517a60d020355dfb8f7d17556af6eb9fa377d",
+      "commit": "3c7c4456892818cd967b75f5c5a07f7453f20aae",
       "crate_version": "0.1.0",
-      "fixture_agent_image": "sha256:b2d5302b45889479d07ae44b0b9d94b31ad16b78414b902376ea1215ed19dc04",
+      "fixture_agent_image": "sha256:a9fa8afec3eb33e2e7303f4a89454bb6396f5189db461f58a6db830b66c1fc72",
       "fixture_dependencies": {
         "ca_package": "https://snapshot.ubuntu.com/ubuntu/20260901T000000Z/pool/main/c/ca-certificates/ca-certificates_20260601~22.04.1_all.deb",
         "ca_sha256": "6e8cdcc8c86103acd4fc14649eac62ff2037108389074a7b167567af33c32245",
-        "ubuntu_snapshot": "20260901T000000Z"
+        "ubuntu_snapshot": "20260901T000000Z",
+        "vulnerability_feed_sha256": "7431622798ab2937aefd7209d2595658f34e53833e300049a5be8e14c16fb5cf"
       },
+      "fixture_memory_lock": true,
       "platform": "linux/amd64",
       "reported_agent_version": "Wazuh v4.11.2",
       "reported_indexer": {
         "cluster_name": "opensearch",
-        "cluster_uuid": "qnBFbgZIQPO3w4p8DcxTMw",
+        "cluster_uuid": "E9f6XVOUR9iyi5UiD-gGDA",
         "name": "wazuh.indexer",
         "tagline": "The OpenSearch Project: https://opensearch.org/",
         "version": {
@@ -252,201 +261,208 @@
         "indexer": "wazuh/wazuh-indexer:4.11.2@sha256:f2ab22b5330eec80e8cdfc6402384d58d507619b692d834eda9b7ddc9abdc99a",
         "indexer_config_root": "/usr/share/wazuh-indexer",
         "manager": "wazuh/wazuh-manager:4.11.2@sha256:d4becaac12c791703a8dd99463aa1b484222d01f4f9dc58dfdac1040c0f69845",
-        "policy": "observe",
+        "native_workflows": false,
+        "policy": "required",
         "version": "4.11.2"
       },
-      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/36246599784",
-      "suite_revision": 1
+      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/48987830536",
+      "source_dirty": false,
+      "suite_revision": 3
     },
-    "started_at": "2026-09-26T13:57:21.606182858Z",
+    "started_at": "2026-12-12T14:56:40.772047088Z",
     "completed": true,
     "cases": [
       {
         "name": "agents.read_and_pagination",
         "status": "passed",
-        "seconds": 0.037276988,
+        "seconds": 0.029107346,
         "detail": null
       },
       {
         "name": "health.agent_collection",
         "status": "passed",
-        "seconds": 20.228011055,
+        "seconds": 22.18094452,
         "detail": null
       },
       {
         "name": "health.manager",
         "status": "passed",
-        "seconds": 0.036045333,
+        "seconds": 0.029473841,
         "detail": null
       },
       {
         "name": "health.cluster_status",
         "status": "passed",
-        "seconds": 0.017871975,
+        "seconds": 0.024645106,
         "detail": null
       },
       {
         "name": "agents.active_configuration",
         "status": "passed",
-        "seconds": 0.01137247,
+        "seconds": 0.009461207,
         "detail": null
       },
       {
         "name": "inventory.os_hardware",
         "status": "passed",
-        "seconds": 0.021485799,
+        "seconds": 0.017719707,
         "detail": null
       },
       {
         "name": "inventory.packages",
         "status": "passed",
-        "seconds": 0.011877437,
+        "seconds": 0.010096461,
         "detail": null
       },
       {
         "name": "inventory.processes",
         "status": "passed",
-        "seconds": 0.011488843,
+        "seconds": 0.009866693,
         "detail": null
       },
       {
         "name": "inventory.network",
         "status": "passed",
-        "seconds": 0.030608395,
+        "seconds": 0.025955763,
         "detail": null
       },
       {
         "name": "inventory.users",
         "status": "unavailable",
-        "seconds": 0.00291188,
-        "detail": "HTTP 404: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
+        "seconds": 0.002656115,
+        "detail": "HTTP 404 Not Found: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
       },
       {
         "name": "inventory.services",
         "status": "unavailable",
-        "seconds": 0.003185798,
-        "detail": "HTTP 404: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
+        "seconds": 0.00280529,
+        "detail": "HTTP 404 Not Found: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
       },
       {
         "name": "sca.known_pass_and_failure",
         "status": "passed",
-        "seconds": 0.052141249,
+        "seconds": 0.043197027,
         "detail": null
       },
       {
         "name": "fim.scan_and_changed_hash",
         "status": "passed",
-        "seconds": 2.06945558,
+        "seconds": 2.059376038,
         "detail": null
       },
       {
         "name": "detection.rules_decoders_logtest",
         "status": "passed",
-        "seconds": 1.225751187,
+        "seconds": 0.98897325,
         "detail": null
       },
       {
         "name": "response.dispatch_and_execution",
-        "status": "failed",
-        "seconds": 80.063950559,
-        "detail": "expected fixture state was not observed within 80 seconds"
+        "status": "passed",
+        "seconds": 2.014970902,
+        "detail": null
       },
       {
         "name": "indexer.seeded_alert_queries_and_scroll",
         "status": "passed",
-        "seconds": 0.335779979,
+        "seconds": 0.247288182,
         "detail": null
       },
       {
         "name": "indexer.seeded_vulnerability_queries",
         "status": "passed",
-        "seconds": 0.346389794,
+        "seconds": 0.180021503,
         "detail": null
       },
       {
         "name": "indexer.inventory_packages",
         "status": "passed",
-        "seconds": 0.385655173,
+        "seconds": 0.227579619,
         "detail": null
       },
       {
         "name": "indexer.inventory_processes",
         "status": "passed",
-        "seconds": 0.534697507,
+        "seconds": 0.187366001,
         "detail": null
       },
       {
         "name": "indexer.inventory_services",
         "status": "passed",
-        "seconds": 0.283109586,
+        "seconds": 0.258048409,
         "detail": null
       },
       {
         "name": "indexer.inventory_users",
         "status": "passed",
-        "seconds": 0.274852201,
+        "seconds": 0.169939222,
         "detail": null
       },
       {
         "name": "indexer.inventory_browser_extensions",
         "status": "passed",
-        "seconds": 0.295536867,
+        "seconds": 0.172413436,
         "detail": null
       },
       {
         "name": "indexer.aggregations_and_timeline",
         "status": "passed",
-        "seconds": 0.047933699,
+        "seconds": 0.042937756,
         "detail": null
       },
       {
         "name": "soc.triage_and_hunt",
         "status": "passed",
-        "seconds": 0.175223856,
+        "seconds": 0.145221999,
         "detail": null
       },
       {
         "name": "ingestion.fim_alert",
         "status": "passed",
-        "seconds": 0.059191393,
+        "seconds": 0.042905639,
         "detail": null
       },
       {
         "name": "groups.lifecycle_and_configuration",
         "status": "passed",
-        "seconds": 0.090601499,
+        "seconds": 0.074017318,
         "detail": null
       },
       {
         "name": "agents.restart_dispatch",
         "status": "passed",
-        "seconds": 0.009699998,
+        "seconds": 0.008868052,
         "detail": null
       },
       {
         "name": "agents.registration_and_removal",
         "status": "passed",
-        "seconds": 0.032553642,
+        "seconds": 0.042200969,
         "detail": null
       }
-    ]
+    ],
+    "cleanup": {
+      "completed": true
+    }
   },
   {
     "environment": {
       "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
-      "commit": "ef0517a60d020355dfb8f7d17556af6eb9fa377d",
+      "commit": "3c7c4456892818cd967b75f5c5a07f7453f20aae",
       "crate_version": "0.1.0",
-      "fixture_agent_image": "sha256:bf0453fddeaa5367047bfbf1e226e264ddf189c73024405e5f1497ade338dfcf",
+      "fixture_agent_image": "sha256:efb4abaa0db74e94c621f6d494b99285eba256c2f88feec0f716711713ef1492",
       "fixture_dependencies": {
         "ca_package": "https://snapshot.ubuntu.com/ubuntu/20260901T000000Z/pool/main/c/ca-certificates/ca-certificates_20260601~22.04.1_all.deb",
         "ca_sha256": "6e8cdcc8c86103acd4fc14649eac62ff2037108389074a7b167567af33c32245",
-        "ubuntu_snapshot": "20260901T000000Z"
+        "ubuntu_snapshot": "20260901T000000Z",
+        "vulnerability_feed_sha256": "7431622798ab2937aefd7209d2595658f34e53833e300049a5be8e14c16fb5cf"
       },
+      "fixture_memory_lock": true,
       "platform": "linux/amd64",
       "reported_agent_version": "Wazuh v4.12.0",
       "reported_indexer": {
         "cluster_name": "opensearch",
-        "cluster_uuid": "W-spgsgMTHG_06Haan-HXw",
+        "cluster_uuid": "oK-ZuqQ2TTSOejkSvDNpYg",
         "name": "wazuh.indexer",
         "tagline": "The OpenSearch Project: https://opensearch.org/",
         "version": {
@@ -468,201 +484,208 @@
         "indexer": "wazuh/wazuh-indexer:4.12.0@sha256:3691b3b27658695aad0c6879b412a001caf233ebbc1a5ba15647053aa03a2299",
         "indexer_config_root": "/usr/share/wazuh-indexer",
         "manager": "wazuh/wazuh-manager:4.12.0@sha256:dea2fa1e6d5062147b6a85b241f5f501c5f1ba4b817d12bda06f7870a89ad561",
-        "policy": "observe",
+        "native_workflows": false,
+        "policy": "required",
         "version": "4.12.0"
       },
-      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/36246599784",
-      "suite_revision": 1
+      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/48987830536",
+      "source_dirty": false,
+      "suite_revision": 3
     },
-    "started_at": "2026-09-26T13:57:17.178645154Z",
+    "started_at": "2026-12-12T14:57:04.76284272Z",
     "completed": true,
     "cases": [
       {
         "name": "agents.read_and_pagination",
         "status": "passed",
-        "seconds": 0.073847297,
+        "seconds": 0.035149461,
         "detail": null
       },
       {
         "name": "health.agent_collection",
         "status": "passed",
-        "seconds": 22.28594598,
+        "seconds": 22.206824566,
         "detail": null
       },
       {
         "name": "health.manager",
         "status": "passed",
-        "seconds": 0.055808221,
+        "seconds": 0.032499594,
         "detail": null
       },
       {
         "name": "health.cluster_status",
         "status": "passed",
-        "seconds": 0.030406727,
+        "seconds": 0.016964521,
         "detail": null
       },
       {
         "name": "agents.active_configuration",
         "status": "passed",
-        "seconds": 0.01823034,
+        "seconds": 0.011880344,
         "detail": null
       },
       {
         "name": "inventory.os_hardware",
         "status": "passed",
-        "seconds": 0.034697515,
+        "seconds": 0.020059981,
         "detail": null
       },
       {
         "name": "inventory.packages",
         "status": "passed",
-        "seconds": 0.020185217,
+        "seconds": 0.011528123,
         "detail": null
       },
       {
         "name": "inventory.processes",
         "status": "passed",
-        "seconds": 0.01951231,
+        "seconds": 0.011101077,
         "detail": null
       },
       {
         "name": "inventory.network",
         "status": "passed",
-        "seconds": 0.050692233,
+        "seconds": 0.028148259,
         "detail": null
       },
       {
         "name": "inventory.users",
         "status": "unavailable",
-        "seconds": 0.004379202,
-        "detail": "HTTP 404: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
+        "seconds": 0.002871422,
+        "detail": "HTTP 404 Not Found: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
       },
       {
         "name": "inventory.services",
         "status": "unavailable",
-        "seconds": 0.004338677,
-        "detail": "HTTP 404: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
+        "seconds": 0.00297954,
+        "detail": "HTTP 404 Not Found: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
       },
       {
         "name": "sca.known_pass_and_failure",
         "status": "passed",
-        "seconds": 0.087792824,
+        "seconds": 0.050803289,
         "detail": null
       },
       {
         "name": "fim.scan_and_changed_hash",
         "status": "passed",
-        "seconds": 2.107762097,
+        "seconds": 2.070552068,
         "detail": null
       },
       {
         "name": "detection.rules_decoders_logtest",
         "status": "passed",
-        "seconds": 1.878919465,
+        "seconds": 1.052595431,
         "detail": null
       },
       {
         "name": "response.dispatch_and_execution",
         "status": "passed",
-        "seconds": 0.020761776,
+        "seconds": 0.015927985,
         "detail": null
       },
       {
         "name": "indexer.seeded_alert_queries_and_scroll",
         "status": "passed",
-        "seconds": 0.294069854,
+        "seconds": 0.29772918,
         "detail": null
       },
       {
         "name": "indexer.seeded_vulnerability_queries",
         "status": "passed",
-        "seconds": 0.162536456,
+        "seconds": 0.131853887,
         "detail": null
       },
       {
         "name": "indexer.inventory_packages",
         "status": "passed",
-        "seconds": 0.278859076,
+        "seconds": 0.198346974,
         "detail": null
       },
       {
         "name": "indexer.inventory_processes",
         "status": "passed",
-        "seconds": 0.237046348,
+        "seconds": 0.187902032,
         "detail": null
       },
       {
         "name": "indexer.inventory_services",
         "status": "passed",
-        "seconds": 0.277416203,
+        "seconds": 0.229601267,
         "detail": null
       },
       {
         "name": "indexer.inventory_users",
         "status": "passed",
-        "seconds": 0.23383776,
+        "seconds": 0.24496398,
         "detail": null
       },
       {
         "name": "indexer.inventory_browser_extensions",
         "status": "passed",
-        "seconds": 0.248914959,
+        "seconds": 0.207262869,
         "detail": null
       },
       {
         "name": "indexer.aggregations_and_timeline",
         "status": "passed",
-        "seconds": 0.048118093,
+        "seconds": 0.04439441,
         "detail": null
       },
       {
         "name": "soc.triage_and_hunt",
         "status": "passed",
-        "seconds": 0.257191116,
+        "seconds": 0.168250335,
         "detail": null
       },
       {
         "name": "ingestion.fim_alert",
         "status": "passed",
-        "seconds": 2.10785922,
+        "seconds": 2.06534561,
         "detail": null
       },
       {
         "name": "groups.lifecycle_and_configuration",
         "status": "passed",
-        "seconds": 0.124541984,
+        "seconds": 0.084636297,
         "detail": null
       },
       {
         "name": "agents.restart_dispatch",
         "status": "passed",
-        "seconds": 0.015200058,
+        "seconds": 0.010285662,
         "detail": null
       },
       {
         "name": "agents.registration_and_removal",
         "status": "passed",
-        "seconds": 0.074379402,
+        "seconds": 0.042896965,
         "detail": null
       }
-    ]
+    ],
+    "cleanup": {
+      "completed": true
+    }
   },
   {
     "environment": {
       "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
-      "commit": "ef0517a60d020355dfb8f7d17556af6eb9fa377d",
+      "commit": "3c7c4456892818cd967b75f5c5a07f7453f20aae",
       "crate_version": "0.1.0",
-      "fixture_agent_image": "sha256:50bca6ed35e2023e2168e8aabba6088dd7f4a264f5bbc84d7d4a1d58eef864c3",
+      "fixture_agent_image": "sha256:b381434a0801a3e99cd0acba412a89a6ea5a3c1c4e101ae218400ac753847f93",
       "fixture_dependencies": {
         "ca_package": "https://snapshot.ubuntu.com/ubuntu/20260901T000000Z/pool/main/c/ca-certificates/ca-certificates_20260601~22.04.1_all.deb",
         "ca_sha256": "6e8cdcc8c86103acd4fc14649eac62ff2037108389074a7b167567af33c32245",
-        "ubuntu_snapshot": "20260901T000000Z"
+        "ubuntu_snapshot": "20260901T000000Z",
+        "vulnerability_feed_sha256": "7431622798ab2937aefd7209d2595658f34e53833e300049a5be8e14c16fb5cf"
       },
+      "fixture_memory_lock": true,
       "platform": "linux/amd64",
       "reported_agent_version": "Wazuh v4.13.1",
       "reported_indexer": {
         "cluster_name": "opensearch",
-        "cluster_uuid": "OhMm0TKlQX6JDyZBVf5uLA",
+        "cluster_uuid": "XtEslNQsT8u2qctYDmmSqQ",
         "name": "wazuh.indexer",
         "tagline": "The OpenSearch Project: https://opensearch.org/",
         "version": {
@@ -684,206 +707,214 @@
         "indexer": "wazuh/wazuh-indexer:4.13.1@sha256:31bd225efed96c85f80953671b7e9514110e8d4376bb4e46dcb9ec6eb12a30b4",
         "indexer_config_root": "/usr/share/wazuh-indexer",
         "manager": "wazuh/wazuh-manager:4.13.1@sha256:c14555ff9422b55a36c5e13ecedd84146ba1f583ef1bd78f8528acad9541d169",
-        "policy": "observe",
+        "native_workflows": false,
+        "policy": "required",
         "version": "4.13.1"
       },
-      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/36246599784",
-      "suite_revision": 1
+      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/48987830536",
+      "source_dirty": false,
+      "suite_revision": 3
     },
-    "started_at": "2026-09-26T13:57:15.553980362Z",
+    "started_at": "2026-12-12T14:56:44.007195728Z",
     "completed": true,
     "cases": [
       {
         "name": "agents.read_and_pagination",
         "status": "passed",
-        "seconds": 0.050545226,
+        "seconds": 0.070518178,
         "detail": null
       },
       {
         "name": "health.agent_collection",
         "status": "passed",
-        "seconds": 22.230826387,
+        "seconds": 22.25781496,
         "detail": null
       },
       {
         "name": "health.manager",
         "status": "passed",
-        "seconds": 0.04520556,
+        "seconds": 0.050886758,
         "detail": null
       },
       {
         "name": "health.cluster_status",
         "status": "passed",
-        "seconds": 0.023588569,
+        "seconds": 0.025344498,
         "detail": null
       },
       {
         "name": "agents.active_configuration",
         "status": "passed",
-        "seconds": 0.013908375,
+        "seconds": 0.015492208,
         "detail": null
       },
       {
         "name": "inventory.os_hardware",
         "status": "passed",
-        "seconds": 0.031136243,
+        "seconds": 0.030623818,
         "detail": null
       },
       {
         "name": "inventory.packages",
         "status": "passed",
-        "seconds": 0.015750283,
+        "seconds": 0.016468223,
         "detail": null
       },
       {
         "name": "inventory.processes",
         "status": "passed",
-        "seconds": 0.015382941,
+        "seconds": 0.016135074,
         "detail": null
       },
       {
         "name": "inventory.network",
         "status": "passed",
-        "seconds": 0.039673218,
+        "seconds": 0.043650578,
         "detail": null
       },
       {
         "name": "inventory.users",
         "status": "unavailable",
-        "seconds": 0.00345995,
-        "detail": "HTTP 404: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
+        "seconds": 0.003777365,
+        "detail": "HTTP 404 Not Found: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
       },
       {
         "name": "inventory.services",
         "status": "unavailable",
-        "seconds": 0.004694915,
-        "detail": "HTTP 404: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
+        "seconds": 0.003845039,
+        "detail": "HTTP 404 Not Found: {\"detail\":\"404: Not Found\",\"title\":\"Not Found\"}"
       },
       {
         "name": "sca.known_pass_and_failure",
         "status": "passed",
-        "seconds": 0.092595704,
+        "seconds": 0.073366936,
         "detail": null
       },
       {
         "name": "fim.scan_and_changed_hash",
         "status": "passed",
-        "seconds": 2.086471608,
+        "seconds": 2.098608682,
         "detail": null
       },
       {
         "name": "detection.rules_decoders_logtest",
         "status": "passed",
-        "seconds": 1.357629804,
+        "seconds": 1.675065187,
         "detail": null
       },
       {
         "name": "response.dispatch_and_execution",
         "status": "passed",
-        "seconds": 2.020461701,
+        "seconds": 0.021348735,
         "detail": null
       },
       {
         "name": "indexer.seeded_alert_queries_and_scroll",
         "status": "passed",
-        "seconds": 0.383410694,
+        "seconds": 0.395030114,
         "detail": null
       },
       {
         "name": "indexer.seeded_vulnerability_queries",
         "status": "passed",
-        "seconds": 0.156801535,
+        "seconds": 0.167430494,
         "detail": null
       },
       {
         "name": "indexer.inventory_packages",
         "status": "passed",
-        "seconds": 0.258703223,
+        "seconds": 0.367673832,
         "detail": null
       },
       {
         "name": "indexer.inventory_processes",
         "status": "passed",
-        "seconds": 0.199974713,
+        "seconds": 0.275433226,
         "detail": null
       },
       {
         "name": "indexer.inventory_services",
         "status": "passed",
-        "seconds": 0.20306334,
+        "seconds": 0.263464576,
         "detail": null
       },
       {
         "name": "indexer.inventory_users",
         "status": "passed",
-        "seconds": 0.248835002,
+        "seconds": 0.311702513,
         "detail": null
       },
       {
         "name": "indexer.inventory_browser_extensions",
         "status": "passed",
-        "seconds": 0.215728495,
+        "seconds": 0.288239023,
         "detail": null
       },
       {
         "name": "indexer.aggregations_and_timeline",
         "status": "passed",
-        "seconds": 0.04863509,
+        "seconds": 0.062723986,
         "detail": null
       },
       {
         "name": "soc.triage_and_hunt",
         "status": "passed",
-        "seconds": 0.218283146,
+        "seconds": 0.234777009,
         "detail": null
       },
       {
         "name": "ingestion.fim_alert",
         "status": "passed",
-        "seconds": 4.0953711,
+        "seconds": 0.055546248,
         "detail": null
       },
       {
         "name": "groups.lifecycle_and_configuration",
         "status": "passed",
-        "seconds": 0.11264757,
+        "seconds": 0.160677605,
         "detail": null
       },
       {
         "name": "agents.restart_dispatch",
         "status": "passed",
-        "seconds": 0.024508923,
+        "seconds": 0.017051851,
         "detail": null
       },
       {
         "name": "agents.registration_and_removal",
         "status": "passed",
-        "seconds": 0.077148596,
+        "seconds": 0.074253938,
         "detail": null
       }
-    ]
+    ],
+    "cleanup": {
+      "completed": true
+    }
   },
   {
     "environment": {
       "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
-      "commit": "ef0517a60d020355dfb8f7d17556af6eb9fa377d",
+      "commit": "3c7c4456892818cd967b75f5c5a07f7453f20aae",
       "crate_version": "0.1.0",
-      "fixture_agent_image": "sha256:d01bcf2c4c6e46de93408f2bac38a60f3b8ec5e0b66fd131c46cd51834d667f9",
+      "fixture_agent_image": "sha256:5947461eb7f10f86be0afe3a7d9a1dfec3e570033d66ed7ac4b68c3976cdc179",
       "fixture_dependencies": {
         "ca_package": "https://snapshot.ubuntu.com/ubuntu/20260901T000000Z/pool/main/c/ca-certificates/ca-certificates_20260601~22.04.1_all.deb",
         "ca_sha256": "6e8cdcc8c86103acd4fc14649eac62ff2037108389074a7b167567af33c32245",
-        "ubuntu_snapshot": "20260901T000000Z"
+        "ubuntu_snapshot": "20260901T000000Z",
+        "vulnerability_feed_sha256": "7431622798ab2937aefd7209d2595658f34e53833e300049a5be8e14c16fb5cf"
       },
+      "fixture_memory_lock": true,
+      "fixture_upgrade_agent_image": "sha256:d1dab5009d24df7a6eb87d78e9a968254fe14cd68944eb1d5507261c3cdaada4",
       "platform": "linux/amd64",
-      "reported_agent_version": "Wazuh v4.14.8",
+      "reported_agent_version": "Wazuh v4.14.11",
       "reported_indexer": {
         "cluster_name": "wazuh-cluster",
-        "cluster_uuid": "0RTUhTYqQruYx7qVSfoLBA",
+        "cluster_uuid": "7ezGqy5XTem8c-RSRVtlQg",
         "name": "wazuh.indexer",
         "tagline": "The OpenSearch Project: https://opensearch.org/",
         "version": {
-          "build_date": "2026-09-18T14:16:48.880266665Z",
-          "build_hash": "9f4796b8738969ac50ea8b6d23cdea5ce1a8565a",
+          "build_date": "2026-11-18T10:41:21.908412277Z",
+          "build_hash": "68871649ac1b187194041812e8b7cddf507a6454",
           "build_snapshot": false,
           "build_type": "rpm",
           "lucene_version": "9.12.3",
@@ -892,191 +923,295 @@
           "number": "7.10.2"
         }
       },
-      "reported_manager_version": "4.14.8",
+      "reported_manager_version": "4.14.11",
       "row": {
-        "agent_sha256": "6ed202e211fd8c544d1906c9b94dcd4b503d1829eef7d0a82ce4bcf4a1688967",
-        "docker_source": "5f5951b795578cb0844f4601b66df890860c20f3",
+        "agent_sha256": "af1dd6e83350ecdb3e9c26a6467e3cc701766bf5519f63b3f213148dd5e8e89d",
+        "docker_source": "5eb6bcd01bd1b231f391d20634a3e34b443090e2",
         "extended_inventory": true,
-        "indexer": "wazuh/wazuh-indexer:4.14.8@sha256:929179d223dc44e40c2e5c8bdbd1df19c6f68ab8f4ac255dfce98d92ee831a17",
+        "indexer": "wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea",
         "indexer_config_root": "/usr/share/wazuh-indexer/config",
-        "manager": "wazuh/wazuh-manager:4.14.8@sha256:6b53d4cc5c013b08157471d11f7a7c2c45f9e8238f3958e3b2f04ec1773ecbd4",
+        "manager": "wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2",
+        "native_workflows": true,
         "policy": "required",
-        "version": "4.14.8"
+        "upgrade": {
+          "agent_sha256": "7a56b53dc154be7e17f6ec800142454c7c5c0606e69a3d6096fa560cd8e45ba3",
+          "from": "4.13.1",
+          "wpk": "https://packages.wazuh.com/4.x/wpk/linux/deb/amd64/wazuh_agent_v4.14.11_linux_amd64.deb.wpk",
+          "wpk_filename": "wazuh_agent_v4.14.11_linux_amd64.deb.wpk",
+          "wpk_sha512": "85e6e285daecb54f63a5450c0711502b89e62c5f20a1fa2e1893f505f90c9cb16e9a7373397db29d010c437d6787f194d37e9d887cc94fdd45470330370a3f99"
+        },
+        "upgrade_cases": [
+          "upgrades.version_change_and_reconnect"
+        ],
+        "version": "4.14.11"
       },
-      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/36246599784",
-      "suite_revision": 1
+      "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/48987830536",
+      "source_dirty": false,
+      "suite_revision": 3
     },
-    "started_at": "2026-09-26T13:57:41.158595155Z",
+    "started_at": "2026-12-12T14:56:59.140039928Z",
     "completed": true,
     "cases": [
       {
         "name": "agents.read_and_pagination",
         "status": "passed",
-        "seconds": 0.065332588,
+        "seconds": 0.08107853,
         "detail": null
       },
       {
         "name": "health.agent_collection",
         "status": "passed",
-        "seconds": 12.165159142,
+        "seconds": 14.160930375,
         "detail": null
       },
       {
         "name": "health.manager",
         "status": "passed",
-        "seconds": 0.070681269,
+        "seconds": 0.033674744,
         "detail": null
       },
       {
         "name": "health.cluster_status",
         "status": "passed",
-        "seconds": 0.037457489,
+        "seconds": 0.031132692,
         "detail": null
       },
       {
         "name": "agents.active_configuration",
         "status": "passed",
-        "seconds": 0.014515526,
+        "seconds": 0.012482268,
         "detail": null
       },
       {
         "name": "inventory.os_hardware",
         "status": "passed",
-        "seconds": 0.027614874,
+        "seconds": 0.06270742,
         "detail": null
       },
       {
         "name": "inventory.packages",
         "status": "passed",
-        "seconds": 0.015817823,
+        "seconds": 0.014137907,
         "detail": null
       },
       {
         "name": "inventory.processes",
         "status": "passed",
-        "seconds": 0.015182431,
+        "seconds": 0.014323116,
         "detail": null
       },
       {
         "name": "inventory.network",
         "status": "passed",
-        "seconds": 0.041206732,
+        "seconds": 0.03110757,
         "detail": null
       },
       {
         "name": "inventory.users",
         "status": "passed",
-        "seconds": 0.018331961,
+        "seconds": 0.023428115,
         "detail": null
       },
       {
         "name": "inventory.services",
         "status": "passed",
-        "seconds": 0.013592007,
+        "seconds": 0.013610813,
         "detail": null
       },
       {
         "name": "sca.known_pass_and_failure",
         "status": "passed",
-        "seconds": 0.070671822,
+        "seconds": 0.063946803,
         "detail": null
       },
       {
         "name": "fim.scan_and_changed_hash",
         "status": "passed",
-        "seconds": 2.084361374,
+        "seconds": 2.096492299,
         "detail": null
       },
       {
         "name": "detection.rules_decoders_logtest",
         "status": "passed",
-        "seconds": 1.781490683,
+        "seconds": 1.219489894,
         "detail": null
       },
       {
         "name": "response.dispatch_and_execution",
         "status": "passed",
-        "seconds": 0.021190557,
+        "seconds": 2.01890804,
         "detail": null
       },
       {
         "name": "indexer.seeded_alert_queries_and_scroll",
         "status": "passed",
-        "seconds": 0.400857917,
+        "seconds": 2.893243869,
         "detail": null
       },
       {
         "name": "indexer.seeded_vulnerability_queries",
         "status": "passed",
-        "seconds": 0.16040857,
+        "seconds": 8.987680421,
         "detail": null
       },
       {
         "name": "indexer.inventory_packages",
         "status": "passed",
-        "seconds": 0.268961391,
+        "seconds": 12.371373438,
         "detail": null
       },
       {
         "name": "indexer.inventory_processes",
         "status": "passed",
-        "seconds": 0.222401572,
+        "seconds": 5.822451174,
         "detail": null
       },
       {
         "name": "indexer.inventory_services",
         "status": "passed",
-        "seconds": 0.199593102,
+        "seconds": 2.152784005,
         "detail": null
       },
       {
         "name": "indexer.inventory_users",
         "status": "passed",
-        "seconds": 0.247774861,
+        "seconds": 2.342647789,
         "detail": null
       },
       {
         "name": "indexer.inventory_browser_extensions",
         "status": "passed",
-        "seconds": 0.197673661,
+        "seconds": 2.10435706,
         "detail": null
       },
       {
         "name": "indexer.aggregations_and_timeline",
         "status": "passed",
-        "seconds": 0.038404864,
+        "seconds": 0.082206252,
         "detail": null
       },
       {
         "name": "soc.triage_and_hunt",
         "status": "passed",
-        "seconds": 0.201741683,
+        "seconds": 0.177567278,
         "detail": null
       },
       {
         "name": "ingestion.fim_alert",
         "status": "passed",
-        "seconds": 0.102711571,
+        "seconds": 0.068105634,
         "detail": null
       },
       {
         "name": "groups.lifecycle_and_configuration",
         "status": "passed",
-        "seconds": 0.160793241,
+        "seconds": 0.110718683,
         "detail": null
       },
       {
         "name": "agents.restart_dispatch",
         "status": "passed",
-        "seconds": 0.020568032,
+        "seconds": 0.010032624,
         "detail": null
       },
       {
         "name": "agents.registration_and_removal",
         "status": "passed",
-        "seconds": 0.075300193,
+        "seconds": 0.03436142,
         "detail": null
       }
-    ]
+    ],
+    "native_management": {
+      "cases": [
+        {
+          "detail": null,
+          "name": "groups.add_replace_and_checksum_synchronization",
+          "passed": true
+        },
+        {
+          "detail": null,
+          "name": "security.restricted_identity_and_lifecycle",
+          "passed": true
+        },
+        {
+          "detail": null,
+          "name": "security.indexer_restricted_identity_and_lifecycle",
+          "passed": true
+        },
+        {
+          "detail": null,
+          "name": "ingestion.native_indexed_inventory",
+          "passed": true
+        },
+        {
+          "detail": null,
+          "name": "ingestion.native_indexed_vulnerability_feed",
+          "passed": true
+        },
+        {
+          "detail": null,
+          "name": "upgrades.same_version_rejection_and_task_reads",
+          "passed": true
+        },
+        {
+          "detail": null,
+          "name": "upgrades.version_change_and_reconnect",
+          "passed": true
+        },
+        {
+          "detail": null,
+          "name": "content.configuration_activation_ingestion_and_cdb",
+          "passed": true
+        }
+      ],
+      "completed": true,
+      "environment": {
+        "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
+        "commit": "3c7c4456892818cd967b75f5c5a07f7453f20aae",
+        "fixture_agent_image": "sha256:5947461eb7f10f86be0afe3a7d9a1dfec3e570033d66ed7ac4b68c3976cdc179",
+        "fixture_dependencies": {
+          "ca_package": "https://snapshot.ubuntu.com/ubuntu/20260901T000000Z/pool/main/c/ca-certificates/ca-certificates_20260601~22.04.1_all.deb",
+          "ca_sha256": "6e8cdcc8c86103acd4fc14649eac62ff2037108389074a7b167567af33c32245",
+          "ubuntu_snapshot": "20260901T000000Z",
+          "vulnerability_feed_sha256": "7431622798ab2937aefd7209d2595658f34e53833e300049a5be8e14c16fb5cf"
+        },
+        "fixture_memory_lock": true,
+        "fixture_upgrade_agent_image": "sha256:d1dab5009d24df7a6eb87d78e9a968254fe14cd68944eb1d5507261c3cdaada4",
+        "platform": "linux/amd64",
+        "row": {
+          "agent_sha256": "af1dd6e83350ecdb3e9c26a6467e3cc701766bf5519f63b3f213148dd5e8e89d",
+          "docker_source": "5eb6bcd01bd1b231f391d20634a3e34b443090e2",
+          "extended_inventory": true,
+          "indexer": "wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea",
+          "indexer_config_root": "/usr/share/wazuh-indexer/config",
+          "manager": "wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2",
+          "native_workflows": true,
+          "policy": "required",
+          "upgrade": {
+            "agent_sha256": "7a56b53dc154be7e17f6ec800142454c7c5c0606e69a3d6096fa560cd8e45ba3",
+            "from": "4.13.1",
+            "wpk": "https://packages.wazuh.com/4.x/wpk/linux/deb/amd64/wazuh_agent_v4.14.11_linux_amd64.deb.wpk",
+            "wpk_filename": "wazuh_agent_v4.14.11_linux_amd64.deb.wpk",
+            "wpk_sha512": "85e6e285daecb54f63a5450c0711502b89e62c5f20a1fa2e1893f505f90c9cb16e9a7373397db29d010c437d6787f194d37e9d887cc94fdd45470330370a3f99"
+          },
+          "upgrade_cases": [
+            "upgrades.version_change_and_reconnect"
+          ],
+          "version": "4.14.11"
+        },
+        "run_url": "https://github.com/nestyy1337/wazuh-rs/actions/runs/48987830536",
+        "source_dirty": false,
+        "suite_revision": 3
+      },
+      "upgrade_verification": {
+        "binary": "v4.14.11",
+        "package": "4.14.11-1",
+        "wpk_sha512": "85e6e285daecb54f63a5450c0711502b89e62c5f20a1fa2e1893f505f90c9cb16e9a7373397db29d010c437d6787f194d37e9d887cc94fdd45470330370a3f99",
+        "verified": true
+      }
+    },
+    "cleanup": {
+      "completed": true
+    }
   }
 ]

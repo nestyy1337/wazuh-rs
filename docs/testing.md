@@ -1,6 +1,6 @@
 # Testing wazuh-rs
 
-All five pinned Linux deployments in the [compatibility table](compatibility.md) must pass their applicable tests, along with the required client and CI checks. Check the [workflow run](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) for the commit you plan to release. The [archived matrix](compatibility-matrix.md) covers an earlier suite and cannot establish release readiness.
+All five pinned Linux deployments in the [compatibility table](compatibility.md) must pass their applicable tests, along with the required client and CI checks. Check the [workflow run](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) for the commit you plan to release. The [recorded results](compatibility-matrix.md) describe only the commit tested in that run.
 
 ## Local checks
 
@@ -60,7 +60,7 @@ The 4.14.11 row also tests restricted identities, group replacement, ruleset act
 
 - If a download fails, check the pinned image, Wazuh package and Ubuntu snapshot. Do not substitute an unreviewed dependency to make a row pass.
 - The first logcollector snapshot can take a minute. Until then the manager can return item error 1117. SCA policy summaries can also arrive before their checks. Wait for the data the test needs.
-- The fixture disables automatic reloads and waits for the response executor before dispatch. An agent can stay connected while its executor is unavailable. Do not retry an accepted command to hide a missing result. See the [4.11.2 incident](compatibility-matrix.md).
+- The fixture disables automatic reloads and waits for the response executor before dispatch. An agent can stay connected while its executor is unavailable. Do not retry an accepted command to hide a missing result. See the [4.11.2 incident](https://github.com/nestyy1337/wazuh-rs/blob/3c7c4456892818cd967b75f5c5a07f7453f20aae/docs/compatibility-matrix.md).
 - Registration and removal run last. On older versions, changing `client.keys` can [invalidate the cached agent cipher](https://github.com/wazuh/wazuh/pull/37524) and disrupt subsequent requests.
 
 ## Review a release run
