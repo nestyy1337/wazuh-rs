@@ -150,6 +150,8 @@ impl Transport {
         }
 
         let mut builder = Client::builder()
+            // Another dependency can enable reqwest's native-tls feature.
+            .tls_backend_rustls()
             .timeout(options.timeout)
             .connect_timeout(options.connect_timeout)
             .redirect(reqwest::redirect::Policy::none())

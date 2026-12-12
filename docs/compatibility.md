@@ -16,6 +16,8 @@ Older managers return HTTP 404 for missing inventory routes. The client checks t
 
 Manager and indexer clients have separate credentials and connection pools. Clones share their client's pool and, for manager credentials, its JWT cache. If you provide a bearer token, you must replace it when it expires.
 
+Both clients use rustls. The tested AWS-LC defaults prefer hybrid `X25519MLKEM768` key exchange with TLS 1.3, but allow classical key exchange and TLS 1.2. The server and any rustls crypto provider installed by your application affect what gets negotiated. Hybrid key exchange does not imply post-quantum certificate authentication.
+
 - Both clients require HTTPS by default, reject credentials in URLs and disable redirects. Add a private CA with `ConnectionOptions::root_certificate_pem` rather than disabling verification.
 - Defaults per client are 16 concurrent attempts, 8 MiB per response, a 5-second connect timeout and a 30-second request timeout. Consume or drop raw responses to release their permits. `RequestOptions::operation_timeout` also covers queueing, authentication, retries and body reads. Use an absolute `deadline` to bound multiple pages.
 - Retryable reads get up to two retries by default. Writes are never retried on transport errors, timeouts or transient server errors. With manager credentials, an explicit HTTP 401 can trigger one replay with a fresh JWT, including for writes.
