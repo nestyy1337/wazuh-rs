@@ -171,6 +171,34 @@ async fn task_timeout_retains_state_and_disappearance_is_not_success() {
 }
 
 #[tokio::test]
+async fn scan_wait_treats_empty_and_sentinel_times_as_absent() {
+    let baseline: LastScan =
+        serde_json::from_value(json!({"start":"9999-12-31T23:59:59+00:00", "end":""})).unwrap();
+    let calls = AtomicUsize::new(0);
+    let server = Server::start(move |_| {
+        let end = match calls.fetch_add(1, Ordering::SeqCst) {
+            0 => "",
+            1 => "9999-12-31T23:59:59+00:00",
+            _ => "2026-01-02T00:01:00Z",
+        };
+        Reply::json(
+            200,
+            batch(json!([{"start":"2026-01-02T00:00:00Z", "end":end}]), 1),
+        )
+    })
+    .await;
+
+    let result = server
+        .manager()
+        .fim()
+        .wait_for_scan(&AgentId::new("001").unwrap(), &baseline, wait())
+        .await
+        .unwrap();
+    assert!(matches!(result, WaitOutcome::Ready(_)));
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[tokio::test]
 async fn scan_wait_does_not_accept_an_old_end_timestamp_with_a_new_start() {
     let baseline: LastScan = serde_json::from_value(
         json!({"start":"2026-01-01T00:00:00Z","end":"2026-01-01T00:01:00Z"}),

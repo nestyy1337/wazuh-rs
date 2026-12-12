@@ -126,12 +126,13 @@ impl Fim<'_> {
         baseline: &LastScan,
         options: WaitOptions,
     ) -> Result<WaitOutcome<Batch<LastScan>>> {
-        let baseline_start = scan_time(baseline.start.as_deref())
-            .transpose()
+        let baseline_start = baseline
+            .start_time()
             .map_err(|_| Error::invalid("baseline.start", "must be an RFC 3339 timestamp"))?;
-        let baseline_end = scan_time(baseline.end.as_deref())
-            .transpose()
+        let baseline_end = baseline
+            .end_time()
             .map_err(|_| Error::invalid("baseline.end", "must be an RFC 3339 timestamp"))?;
+
         poll::poll(
             options,
             |deadline| {
@@ -155,15 +156,14 @@ impl Fim<'_> {
                 {
                     return Observation::Stop;
                 }
+
                 let scan = &batch.affected_items[0];
-                let (start, end) = match (
-                    scan_time(scan.start.as_deref()),
-                    scan_time(scan.end.as_deref()),
-                ) {
-                    (Some(Ok(start)), Some(Ok(end))) => (start, end),
-                    (Some(Err(_)), _) | (_, Some(Err(_))) => return Observation::Stop,
+                let (start, end) = match (scan.start_time(), scan.end_time()) {
+                    (Ok(Some(start)), Ok(Some(end))) => (start, end),
+                    (Err(_), _) | (_, Err(_)) => return Observation::Stop,
                     _ => return Observation::Pending,
                 };
+
                 if end >= start
                     && baseline_start.is_none_or(|old| start > old)
                     && baseline_end.is_none_or(|old| end > old)
@@ -176,8 +176,4 @@ impl Fim<'_> {
         )
         .await
     }
-}
-
-fn scan_time(value: Option<&str>) -> Option<std::result::Result<jiff::Timestamp, jiff::Error>> {
-    value.map(str::parse)
 }
