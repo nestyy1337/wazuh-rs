@@ -186,14 +186,56 @@ async fn services_and_users_decode_nested_inventory_records() {
 }
 
 #[tokio::test]
-async fn version_check_rejects_unsupported_contracts() {
-    let server =
-        Server::start(|_| Reply::json(200, json!({"error":0,"data":{"api_version":"5.0.0"}})))
-            .await;
-    assert!(matches!(
-        server.manager().check_compatibility().await,
-        Err(Error::UnsupportedVersion { .. })
-    ));
+async fn version_check_accepts_each_stable_matrix_row_and_rejects_unreviewed_lines() {
+    let matrix: serde_json::Value =
+        serde_json::from_str(include_str!("../ci/matrix.json")).unwrap();
+    let pinned = matrix["include"].as_array().unwrap().iter().map(|row| {
+        assert_eq!(row["policy"], "required");
+        row["version"].as_str().unwrap()
+    });
+    for version in pinned.chain(["v4.10.5", "4.10.10", "4.11.0", "4.14.99"]) {
+        let version = version.to_owned();
+        let reply = json!({"error":0,"data":{"api_version":version}});
+        let server = Server::start(move |_| Reply::json(200, reply.clone())).await;
+        assert_eq!(
+            server
+                .manager()
+                .check_compatibility()
+                .await
+                .unwrap()
+                .api_version,
+            version
+        );
+    }
+
+    for version in [
+        "4.9.9",
+        "4.10.4",
+        "4.15.0",
+        "5.0.0",
+        "4.14",
+        "4.14.",
+        "4.14.bad",
+        "4.14.1.0",
+        "4.14.1-rc1",
+        "4.14.1+build",
+        "vv4.14.1",
+        "4.014.1",
+        "4.14.01",
+        "4.14.+1",
+    ] {
+        let server = Server::start(move |_| {
+            Reply::json(200, json!({"error":0,"data":{"api_version":version}}))
+        })
+        .await;
+        assert!(
+            matches!(
+                server.manager().check_compatibility().await,
+                Err(Error::UnsupportedVersion { version: actual, .. }) if actual == version
+            ),
+            "{version}"
+        );
+    }
 }
 
 #[tokio::test]

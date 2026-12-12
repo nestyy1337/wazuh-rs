@@ -118,6 +118,20 @@ pub struct ManagerInfo {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// Wazuh may prefix a stable API version with a single `v`.
+pub(crate) fn stable_version(version: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = version.strip_prefix('v').unwrap_or(version).split('.');
+    let mut number = || {
+        let part = parts.next()?;
+        if part.starts_with('+') || (part.starts_with('0') && part.len() > 1) {
+            return None;
+        }
+        part.parse().ok()
+    };
+    let parsed = (number()?, number()?, number()?);
+    parts.next().is_none().then_some(parsed)
+}
+
 impl ManagerClient {
     pub fn builder(base: impl Into<String>, auth: ManagerAuth) -> ManagerBuilder {
         ManagerBuilder {
@@ -147,12 +161,15 @@ impl ManagerClient {
         self.data(Method::GET, &[], &[], None).await
     }
 
-    /// Inspect the server before using the typed 4.14.x operations. Raw requests
-    /// remain available for explicitly handling other versions.
+    /// Accepts stable manager API versions from 4.10.5 through 4.14.x.
+    /// This checks the reported version, not individual endpoint availability.
+    /// Use [`Self::info`] to inspect other versions without enforcing this range.
     pub async fn check_compatibility(&self) -> Result<ManagerInfo> {
         let info = self.info().await?;
-        let version = info.api_version.trim_start_matches('v');
-        if !version.starts_with("4.14.") {
+        if !matches!(
+            stable_version(&info.api_version),
+            Some((4, 10, 5..) | (4, 11..=14, _))
+        ) {
             return Err(Error::UnsupportedVersion {
                 version: info.api_version,
             });

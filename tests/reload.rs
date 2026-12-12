@@ -82,7 +82,14 @@ async fn empty_cluster_reload_is_rejected_before_any_request() {
 
 #[tokio::test]
 async fn unreviewed_versions_are_rejected_before_mutation() {
-    for version in ["4.12.0", "5.0.0", "4.14.bad"] {
+    for version in [
+        "4.12.0",
+        "5.0.0",
+        "4.14.bad",
+        "4.13.1-rc1",
+        "vv4.14.1",
+        "4.14.01",
+    ] {
         let server = Server::start(move |request| {
             assert_eq!(request.path, "/");
             Reply::json(200, json!({"error":0,"data":{"api_version":version}}))

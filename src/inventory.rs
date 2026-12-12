@@ -224,6 +224,8 @@ pub struct SocketAddress {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// Manager inventory for one agent. Browser extensions, local groups, services
+/// and users require Wazuh 4.14. Older managers return HTTP 404 for those routes.
 #[derive(Debug, Clone, Copy)]
 pub struct Inventory<'a>(pub(crate) &'a ManagerClient);
 

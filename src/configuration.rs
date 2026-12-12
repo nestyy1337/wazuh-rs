@@ -87,15 +87,10 @@ pub struct RulesetSynchronization {
 /// Reviewed native routes in Wazuh 4.13.x and 4.14.x. Other versions require
 /// explicit handling through the raw client until reviewed.
 pub fn ruleset_workflows_available(version: &str) -> bool {
-    let parts = version
-        .trim_start_matches('v')
-        .split('.')
-        .collect::<Vec<_>>();
-    parts.len() == 3
-        && parts[0] == "4"
-        && matches!(parts[1], "13" | "14")
-        && !parts[2].is_empty()
-        && parts[2].bytes().all(|byte| byte.is_ascii_digit())
+    matches!(
+        crate::manager::stable_version(version),
+        Some((4, 13 | 14, _))
+    )
 }
 
 impl Configuration<'_> {

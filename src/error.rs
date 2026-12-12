@@ -176,7 +176,7 @@ pub enum Error {
         message: Option<String>,
         extra: std::collections::BTreeMap<String, serde_json::Value>,
     },
-    #[error("unsupported Wazuh version; this client targets 4.14.x")]
+    #[error("unsupported Wazuh version; expected a stable release from 4.10.5 through 4.14.x")]
     #[non_exhaustive]
     UnsupportedVersion { version: String },
     #[error("{operation} is not reviewed for Wazuh {version}")]

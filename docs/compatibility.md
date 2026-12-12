@@ -1,8 +1,16 @@
 # Wazuh compatibility
 
-The typed manager API targets **4.14.x**. The [contract manifest](../ci/contracts.json) pins the [4.14.11 OpenAPI specification](https://github.com/wazuh/wazuh/blob/v4.14.11/api/api/spec/spec.yaml) and maps supported routes to Rust methods and tests. Older versions in the [test matrix](testing.md) are observations only.
+`ManagerClient::check_compatibility()` reads the API root and accepts stable versions from **4.10.5 through 4.14.x**. It checks the reported version, not every endpoint. Use `info()` to inspect other versions. Wazuh 5 and prereleases are outside the supported range.
 
-Call `ManagerClient::check_compatibility()` at startup to reject other version lines. It makes a request to the API root. Use `info()` to read the version without enforcing that policy. For endpoints without a typed method, `raw_json` leaves the manager's JSON `error` code for you to check.
+CI tests one patch per minor line. The [contract manifest](../ci/contracts.json) pins each manager specification and maps typed operations to Rust methods and tests against the [4.14.11 specification](https://github.com/wazuh/wazuh/blob/v4.14.11/api/api/spec/spec.yaml).
+
+| Manager versions | Required Linux tests | Version-specific operations |
+| --- | --- | --- |
+| 4.10.5 through 4.12.x | 4.10.5, 4.11.2, 4.12.0 | Core workflows. No native ruleset reload or extended manager inventory. |
+| 4.13.x | 4.13.1 | Adds native `analysisd` reload. |
+| 4.14.x | 4.14.11 | Adds manager inventory for local groups, users, services and browser extensions. |
+
+Older managers return HTTP 404 for missing inventory routes. The client checks the version before native ruleset reload and synchronization. For endpoints without a typed method, `raw_json` leaves the manager's JSON `error` code for you to check. See the [testing guide](testing.md) for what the deployment tests verify.
 
 ## Requests and failures
 
