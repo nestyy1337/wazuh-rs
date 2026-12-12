@@ -2,15 +2,13 @@
 
 `ManagerClient::check_compatibility()` reads the API root and accepts stable versions from **4.10.5 through 4.14.x**. It checks the reported version, not every endpoint. Use `info()` to inspect other versions. Wazuh 5 and prereleases are outside the supported range.
 
-CI tests one patch per minor line. The [contract manifest](../ci/contracts.json) pins each manager specification and maps typed operations to Rust methods and tests against the [4.14.11 specification](https://github.com/wazuh/wazuh/blob/v4.14.11/api/api/spec/spec.yaml).
-
-| Manager versions | Required Linux tests | Version-specific operations |
+| Manager versions | Tested versions on Linux | Version-specific operations |
 | --- | --- | --- |
 | 4.10.5 through 4.12.x | 4.10.5, 4.11.2, 4.12.0 | Core workflows. No native ruleset reload or extended manager inventory. |
 | 4.13.x | 4.13.1 | Adds native `analysisd` reload. |
 | 4.14.x | 4.14.11 | Adds manager inventory for local groups, users, services and browser extensions. |
 
-Older managers return HTTP 404 for missing inventory routes. The client checks the version before native ruleset reload and synchronization. For endpoints without a typed method, `raw_json` leaves the manager's JSON `error` code for you to check. See the [testing guide](testing.md) for what the deployment tests verify.
+Older managers return HTTP 404 for missing inventory routes. The client checks the version before native ruleset reload and synchronization. For endpoints without a typed method, `raw_json` leaves the manager's JSON `error` code for you to check. See [testing](testing.md) for coverage and limitations.
 
 ## Requests and failures
 
@@ -38,8 +36,6 @@ A successful HTTP request can still return a `Batch` with failed items. Check `i
 | Upgrade | `upgrades().results()` reports the latest result. Use `tasks().wait_for_upgrade` to track the submitted task and agent. `WaitOutcome::Ready` includes terminal failures, so inspect the status. |
 | Permissions | Manager RBAC and native indexer security are independent. Role and mapping edits replace their definitions and can overwrite concurrent updates. |
 
-The [reload and synchronization notes](native-workflows-research.md#analysisd-reload-and-synchronization-semantics) explain why a worker receipt can precede activation.
-
 ## Indexer results
 
 Alerts are event history. Inventory and vulnerabilities are stored state. A package installation date, process start time or last login does not tell you when the agent collected the record. Check source timestamps before treating a triage report as current.
@@ -49,4 +45,4 @@ Alerts are event history. Inventory and vulnerabilities are stored state. A pack
 - For a snapshot, use a scroll. Exhaustion closes the cursor. Call `close().await` on early exit or error. Dropping it leaves the server context until expiry. A failed advance ends iteration because replay could skip a page.
 - Run aggregations separately from scrolls. A complete search can still omit terms or report approximate counts. Check `TermsAggregation::is_complete()` before relying on every bucket and count.
 
-For deployment-specific fields, pass a query clause to `filter`. Built-in indicator filters cover common mappings only. Inventory requires [native indexing](native-workflows-research.md#inventory-can-be-tested-independently) and permission to read the corresponding indices.
+For deployment-specific fields, pass a query clause to `filter`. Built-in indicator filters cover common mappings only. Inventory requires native indexing and permission to read the corresponding indices.

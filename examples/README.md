@@ -1,6 +1,6 @@
 # Running the examples
 
-Run these commands from the repository root with `cargo`, or prefix them with `nix develop -c` on NixOS. The examples read the process environment, not a `.env` file. They print JSON that can contain event and endpoint data.
+Run these commands from the repository root. The examples read the process environment, not a `.env` file. They print JSON that can contain event and endpoint data.
 
 ## Credentials
 

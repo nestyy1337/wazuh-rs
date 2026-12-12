@@ -1,3 +1,9 @@
 /target/
 /result
 .env
+
+/docs/*research*.md
+/docs/*feasibility*.md
+/docs/*-maintainer.md
+/docs/compatibility-matrix.md
+/docs/compatibility-results.json

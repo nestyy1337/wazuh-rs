@@ -55,4 +55,4 @@ For a private CA, pass `ConnectionOptions::default().root_certificate_pem(pem_by
 - A manager receipt confirms dispatch, not execution on the endpoint. After a timeout, check the target state before repeating a write.
 - Reports, raw responses and error details can contain sensitive data. Log only the fields you need.
 
-[Runnable examples and credentials](https://github.com/nestyy1337/wazuh-rs/tree/main/examples) · [Compatibility notes](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/compatibility.md) · [Testing](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/testing.md)
+[Runnable examples and credentials](https://github.com/nestyy1337/wazuh-rs/tree/main/examples) · [Compatibility](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/compatibility.md) · [Testing](https://github.com/nestyy1337/wazuh-rs/blob/main/docs/testing.md)
