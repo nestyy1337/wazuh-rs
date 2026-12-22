@@ -1,9 +1,10 @@
 mod common;
 use common::{Reply, Server, batch};
+use futures_util::TryStreamExt;
 use serde_json::json;
 use std::time::Duration;
 use wazuh_rs::{
-    AgentId, AgentTargets, Error, SecretString,
+    AgentId, AgentTargets, Error, Query, SecretString,
     agents::{AgentImport, ReplaceExisting},
 };
 
@@ -124,4 +125,86 @@ fn imports_reject_keys_the_manager_cannot_use() {
     for key in ["not base64", "MDA3IGhvc3QgYW55"] {
         assert!(AgentImport::from_enrollment_key(&SecretString::new(key)).is_err());
     }
+}
+
+#[tokio::test]
+async fn fleet_summaries_decode_native_shapes() {
+    let status = json!({
+        "connection":{"active":2,"disconnected":1,"never_connected":0,"pending":0,"total":3},
+        "configuration":{"synced":2,"not_synced":1,"total":3}
+    });
+    let server = Server::start(move |request| {
+        assert_eq!(request.method, "GET");
+        match request.path.as_str() {
+            "/agents/summary/status" => Reply::json(200, json!({"error":0,"data":status})),
+            "/overview/agents" => Reply::json(
+                200,
+                json!({"error":0,"data":{
+                    "nodes":[{"node_name":"node01","count":3}],
+                    "groups":[{"name":"default","count":3,"mergedSum":"a","configSum":"b"}],
+                    "agent_os":[
+                        {"os":{"name":"Ubuntu","platform":"ubuntu","version":"22.04"},"count":2},
+                        {"os":{"name":"N/A","platform":"N/A","version":"N/A"},"count":1}
+                    ],
+                    "agent_status":status,
+                    "agent_version":[{"version":"Wazuh v4.14.11","count":3}],
+                    "last_registered_agent":[{"id":"003","name":"newest"}],
+                    "future":true
+                }}),
+            ),
+            path @ ("/agents/outdated" | "/agents/no_group") => {
+                let offset: usize = request.query["offset"].parse().unwrap();
+                assert_eq!(request.query["limit"], "1");
+                let id = if path == "/agents/outdated" {
+                    "001"
+                } else {
+                    "002"
+                };
+                Reply::json(
+                    200,
+                    batch(json!([{"id":id,"version":format!("page {offset}")}]), 2),
+                )
+            }
+            _ => panic!("unexpected request"),
+        }
+    })
+    .await;
+    let client = server.manager();
+    let agents = client.agents();
+
+    let status = agents.status_summary().await.unwrap();
+    assert_eq!(status.connection.disconnected, 1);
+    assert_eq!(status.configuration.not_synced, 1);
+
+    let overview = agents.overview().await.unwrap();
+    assert_eq!(overview.agent_status.connection.total, 3);
+    assert_eq!(overview.nodes[0].node_name.as_deref(), Some("node01"));
+    let os = overview.agent_os[0].os.as_ref().unwrap();
+    assert_eq!(
+        (os.platform.as_deref(), overview.agent_os[0].count),
+        (Some("ubuntu"), 2)
+    );
+    assert_eq!(overview.last_registered_agent[0].id, agent("003"));
+    assert_eq!(overview.extra["future"], true);
+
+    let query = Query::new().limit(1);
+    let outdated = agents.outdated(&query).await.unwrap();
+    assert_eq!(outdated.affected_items[0].id, agent("001"));
+    let ungrouped = agents.ungrouped(&query).await.unwrap();
+    assert_eq!(ungrouped.affected_items[0].id, agent("002"));
+
+    let pages: Vec<_> = agents
+        .outdated_pages(query.clone())
+        .items()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(pages.len(), 2);
+    let pages: Vec<_> = agents
+        .ungrouped_pages(query)
+        .items()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(pages.len(), 2);
 }

@@ -104,6 +104,76 @@ pub struct ConfigurationSync {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// How many agents are in each connection state, without the manager itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ConnectionCounts {
+    pub active: u64,
+    pub disconnected: u64,
+    pub never_connected: u64,
+    pub pending: u64,
+    pub total: u64,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// How many agents have their groups' configuration, from the cached status. See
+/// [`Agents::configuration_sync`] to check one agent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ConfigurationCounts {
+    pub synced: u64,
+    pub not_synced: u64,
+    pub total: u64,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct StatusSummary {
+    pub connection: ConnectionCounts,
+    pub configuration: ConfigurationCounts,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// The agents that share a node, operating system or version. Agents that never
+/// reported the value are counted under `N/A` or `unknown`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AgentCount {
+    pub count: u64,
+    #[serde(default)]
+    pub node_name: Option<String>,
+    #[serde(default)]
+    pub os: Option<OperatingSystem>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Fleet counts in one response. The manager itself is not counted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Overview {
+    pub agent_status: StatusSummary,
+    #[serde(default)]
+    pub nodes: Vec<AgentCount>,
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    #[serde(default)]
+    pub agent_os: Vec<AgentCount>,
+    #[serde(default)]
+    pub agent_version: Vec<AgentCount>,
+    /// The most recent registration, or empty without agents.
+    #[serde(default)]
+    pub last_registered_agent: Vec<Agent>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
 /// Enrollment ID and secret key, not confirmation that the agent connected.
 #[derive(Debug, Deserialize)]
 #[non_exhaustive]
@@ -296,6 +366,56 @@ impl Agents<'_> {
         self.list(&query.clone().filter("agents_list", id.as_str()))
             .await
     }
+    /// Counts agents by connection and configuration state.
+    ///
+    /// `GET /agents/summary/status`. RBAC: `agent:read`.
+    pub async fn status_summary(self) -> Result<StatusSummary> {
+        self.0
+            .data(Method::GET, &["agents", "summary", "status"], &[], None)
+            .await
+    }
+
+    /// Counts agents by state, node, group, operating system and version.
+    ///
+    /// `GET /overview/agents`. RBAC: `agent:read`, `group:read`.
+    pub async fn overview(self) -> Result<Overview> {
+        self.0
+            .data(Method::GET, &["overview", "agents"], &[], None)
+            .await
+    }
+
+    /// Reads one page of agents whose version differs from the manager's, in
+    /// either direction.
+    ///
+    /// `GET /agents/outdated`. RBAC: `agent:read`.
+    pub async fn outdated(self, query: &Query) -> Result<Batch<Agent>> {
+        self.0
+            .batch(Method::GET, &["agents", "outdated"], &query.params()?, None)
+            .await
+    }
+
+    /// Streams [`Self::outdated`] from the query offset, stopping after a failed batch.
+    pub fn outdated_pages(self, query: Query) -> Pages<Agent> {
+        self.0
+            .pages(vec!["agents".into(), "outdated".into()], query)
+    }
+
+    /// Reads one page of agents that belong to no group and so receive no shared
+    /// configuration.
+    ///
+    /// `GET /agents/no_group`. RBAC: `agent:read`.
+    pub async fn ungrouped(self, query: &Query) -> Result<Batch<Agent>> {
+        self.0
+            .batch(Method::GET, &["agents", "no_group"], &query.params()?, None)
+            .await
+    }
+
+    /// Streams [`Self::ungrouped`] from the query offset, stopping after a failed batch.
+    pub fn ungrouped_pages(self, query: Query) -> Pages<Agent> {
+        self.0
+            .pages(vec!["agents".into(), "no_group".into()], query)
+    }
+
     /// Reads enrollment identity without requesting inventory or configuration fields.
     pub async fn identity(self, id: &AgentId) -> Result<Batch<Agent>> {
         self.get_with_query(id, &Query::new().select("id,name,status").limit(1))

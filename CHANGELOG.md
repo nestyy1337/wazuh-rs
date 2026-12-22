@@ -21,6 +21,7 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 - Added: `Agents::reconnect`, `restart_group` and `restart_node_agents`.
 - Added: `Agents::insert` enrolls an agent under its existing ID and key, for moves between managers. `AgentImport::from_enrollment_key` reads the key as the manager returns it.
 - Added: `Agents::register_replacing` removes a stale agent with the same name or IP. `register` now states that it must not replace one.
+- Added: fleet counts with `Agents::status_summary` and `overview`, and `outdated` and `ungrouped` agent lists.
 
 ## 0.1.0 (2026-12-12)
 
