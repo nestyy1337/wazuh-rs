@@ -334,7 +334,11 @@ async fn token_control_and_login_settings_use_native_routes() {
                 )
             }
             ("PUT", "/security/users/100/run_as") => {
-                let allowed = request.query["allow_run_as"] == "true";
+                let allowed = match request.query["allow_run_as"].as_str() {
+                    "true" => true,
+                    "false" => false,
+                    other => panic!("unexpected allow_run_as: {other}"),
+                };
                 Reply::json(
                     200,
                     batch(
@@ -508,7 +512,7 @@ async fn logging_out_does_not_wait_for_the_login_of_a_clone() {
             }
             ("DELETE", "/security/user/authenticate") => {
                 Reply::json(200, json!({"message":"User was logged out","error":0}))
-                    .delay(Duration::from_millis(200))
+                    .delay(Duration::from_millis(400))
             }
             ("GET", "/agents") if request.authorization == "Bearer token-0" => {
                 Reply::json(401, json!({"title":"Unauthorized"}))

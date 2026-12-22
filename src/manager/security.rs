@@ -426,10 +426,11 @@ impl Security<'_> {
     /// credential leaked, after changing the password: revoking does not stop
     /// anyone from logging in again.
     ///
-    /// On a cluster this reaches the connected nodes that the user may see. Wazuh
-    /// does not report the others, whose tokens stay valid, so the user needs
-    /// `cluster:read` for every node. If one node fails, the call is an error
-    /// although others have revoked their tokens.
+    /// **On a cluster, success does not prove that every node revoked its tokens.**
+    /// Wazuh skips nodes that are disconnected or that the user may not see, so the
+    /// user needs `cluster:read` for every node. From the others it returns the
+    /// result of only one. If another fails, for example because a daemon is
+    /// stopped there, the call still succeeds and tokens of that node stay valid.
     ///
     /// The manager replaces its signing keys, so this covers every token. A client
     /// with credentials logs in again after the first HTTP 401. A request sent
@@ -469,8 +470,9 @@ impl Security<'_> {
     }
 
     /// Replaces the token lifetime and RBAC mode, and revokes the tokens of all
-    /// users on all connected nodes. Later requests behave as described in
-    /// [`Self::revoke_all_tokens`]. An error can arrive after the settings changed.
+    /// users, with the same limits on a cluster as [`Self::revoke_all_tokens`].
+    /// Later requests also behave as described there. An error can arrive after the
+    /// settings changed.
     ///
     /// This always sends both fields. The manager stores only what it receives: an
     /// omitted field makes it reject valid tokens and returns to its default at
