@@ -23,4 +23,4 @@ This test reads the agent's identity, OS and packages, then searches for alerts 
 
 ## Compatibility tests
 
-[CI results](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) cover a Linux manager, indexer and enrolled agent for each [tested version](compatibility.md). All versions use seeded documents to test searches. Only 4.14.11 also tests native inventory indexing, vulnerability detection with a synthetic feed and an agent upgrade from 4.13.1. The macOS and Windows jobs test the Rust client only.
+[CI results](https://github.com/nestyy1337/wazuh-rs/actions/workflows/test.yml) cover a Linux manager, indexer and enrolled agent for each [tested version](compatibility.md). All versions use seeded documents to test searches. Only 4.14.11 also tests native inventory indexing, vulnerability detection with a synthetic feed and an agent upgrade from 4.13.1. The Windows job tests the Rust client only.

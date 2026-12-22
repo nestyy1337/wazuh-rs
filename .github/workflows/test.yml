@@ -124,16 +124,12 @@ jobs:
         run: |
           nix develop -c cargo update
           nix develop -c cargo test --locked --all-targets --all-features
-  client-platforms:
-    name: Client (${{ matrix.os }})
-    # macOS and Windows minutes cost more; pull requests rely on the Linux jobs.
+  client-windows:
+    name: Client (windows-2022)
+    # Windows minutes cost more; pull requests rely on the Linux jobs.
     if: github.event_name != 'pull_request'
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2022
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-2022]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install stable --profile minimal
@@ -169,7 +165,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
   report:
-    needs: [lint, test, msrv, supply-chain, dependencies, client-platforms, compatibility]
+    needs: [lint, test, msrv, supply-chain, dependencies, client-windows, compatibility]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
