@@ -2,10 +2,8 @@
 
 use crate::{
     Batch, Error, ManagerClient, Method, Query, RequestBody, Result, error::Deferred,
-    manager::pagination::Pages, manager::protocol::batch_from, transport::JsonResponse,
-    transport::segment,
+    manager::pagination::Pages, manager::protocol::text_from, transport::segment,
 };
-use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -122,30 +120,17 @@ impl<'a> ContentFiles<'a> {
     pub async fn read(&self, filename: &str) -> Result<String> {
         let mut query = self.file_query(filename)?;
         query.push(("raw".into(), "true".into()));
-        let response = self
-            .client
-            .raw(
-                Method::GET,
-                &[self.kind.route(), "files", filename],
-                &query,
-                None,
-            )
-            .await?;
-
-        // With raw=true the manager still answers failures with HTTP 200 and a
-        // JSON batch; only file content comes back as XML or plain text.
-        let is_json = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.starts_with("application/json"));
-        if !is_json {
-            return response.text().await;
-        }
-        let batch: Batch<Value> = batch_from(JsonResponse::read(response).await?)?;
-        Err(batch.into_result().err().unwrap_or_else(|| {
-            Error::protocol("raw file read returned a JSON batch instead of file content")
-        }))
+        text_from(
+            self.client
+                .raw(
+                    Method::GET,
+                    &[self.kind.route(), "files", filename],
+                    &query,
+                    None,
+                )
+                .await?,
+        )
+        .await
     }
 
     /// Uses the manager's parsed CDB response. Keys may contain colons, so this

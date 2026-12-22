@@ -1,4 +1,5 @@
-use crate::{Error, Result, transport::JsonResponse};
+use crate::{Error, HttpResponse, Result, transport::JsonResponse};
+use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -156,6 +157,24 @@ pub(in crate::manager) fn batch_from<T: DeserializeOwned>(
         });
     }
     Ok(batch)
+}
+
+/// Reads a file requested with `raw=true`. The manager answers some failures with
+/// HTTP 200 and a JSON batch. Only file content comes back as XML or plain text.
+pub(in crate::manager) async fn text_from(response: HttpResponse) -> Result<String> {
+    let is_json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    if !is_json {
+        return response.text().await;
+    }
+
+    let batch: Batch<Value> = batch_from(JsonResponse::read(response).await?)?;
+    Err(batch.into_result().err().unwrap_or_else(|| {
+        Error::protocol("raw file read returned a JSON batch instead of file content")
+    }))
 }
 
 pub(in crate::manager) fn api_code(

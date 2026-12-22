@@ -1,4 +1,4 @@
-use crate::{AgentTargets, Error, Result};
+use crate::{AgentTargets, Error, Result, transport::segment};
 use std::collections::BTreeMap;
 
 /// Query parameters for an operation on explicit agents.
@@ -31,6 +31,25 @@ pub(in crate::manager) fn target_params(targets: &AgentTargets) -> Result<Vec<(S
         ("agents_list".into(), list),
         ("wait_for_complete".into(), "true".into()),
     ])
+}
+
+/// Checks the name of one cluster node.
+///
+/// Wazuh runs a request for the node `unknown` on the master instead. It also
+/// reports `unknown` as the node of agents that never connected, so a caller who
+/// takes node names from agents can send it by accident.
+pub(in crate::manager) fn node_name(node: &str) -> Result<()> {
+    segment("node", node)?;
+    if node.contains(',') {
+        return Err(Error::invalid("node", "cannot contain a comma"));
+    }
+    if node == "unknown" {
+        return Err(Error::invalid(
+            "node",
+            "cannot be `unknown`, which would select the master",
+        ));
+    }
+    Ok(())
 }
 
 /// Manager offset pagination and server-side filters. Streams do not provide

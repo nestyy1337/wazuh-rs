@@ -12,6 +12,10 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 - Fixed (breaking): `CurrentUser` roles carry their mapping rules in `EffectiveRole::rules`. The previous `rule` field was always `None`. Both types now keep unrecognized fields in `extra`.
 - Fixed (breaking): `Configuration::replace_manager` reports a rejected `ossec.conf` as `Error::PartialBatch` with the item error, such as code 1908 and the parser's message. It was API error 1 with the reason only in the raw details.
 - Fixed: file hash hunts match the VirusTotal integration's `data.virustotal.source.md5` and `.source.sha1`. The MD5 and SHA-256 fields used before do not exist.
+- Fixed: `Configuration::manager` and `group` return an error when the manager answers a raw file read with a JSON batch. They returned the JSON as if it were the file.
+- Changed (breaking): requests that name a cluster node reject `unknown`. Wazuh runs most of them on the master, and reports `unknown` as the node of agents that never connected.
+- Added: `Configuration::restart_manager`, `restart_nodes` and `restart_all_nodes`.
+- Added: per-node configuration with `Configuration::node`, `replace_node` and `validate_nodes`, and settings in use with `active_manager` and `active_node`.
 
 ## 0.1.0 (2026-12-12)
 

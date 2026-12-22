@@ -1,9 +1,12 @@
-//! Manager and group configuration files, cluster synchronization and analysisd reloads.
+//! Manager, node and group configuration files, restarts, cluster synchronization
+//! and analysisd reloads.
 
 use crate::{
     Acknowledgement, AgentId, Batch, Error, ManagerClient, Method, RequestBody, Result,
-    manager::poll::{self, Observation, WaitOptions, WaitOutcome},
-    manager::protocol::batch_from,
+    manager::{
+        poll::{self, Observation, WaitOptions, WaitOutcome},
+        protocol::{batch_from, node_name, text_from},
+    },
     transport::{JsonResponse, segment},
 };
 use serde::{Deserialize, Serialize};
@@ -117,7 +120,8 @@ impl Configuration<'_> {
     /// only sets a flag and the reload happens later.
     /// There is no restart fallback.
     ///
-    /// `PUT /manager/analysisd/reload`. RBAC: `manager:read`, `manager:restart`.
+    /// `PUT /manager/analysisd/reload`. RBAC: `manager:read`, `manager:restart`, or
+    /// `cluster:read`, `cluster:restart` when clustering is enabled.
     pub async fn reload_analysisd(self) -> Result<Batch<ReloadReceipt>> {
         self.require_ruleset_support().await?;
         self.0
@@ -157,6 +161,94 @@ impl Configuration<'_> {
                 None,
             )
             .await
+    }
+
+    /// Restarts the manager that answers the request. Use this to activate a
+    /// configuration written with [`Self::replace_manager`].
+    ///
+    /// A successful batch names the node that accepted the restart, not one that
+    /// finished it. The API goes down shortly afterwards, so expect transport
+    /// errors until the manager is back. Validate the configuration first with
+    /// [`Self::validate_manager`]. On a cluster use [`Self::restart_nodes`],
+    /// because any node may answer.
+    ///
+    /// `PUT /manager/restart`. RBAC: `manager:read`, `manager:restart`, or
+    /// `cluster:read`, `cluster:restart` when clustering is enabled.
+    pub async fn restart_manager(self) -> Result<Batch<String>> {
+        self.0
+            .batch(Method::PUT, &["manager", "restart"], &[], None)
+            .await
+    }
+
+    /// Restarts the named cluster nodes. An empty list is rejected before any
+    /// request. Use [`Self::restart_all_nodes`] to target all visible nodes.
+    ///
+    /// Receipts have the same meaning as in [`Self::restart_manager`]. Check
+    /// `failed_items` for nodes that did not accept the restart.
+    ///
+    /// An error does not mean that nothing restarted. An internal error on one node
+    /// replaces the receipts of all others. Wazuh 4.14 also restarts the master
+    /// last, so if the master refuses, the other nodes are already restarting.
+    /// Earlier versions restart all nodes at the same time.
+    ///
+    /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
+    pub async fn restart_nodes(self, nodes: &[&str]) -> Result<Batch<String>> {
+        if nodes.is_empty() {
+            return Err(Error::invalid("nodes", "cannot be empty"));
+        }
+
+        self.send_cluster_restart(&nodes_query(nodes)?).await
+    }
+
+    /// Restarts all cluster nodes that the user may see and restart. Order and
+    /// receipts are the same as in [`Self::restart_nodes`].
+    ///
+    /// **Success does not mean that every node restarted.** Wazuh leaves out
+    /// disconnected nodes, and workers without `cluster:restart` permission, and
+    /// does not report them. Compare `affected_items` with the nodes you expect, or
+    /// name them in [`Self::restart_nodes`], which reports a denied node.
+    ///
+    /// **An error does not mean that no node restarted.** From 4.14 on, a master
+    /// without that permission makes the call fail with HTTP 403 after the workers
+    /// accepted the restart. Before 4.14 it is left out like a worker.
+    ///
+    /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
+    pub async fn restart_all_nodes(self) -> Result<Batch<String>> {
+        self.send_cluster_restart(&[]).await
+    }
+
+    // `wait_for_complete` is left out on purpose: 4.14.11 rejects it on both
+    // restart routes and always waits for the workers' answers.
+    async fn send_cluster_restart(self, query: &[(String, String)]) -> Result<Batch<String>> {
+        let mut batch: Batch<String> = self
+            .0
+            .batch(Method::PUT, &["cluster", "restart"], query, None)
+            .await?;
+
+        // 4.14 restarts the master after the workers. It then reports a master
+        // named next to them as restarted and also as unknown (1730).
+        let restarted = &batch.affected_items;
+        let mut removed = 0;
+        batch.failed_items.retain_mut(|failure| {
+            if failure.error.code != 1730 {
+                return true;
+            }
+
+            let before = failure.id.len();
+            failure
+                .id
+                .retain(|id| !restarted.iter().any(|node| id == node.as_str()));
+            removed += before - failure.id.len();
+            !failure.id.is_empty()
+        });
+
+        batch.total_failed_items = batch.total_failed_items.saturating_sub(removed);
+        if removed > 0 && batch.failed_items.is_empty() {
+            batch.error = 0;
+            // It still says that some nodes failed.
+            batch.message = None;
+        }
+        Ok(batch)
     }
 
     /// Inspects custom ruleset synchronization, not activation. An empty list
@@ -232,16 +324,17 @@ impl Configuration<'_> {
     /// `GET /manager/configuration`. RBAC: `manager:read`, or `cluster:read` when
     /// clustering is enabled.
     pub async fn manager(self) -> Result<String> {
-        self.0
-            .raw(
-                Method::GET,
-                &["manager", "configuration"],
-                &[("raw".into(), "true".into())],
-                None,
-            )
-            .await?
-            .text()
-            .await
+        text_from(
+            self.0
+                .raw(
+                    Method::GET,
+                    &["manager", "configuration"],
+                    &[("raw".into(), "true".into())],
+                    None,
+                )
+                .await?,
+        )
+        .await
     }
 
     /// Uploads complete `ossec.conf` content without restarting the manager.
@@ -250,6 +343,8 @@ impl Configuration<'_> {
     /// fails. The rejection is an [`Error::PartialBatch`] whose item failure has
     /// the reason. For an invalid setting that is usually code 1908 with the
     /// parser's message. On success `extra["data"]` names the node that stored it.
+    /// With debug logging the manager writes the uploaded content, including any
+    /// credentials in it, to its log.
     ///
     /// `PUT /manager/configuration`. RBAC: `manager:update_config`, or
     /// `cluster:update_config` when clustering is enabled.
@@ -282,20 +377,127 @@ impl Configuration<'_> {
             .await
     }
 
+    /// Checks the stored configuration of cluster nodes. An empty list selects all
+    /// visible nodes. A disabled cluster remains an error.
+    ///
+    /// `GET /cluster/configuration/validation`. RBAC: `cluster:read`.
+    pub async fn validate_nodes(self, nodes: &[&str]) -> Result<Batch<Validation>> {
+        self.0
+            .batch(
+                Method::GET,
+                &["cluster", "configuration", "validation"],
+                &nodes_query(nodes)?,
+                None,
+            )
+            .await
+    }
+
+    /// Reads one node's complete `ossec.conf` as text. [`Self::manager`] reads it
+    /// from whichever node answers.
+    ///
+    /// `GET /cluster/{node_id}/configuration`. RBAC: `cluster:read`.
+    /// Recent managers mask credentials for users without
+    /// `cluster:update_config`, so do not upload what such a user reads.
+    pub async fn node(self, node: &str) -> Result<String> {
+        node_name(node)?;
+        text_from(
+            self.0
+                .raw(
+                    Method::GET,
+                    &["cluster", node, "configuration"],
+                    &[("raw".into(), "true".into())],
+                    None,
+                )
+                .await?,
+        )
+        .await
+    }
+
+    /// Uploads complete `ossec.conf` content to one node without restarting it.
+    /// Nodes do not share this file. Rejections are reported as in
+    /// [`Self::replace_manager`]. With debug logging the manager writes the
+    /// uploaded content, including any credentials in it, to its log.
+    ///
+    /// `PUT /cluster/{node_id}/configuration`. RBAC: `cluster:read`,
+    /// `cluster:update_config`.
+    pub async fn replace_node(self, node: &str, xml: &str) -> Result<Acknowledgement> {
+        node_name(node)?;
+        require_content(xml)?;
+        let response = self
+            .0
+            .response_json(
+                Method::PUT,
+                &["cluster", node, "configuration"],
+                &[],
+                Some(RequestBody::Bytes {
+                    bytes: xml.as_bytes(),
+                    content_type: "application/octet-stream",
+                }),
+            )
+            .await?;
+        uploaded(response)
+    }
+
+    /// Reads settings in use on the manager that answers, not the stored file.
+    /// Compare them with the file to see whether a restart is still needed.
+    ///
+    /// `GET /manager/configuration/{component}/{configuration}`. RBAC:
+    /// `manager:read`, or `cluster:read` when clustering is enabled.
+    pub async fn active_manager(
+        self,
+        component: &str,
+        configuration: &str,
+    ) -> Result<Batch<Value>> {
+        segment("component", component)?;
+        segment("configuration", configuration)?;
+        self.0
+            .batch(
+                Method::GET,
+                &["manager", "configuration", component, configuration],
+                &[],
+                None,
+            )
+            .await
+    }
+
+    /// Reads settings in use on one cluster node, not its stored file.
+    ///
+    /// `GET /cluster/{node_id}/configuration/{component}/{configuration}`.
+    /// RBAC: `cluster:read`.
+    pub async fn active_node(
+        self,
+        node: &str,
+        component: &str,
+        configuration: &str,
+    ) -> Result<Batch<Value>> {
+        node_name(node)?;
+        segment("component", component)?;
+        segment("configuration", configuration)?;
+        self.0
+            .batch(
+                Method::GET,
+                &["cluster", node, "configuration", component, configuration],
+                &[],
+                None,
+            )
+            .await
+    }
+
     /// Reads raw `agent.conf` via `GET /groups/{group_id}/files/agent.conf` (`group:read`).
     /// For parsed blocks use [`crate::manager::agents::Agents::group_configuration`].
     pub async fn group(self, group: &str) -> Result<String> {
         segment("group", group)?;
-        self.0
-            .raw(
-                Method::GET,
-                &["groups", group, "files", "agent.conf"],
-                &[("raw".into(), "true".into())],
-                None,
-            )
-            .await?
-            .text()
-            .await
+        text_from(
+            self.0
+                .raw(
+                    Method::GET,
+                    &["groups", group, "files", "agent.conf"],
+                    &[("raw".into(), "true".into())],
+                    None,
+                )
+                .await?,
+        )
+        .await
     }
 
     /// Replaces the complete shared agent.conf. Concurrent writers can overwrite
@@ -358,10 +560,7 @@ impl Configuration<'_> {
 
 fn nodes_query(nodes: &[&str]) -> Result<Vec<(String, String)>> {
     for node in nodes {
-        segment("node", node)?;
-        if node.contains(',') {
-            return Err(Error::invalid("node", "cannot contain a comma"));
-        }
+        node_name(node)?;
     }
     Ok(if nodes.is_empty() {
         Vec::new()
