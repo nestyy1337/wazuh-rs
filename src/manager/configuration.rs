@@ -2,7 +2,10 @@
 
 use crate::{
     Acknowledgement, AgentId, Batch, Error, ManagerClient, Method, RequestBody, Result,
-    manager::poll::{self, Observation, WaitOptions, WaitOutcome},
+    manager::{
+        poll::{self, Observation, WaitOptions, WaitOutcome},
+        protocol::text_from,
+    },
     transport::segment,
 };
 use serde::{Deserialize, Serialize};
@@ -230,16 +233,17 @@ impl Configuration<'_> {
     ///
     /// `GET /manager/configuration`. RBAC: `manager:read`.
     pub async fn manager(self) -> Result<String> {
-        self.0
-            .raw(
-                Method::GET,
-                &["manager", "configuration"],
-                &[("raw".into(), "true".into())],
-                None,
-            )
-            .await?
-            .text()
-            .await
+        text_from(
+            self.0
+                .raw(
+                    Method::GET,
+                    &["manager", "configuration"],
+                    &[("raw".into(), "true".into())],
+                    None,
+                )
+                .await?,
+        )
+        .await
     }
 
     /// Uploads complete `ossec.conf` content without restarting the manager.
@@ -283,16 +287,17 @@ impl Configuration<'_> {
     /// For parsed blocks use [`crate::manager::agents::Agents::group_configuration`].
     pub async fn group(self, group: &str) -> Result<String> {
         segment("group", group)?;
-        self.0
-            .raw(
-                Method::GET,
-                &["groups", group, "files", "agent.conf"],
-                &[("raw".into(), "true".into())],
-                None,
-            )
-            .await?
-            .text()
-            .await
+        text_from(
+            self.0
+                .raw(
+                    Method::GET,
+                    &["groups", group, "files", "agent.conf"],
+                    &[("raw".into(), "true".into())],
+                    None,
+                )
+                .await?,
+        )
+        .await
     }
 
     /// Replaces the complete shared agent.conf. Concurrent writers can overwrite
