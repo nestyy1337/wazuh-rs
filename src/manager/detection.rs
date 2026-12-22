@@ -1,4 +1,5 @@
-//! Manager `/rules` and `/decoders` catalogs and `/logtest` sessions.
+//! Manager `/rules`, `/decoders` and `/lists` catalogs, `/logtest` sessions and
+//! event injection.
 
 pub use crate::domain::Rule;
 use crate::{
@@ -19,6 +20,57 @@ pub struct Decoder {
     pub details: Option<Value>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+/// A CDB list with its entries. [`ContentFiles`](crate::manager::content::ContentFiles)
+/// reads and writes the files themselves.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CdbList {
+    pub filename: String,
+    #[serde(default)]
+    pub relative_dirname: Option<String>,
+    #[serde(default)]
+    pub items: Vec<CdbEntry>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CdbEntry {
+    pub key: String,
+    /// Empty for lists that only record membership.
+    #[serde(default)]
+    pub value: String,
+}
+
+/// A compliance or threat framework that rules are tagged with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Requirement {
+    PciDss,
+    Gdpr,
+    Hipaa,
+    Nist80053,
+    Gpg13,
+    Tsc,
+    Mitre,
+}
+
+impl Requirement {
+    /// The manager's name, which is also the [`Detection::rules`] filter for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PciDss => "pci_dss",
+            Self::Gdpr => "gdpr",
+            Self::Hipaa => "hipaa",
+            Self::Nist80053 => "nist-800-53",
+            Self::Gpg13 => "gpg13",
+            Self::Tsc => "tsc",
+            Self::Mitre => "mitre",
+        }
+    }
 }
 
 /// Direct result of `PUT /logtest`, not a manager batch.
@@ -220,6 +272,114 @@ impl<'a> Detection<'a> {
     /// Streams [`Self::rules`] from the query offset, stopping after a failed batch.
     pub fn rules_pages(self, query: Query) -> Pages<Rule> {
         self.0.pages(vec!["rules".into()], query)
+    }
+
+    /// Reads one page of the group names used by rules, not agent groups.
+    ///
+    /// `GET /rules/groups`. RBAC: `rules:read`.
+    pub async fn rule_groups(self, query: &Query) -> Result<Batch<String>> {
+        self.0
+            .batch(Method::GET, &["rules", "groups"], &query.params()?, None)
+            .await
+    }
+
+    /// Streams [`Self::rule_groups`] from the query offset, stopping after a failed batch.
+    pub fn rule_groups_pages(self, query: Query) -> Pages<String> {
+        self.0.pages(vec!["rules".into(), "groups".into()], query)
+    }
+
+    /// Reads one page of the requirement IDs that at least one rule is tagged
+    /// with, such as `10.2.5` for [`Requirement::PciDss`]. To list the rules behind
+    /// one, filter [`Self::rules`] with [`Requirement::as_str`] and the ID.
+    ///
+    /// The list for [`Requirement::Mitre`] also has the literal text
+    /// `$(threat.software.id)` from a stock rule. Wazuh does not replace it with an
+    /// ID and rejects it as a filter.
+    ///
+    /// `GET /rules/requirement/{requirement}`. RBAC: `rules:read`.
+    pub async fn rule_requirements(
+        self,
+        requirement: Requirement,
+        query: &Query,
+    ) -> Result<Batch<String>> {
+        self.0
+            .batch(
+                Method::GET,
+                &["rules", "requirement", requirement.as_str()],
+                &query.params()?,
+                None,
+            )
+            .await
+    }
+
+    /// Streams [`Self::rule_requirements`] from the query offset, stopping after a failed batch.
+    pub fn rule_requirements_pages(self, requirement: Requirement, query: Query) -> Pages<String> {
+        self.0.pages(
+            vec![
+                "rules".into(),
+                "requirement".into(),
+                requirement.as_str().into(),
+            ],
+            query,
+        )
+    }
+
+    /// Reads one page of CDB lists with their entries. Large lists can exceed the
+    /// response size limit. Filter by `filename`, lower the page size or raise
+    /// [`ConnectionOptions::max_response_bytes`](crate::ConnectionOptions::max_response_bytes).
+    ///
+    /// One list that Wazuh cannot parse, such as an empty file or one with a blank
+    /// line, fails the whole request with code 1800. Filter by the `filename` of
+    /// another list to read that one.
+    ///
+    /// `GET /lists`. RBAC: `lists:read`.
+    pub async fn lists(self, query: &Query) -> Result<Batch<CdbList>> {
+        self.0
+            .batch(Method::GET, &["lists"], &query.params()?, None)
+            .await
+    }
+
+    /// Streams [`Self::lists`] from the query offset, stopping after a failed batch.
+    pub fn lists_pages(self, query: Query) -> Pages<CdbList> {
+        self.0.pages(vec!["lists".into()], query)
+    }
+
+    /// Sends 1 to 100 log lines to analysisd as real events. Unlike with
+    /// [`Self::logtest`], matching rules can raise alerts and trigger active
+    /// responses.
+    ///
+    /// The alerts belong to the manager (agent 000) with location `API-Webhook`.
+    /// The batch repeats the events that were queued, which does not mean they
+    /// matched a rule. Its `Debug` output contains them. Events over about 65,500
+    /// bytes are item failures with code 1012. Events with the same error share one
+    /// failure, and identical ones share one entry in it. By default the manager
+    /// allows 30 of these requests per minute.
+    ///
+    /// The client never repeats a request that may have queued events. After an
+    /// error some can still be queued, so sending them again can duplicate alerts.
+    /// Only an HTTP 401 leads to a new login and one more attempt, except for
+    /// clients with a fixed [`ManagerAuth::Bearer`](crate::ManagerAuth::Bearer)
+    /// token. The manager sends it before it queues any event.
+    ///
+    /// `POST /events`. RBAC: `event:ingest`.
+    pub async fn send_events(self, events: &[impl AsRef<str>]) -> Result<Batch<String>> {
+        if !(1..=100).contains(&events.len()) {
+            return Err(Error::invalid("events", "must be 1 to 100 per request"));
+        }
+        let events: Vec<_> = events.iter().map(AsRef::as_ref).collect();
+        if events.iter().any(|event| event.is_empty()) {
+            return Err(Error::invalid("events", "cannot contain an empty event"));
+        }
+        self.0
+            .batch(
+                Method::POST,
+                &["events"],
+                // Without this the manager gives up after 10 seconds, but keeps
+                // queueing. The caller would not learn what was sent.
+                &[("wait_for_complete".into(), "true".into())],
+                Some(&json!({"events": events})),
+            )
+            .await
     }
 
     /// Reads one page of decoder definitions, not decoder files.
