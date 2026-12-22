@@ -8,7 +8,7 @@ use crate::{
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::IpAddr};
 
 /// Searches alert history in a fixed time range, newest first by default.
 #[derive(Debug, Clone)]
@@ -64,7 +64,11 @@ impl AlertQuery {
     }
 
     /// Matches an exact term in any of the stock fields for the indicator.
-    /// IPs and usernames use source, destination and Windows event fields.
+    /// IPs and usernames use source, destination and Windows event fields,
+    /// including the addresses and the `User` field of Sysmon. Usernames are
+    /// case-sensitive, and Sysmon records them with the domain, such as
+    /// `CORP\alice`. The value from an alert, where Wazuh stores two backslashes,
+    /// works as well.
     /// Hashes use the FIM before/after fields, the `VirusTotal` integration's
     /// fields and `data`. That integration records MD5 and SHA-1 only.
     /// Use [`Self::filter`] for deployment-specific mappings.
@@ -122,11 +126,18 @@ impl AlertQuery {
 fn indicator_filter(indicator: &Indicator) -> Result<Value> {
     let value = indicator.normalized_value()?;
     let fields: &[&str] = match indicator {
-        Indicator::Ip(_) => &["data.srcip", "data.dstip", "data.win.eventdata.ipAddress"],
+        Indicator::Ip(_) => &[
+            "data.srcip",
+            "data.dstip",
+            "data.win.eventdata.ipAddress",
+            "data.win.eventdata.sourceIp",
+            "data.win.eventdata.destinationIp",
+        ],
         Indicator::User(_) => &[
             "data.srcuser",
             "data.dstuser",
             "data.win.eventdata.targetUserName",
+            "data.win.eventdata.user",
         ],
         Indicator::FileHash(_) => match value.len() {
             32 => &[
@@ -150,10 +161,29 @@ fn indicator_filter(indicator: &Indicator) -> Result<Value> {
             ],
         },
     };
-    let should: Vec<_> = fields
+    let mut should: Vec<_> = fields
         .iter()
         .map(|field| json!({"term": {(*field): value}}))
         .collect();
+
+    // Wazuh keeps the backslashes of Windows event data escaped, so the account
+    // `CORP\alice` is stored with two of them. A value copied from an alert has
+    // them already and matches the field list above.
+    if let Indicator::User(_) = indicator {
+        let stored = value.replace('\\', r"\\");
+        should.push(json!({"term": {"data.win.eventdata.user": stored}}));
+    }
+
+    // Sysmon writes IPv6 without `::`, and these fields are keywords.
+    if let Indicator::Ip(IpAddr::V6(ip)) = indicator {
+        let groups = ip
+            .segments()
+            .map(|segment| format!("{segment:x}"))
+            .join(":");
+        for field in ["sourceIp", "destinationIp"] {
+            should.push(json!({"term": {(format!("data.win.eventdata.{field}")): groups}}));
+        }
+    }
     Ok(json!({"bool": {"should": should, "minimum_should_match": 1}}))
 }
 
@@ -198,6 +228,40 @@ impl Alert {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ip_indicators_cover_sysmon_and_its_ipv6_notation() {
+        let clause = indicator_filter(&Indicator::Ip("2001:db8::7".parse().unwrap())).unwrap();
+        let should = clause["bool"]["should"].as_array().unwrap();
+        for (field, value) in [
+            ("data.srcip", "2001:db8::7"),
+            ("data.win.eventdata.destinationIp", "2001:db8::7"),
+            ("data.win.eventdata.destinationIp", "2001:db8:0:0:0:0:0:7"),
+            ("data.win.eventdata.sourceIp", "2001:db8:0:0:0:0:0:7"),
+        ] {
+            assert!(
+                should.contains(&json!({"term": {(field): value}})),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn user_indicators_cover_sysmon() {
+        // From `ruleset/testing/tests/sysmon_eid_3.ini`, as Wazuh indexes it.
+        let event: Value =
+            serde_json::from_str(r#"{"user":"EXCHANGETEST\\\\Administrator"}"#).unwrap();
+
+        // The account name as people write it, and as copied from an alert.
+        let written = r"EXCHANGETEST\Administrator";
+        let copied = event["user"].as_str().unwrap();
+        for user in [written, copied] {
+            let clause = indicator_filter(&Indicator::User(user.into())).unwrap();
+            let should = clause["bool"]["should"].as_array().unwrap();
+            let expected = json!({"term": {"data.win.eventdata.user": event["user"]}});
+            assert!(should.contains(&expected), "{user}");
+        }
+    }
 
     #[test]
     fn direct_hash_variants_use_the_same_normalization_as_the_constructor() {

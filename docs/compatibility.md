@@ -47,4 +47,6 @@ Alerts are event history. Inventory and vulnerabilities are stored state. A pack
 - For a snapshot, use a scroll. Exhaustion closes the cursor. Call `close().await` on early exit or error. Dropping it leaves the server context until expiry. A failed advance ends iteration because replay could skip a page.
 - Run aggregations separately from scrolls. A complete search can still omit terms or report approximate counts. Check `TermsAggregation::is_complete()` before relying on every bucket and count.
 
+Alert hunts find past events. To find endpoints that have an address or user now, use `InventoryQuery::indicator`. Wazuh does not index the current state of monitored files, so look up a file hash per agent with `Fim::files`. In port documents `source` is always the endpoint's own side.
+
 For deployment-specific fields, pass a query clause to `filter`. Built-in indicator filters cover common mappings only. Inventory requires native indexing and permission to read the corresponding indices.

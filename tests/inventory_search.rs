@@ -6,8 +6,8 @@ use std::time::Duration;
 use wazuh_rs::{
     AgentId, Error, IndexerAuth, IndexerClient, StatusCode,
     indexer::{
-        Aggregation, AlertQuery, DateHistogramAggregation, InventoryKind, InventoryQuery,
-        SearchOptions, SortOrder, TermsAggregation, VulnerabilityQuery,
+        Aggregation, AlertQuery, DateHistogramAggregation, Indicator, InventoryKind,
+        InventoryQuery, SearchOptions, SortOrder, TermsAggregation, VulnerabilityQuery,
     },
     soc::{Evidence, HuntQuery, SocClient},
 };
@@ -456,4 +456,155 @@ async fn sub_aggregations_build_and_decode_per_bucket() {
         assert!(matches!(error, Error::InvalidInput { .. }), "{error:?}");
     }
     assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn every_state_index_has_a_name_field_and_typed_documents() {
+    let host = json!({
+        "hostname":"web-1","architecture":"x86_64","serial_number":"SN-1","mac":"00:11:22:33:44:55",
+        "os":{"name":"Ubuntu","version":"22.04","platform":"ubuntu","kernel":{"release":"6.12"}},
+        "cpu":{"cores":4},"memory":{"total":1024},"network":{"egress":{"queue":0}},"ip":["192.0.2.1"]
+    });
+    let source = json!({
+        "agent":{"id":"001"},"host":host,
+        "source":{"ip":"0.0.0.0","port":4444},"destination":{"ip":"198.51.100.9","port":0},
+        "network":{"transport":"tcp","ip":"192.0.2.1","dhcp":true,"metric":100,"gateway":"192.0.2.254"},
+        "interface":{"name":"eth0","state":"listening","mtu":1500},
+        "process":{"name":"nc","pid":7},
+        "package":{"hotfix":{"name":"KB5031356"}},
+        "group":{"name":"wheel","users":["root"]},
+        "file":{"path":"/usr/bin/nc","hash":{"sha256":"ab"},"inode":"99"}
+    });
+    let server = Server::start(move |_| {
+        Reply::json(
+            200,
+            search(json!([{"_index":"i","_id":"1","_source":source}]), 1),
+        )
+    })
+    .await;
+    let client = server.indexer();
+
+    for (kind, index, field) in [
+        (InventoryKind::Ports, "inventory-ports", "process.name"),
+        (
+            InventoryKind::Hotfixes,
+            "inventory-hotfixes",
+            "package.hotfix.name",
+        ),
+        (InventoryKind::System, "inventory-system", "host.hostname"),
+        (
+            InventoryKind::Networks,
+            "inventory-networks",
+            "interface.name",
+        ),
+        (
+            InventoryKind::Interfaces,
+            "inventory-interfaces",
+            "interface.name",
+        ),
+        (
+            InventoryKind::Protocols,
+            "inventory-protocols",
+            "interface.name",
+        ),
+        (
+            InventoryKind::Hardware,
+            "inventory-hardware",
+            "host.serial_number",
+        ),
+        (InventoryKind::Groups, "inventory-groups", "group.name"),
+    ] {
+        let query = InventoryQuery::new(kind).name("needle");
+        let result = client.search_inventory(&query).await.unwrap();
+
+        let request = server.requests().pop().unwrap();
+        assert_eq!(request.path, format!("/wazuh-states-{index}-*/_search"));
+        assert_eq!(
+            request.body["query"]["bool"]["filter"],
+            json!([{"term":{(field):"needle"}}])
+        );
+
+        let document = &result.hits.hits[0].source;
+        assert!(document.extra.is_empty(), "{:?}", document.extra);
+        assert_eq!(document.source.as_ref().unwrap().port, Some(4444));
+        assert_eq!(document.interface.as_ref().unwrap().mtu, Some(1500));
+        let hash = document.file.as_ref().unwrap().hash.as_ref().unwrap();
+        assert_eq!(hash.sha256.as_deref(), Some("ab"));
+        let host = document.host.as_ref().unwrap();
+        assert_eq!(
+            host.os.as_ref().unwrap().platform.as_deref(),
+            Some("ubuntu")
+        );
+    }
+}
+
+#[tokio::test]
+async fn state_indicators_use_the_fields_of_each_kind_and_reject_others() {
+    let server = Server::start(|_| Reply::json(200, search(json!([]), 0))).await;
+    let client = server.indexer();
+    let hash = |length: usize| Indicator::file_hash("AB".repeat(length / 2)).unwrap();
+    let ip = Indicator::Ip("198.51.100.9".parse().unwrap());
+    let user = Indicator::User("mallory".into());
+
+    for (kind, indicator, fields) in [
+        (
+            InventoryKind::BrowserExtensions,
+            hash(64),
+            vec!["file.hash.sha256"],
+        ),
+        (
+            InventoryKind::Ports,
+            ip.clone(),
+            vec!["source.ip", "destination.ip"],
+        ),
+        (InventoryKind::Networks, ip.clone(), vec!["network.ip"]),
+        (InventoryKind::Users, user.clone(), vec!["user.name"]),
+        (InventoryKind::Groups, user.clone(), vec!["group.users"]),
+    ] {
+        let query = InventoryQuery::new(kind).indicator(&indicator);
+        client.search_inventory(&query).await.unwrap();
+
+        let filter = server.requests().pop().unwrap().body["query"]["bool"]["filter"][0].clone();
+        assert_eq!(filter["bool"]["minimum_should_match"], 1);
+        let should = filter["bool"]["should"].as_array().unwrap();
+        let actual: Vec<_> = should
+            .iter()
+            .map(|term| {
+                term["term"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .next()
+                    .unwrap()
+                    .as_str()
+            })
+            .collect();
+        assert_eq!(actual, fields);
+        if let Indicator::FileHash(_) = indicator {
+            assert!(
+                should[0]["term"][fields[0]]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("abab")
+            );
+        }
+    }
+
+    let sent = server.requests().len();
+    for (kind, indicator) in [
+        (InventoryKind::BrowserExtensions, hash(32)),
+        (InventoryKind::Hardware, ip),
+        (InventoryKind::Packages, user),
+    ] {
+        assert!(matches!(
+            client
+                .search_inventory(&InventoryQuery::new(kind).indicator(&indicator))
+                .await,
+            Err(Error::InvalidInput {
+                field: "indicator",
+                ..
+            })
+        ));
+    }
+    assert_eq!(server.requests().len(), sent);
 }
