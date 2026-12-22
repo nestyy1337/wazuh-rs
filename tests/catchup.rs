@@ -10,7 +10,9 @@ use wazuh_rs::{
     agents::GroupAssignment,
     content::ContentKind,
     health::Daemon,
-    indexer::{AlertQuery, CveId, InventoryKind, InventoryQuery, TimeRange, VulnerabilityQuery},
+    indexer::{
+        AlertQuery, CveId, Indicator, InventoryKind, InventoryQuery, TimeRange, VulnerabilityQuery,
+    },
     indexer_security::{IndexPermission, RoleDefinition, RoleMappingDefinition, UserDefinition},
     poll::{WaitOptions, WaitOutcome},
     rule_authoring::{CustomRule, ListLookup, RuleFile},
@@ -537,6 +539,80 @@ impl Fixture {
             }
         })
         .await?;
+        // Every index an enrolled Linux agent fills, with a field that proves the
+        // document decoded into its typed form.
+        for kind in [
+            InventoryKind::Processes,
+            InventoryKind::Services,
+            InventoryKind::Users,
+            InventoryKind::Groups,
+            InventoryKind::System,
+            InventoryKind::Hardware,
+            InventoryKind::Networks,
+            InventoryKind::Interfaces,
+            InventoryKind::Protocols,
+        ] {
+            let query = InventoryQuery::new(kind).agent(&self.agent);
+            let prefix = kind.default_indices().trim_end_matches('*');
+            eventually(async || match self.indexer.search_inventory(&query).await {
+                Ok(response) => Ok(response.hits.hits.iter().any(|hit| {
+                    let document = &hit.source;
+                    let host = document.host.as_ref();
+                    let network = document.network.as_ref();
+                    hit.index.starts_with(prefix)
+                        && match kind {
+                            InventoryKind::Groups => document
+                                .group
+                                .as_ref()
+                                .is_some_and(|group| group.name.is_some()),
+                            InventoryKind::System => host.is_some_and(|host| {
+                                host.hostname.is_some()
+                                    && host.os.as_ref().is_some_and(|os| os.platform.is_some())
+                            }),
+                            InventoryKind::Hardware => host.is_some_and(|host| host.cpu.is_some()),
+                            InventoryKind::Networks => network.is_some_and(|net| net.ip.is_some()),
+                            InventoryKind::Protocols => {
+                                network.is_some_and(|net| net.r#type.is_some())
+                            }
+                            InventoryKind::Interfaces => document
+                                .interface
+                                .as_ref()
+                                .is_some_and(|interface| interface.name.is_some()),
+                            _ => true,
+                        }
+                })),
+                Err(Error::Http {
+                    status: StatusCode::NOT_FOUND,
+                    body,
+                    ..
+                }) if body["error"]["type"] == "index_not_found_exception" => Ok(false),
+                Err(error) => Err(error.into()),
+            })
+            .await
+            .map_err(|error| format!("{kind:?}: {error}"))?;
+        }
+
+        // The state index must answer "who has this address now".
+        let networks = self
+            .indexer
+            .search_inventory(&InventoryQuery::new(InventoryKind::Networks).agent(&self.agent))
+            .await?;
+        let address = networks
+            .hits
+            .hits
+            .iter()
+            .find_map(|hit| hit.source.network.as_ref()?.ip.clone())
+            .ok_or("indexed network has no address")?;
+        let holders = self
+            .indexer
+            .search_inventory(
+                &InventoryQuery::new(InventoryKind::Networks)
+                    .indicator(&Indicator::Ip(address.parse()?)),
+            )
+            .await?;
+        if holders.hits.hits.is_empty() {
+            return Err("address lookup found no endpoint".into());
+        }
         println!(
             "native dpkg inventory: agent={}, version={expected}",
             self.agent
