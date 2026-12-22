@@ -2,9 +2,10 @@ mod common;
 
 use common::{Reply, Server, batch};
 use serde_json::json;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use wazuh_rs::{
-    Error, Query, SecretString, StatusCode,
-    security::{Effect, Policy, PolicyDefinition, SecurityId},
+    Error, ManagerAuth, ManagerClient, Query, SecretString, StatusCode,
+    security::{Effect, Policy, PolicyDefinition, RbacMode, SecurityConfiguration, SecurityId},
 };
 
 fn id(value: u64) -> SecurityId {
@@ -311,4 +312,137 @@ async fn denied_administration_remains_an_error() {
         })
     ));
     assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn token_control_and_login_settings_use_native_routes() {
+    let server = Server::start(|request| {
+        match (request.method.as_str(), request.path.as_str()) {
+            ("DELETE", "/security/user/authenticate") => Reply::json(
+                200,
+                json!({"message":"User soc was successfully logged out","error":0}),
+            ),
+            ("PUT", "/security/user/revoke") => {
+                // The manager rejects any parameter on this route.
+                assert!(request.query.is_empty());
+                Reply::json(
+                    200,
+                    json!({"message":"Tokens were successfully revoked","error":0}),
+                )
+            }
+            ("PUT", "/security/users/100/run_as") => {
+                assert_eq!(request.query["allow_run_as"], "true");
+                Reply::json(
+                    200,
+                    batch(
+                        json!([{"id":100,"username":"gateway","allow_run_as":true,"roles":[]}]),
+                        1,
+                    ),
+                )
+            }
+            ("GET", "/security/config") => Reply::json(
+                200,
+                json!({"error":0,"data":{"auth_token_exp_timeout":900,"rbac_mode":"black"}}),
+            ),
+            ("PUT", "/security/config") => {
+                assert_eq!(
+                    request.body,
+                    json!({"auth_token_exp_timeout":300,"rbac_mode":"black"})
+                );
+                Reply::json(
+                    200,
+                    json!({"message":"Configuration was successfully updated","error":0}),
+                )
+            }
+            ("DELETE", "/security/config") => Reply::json(
+                200,
+                json!({"message":"Configuration was successfully updated","error":0}),
+            ),
+            _ => panic!("unexpected request"),
+        }
+    })
+    .await;
+    let client = server.manager();
+    let security = client.security();
+
+    security.log_out().await.unwrap();
+    security.revoke_all_tokens().await.unwrap();
+    let user = security.set_run_as(id(100), true).await.unwrap();
+    assert_eq!(user.affected_items[0].allow_run_as, Some(true));
+
+    // Changing one setting must not reset the other.
+    let mut settings = security.configuration().await.unwrap();
+    assert_eq!(settings, SecurityConfiguration::new(900, RbacMode::Black));
+    settings.auth_token_exp_timeout = 300;
+    security.replace_configuration(&settings).await.unwrap();
+    security.reset_configuration().await.unwrap();
+    assert_eq!(server.requests().len(), 6);
+
+    settings.auth_token_exp_timeout = 29;
+    assert!(matches!(
+        security.replace_configuration(&settings).await,
+        Err(Error::InvalidInput {
+            field: "auth_token_exp_timeout",
+            ..
+        })
+    ));
+    assert_eq!(server.requests().len(), 6);
+}
+
+#[tokio::test]
+async fn run_as_logs_in_with_the_context_and_renews_a_rejected_token() {
+    let context = json!({"name":"CONTEXT_SENTINEL","groups":["soc-l1"]});
+    let expected = context.clone();
+    let logins = AtomicUsize::new(0);
+    let server = Server::start(move |request| {
+        if request.path == "/security/user/authenticate/run_as" {
+            assert_eq!(request.method, "POST");
+            assert!(request.authorization.starts_with("Basic "));
+            assert_eq!(request.body, expected);
+            let token = format!("token-{}", logins.fetch_add(1, Ordering::SeqCst));
+            return Reply::json(200, json!({"data":{"token":token},"error":0}));
+        }
+        assert_eq!(request.path, "/agents");
+        if request.authorization == "Bearer token-0" {
+            return Reply::json(
+                401,
+                json!({"title":"Unauthorized","detail":"Invalid token"}),
+            );
+        }
+        assert_eq!(request.authorization, "Bearer token-1");
+        Reply::json(200, batch(json!([]), 0))
+    })
+    .await;
+
+    let auth = ManagerAuth::run_as("gateway", "PASSWORD_SENTINEL", context);
+    let printed = format!("{auth:?}");
+    assert!(printed.contains("gateway"));
+    assert!(!printed.contains("SENTINEL"));
+    let client = server.manager_auth(auth);
+
+    client.agents().list(&Query::new()).await.unwrap();
+    let paths: Vec<_> = server.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        paths,
+        [
+            "/security/user/authenticate/run_as",
+            "/agents",
+            "/security/user/authenticate/run_as",
+            "/agents"
+        ]
+    );
+
+    // The manager treats an empty context as absent and grants the account's own roles.
+    for context in [json!({}), json!(null), json!(["soc-l1"])] {
+        assert!(matches!(
+            ManagerClient::new(
+                "https://localhost",
+                ManagerAuth::run_as("gateway", "secret", context)
+            ),
+            Err(Error::InvalidInput {
+                field: "context",
+                ..
+            })
+        ));
+    }
 }

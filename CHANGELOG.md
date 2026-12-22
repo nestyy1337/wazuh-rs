@@ -14,6 +14,8 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 - Fixed: file hash hunts match the VirusTotal integration's `data.virustotal.source.md5` and `.source.sha1`. The MD5 and SHA-256 fields used before do not exist.
 - Added: `Configuration::restart_manager`, `restart_nodes` and `restart_all_nodes`.
 - Added: per-node configuration with `Configuration::node`, `replace_node` and `validate_nodes`, and settings in use with `active_manager` and `active_node`.
+- Added: token revocation with `Security::log_out` and `revoke_all_tokens`, and login settings with `configuration`, `replace_configuration` and `reset_configuration`.
+- Added: `ManagerAuth::run_as` logs in with an authorization context, and `Security::set_run_as` allows it for a user.
 
 ## 0.1.0 (2026-12-12)
 

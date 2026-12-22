@@ -1,8 +1,8 @@
 //! Manager RBAC administration. Indexer permissions are a separate contract.
 
 use crate::{
-    Batch, Error, ManagerClient, Method, Query, Result, SecretString, error::Deferred,
-    manager::pagination::Pages,
+    Acknowledgement, Batch, Error, ManagerClient, Method, Query, Result, SecretString,
+    error::Deferred, manager::pagination::Pages,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -268,6 +268,36 @@ impl PolicyDefinition {
     }
 }
 
+/// What a user may do when no policy covers an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum RbacMode {
+    /// Denies whatever no policy allows. The manager's default.
+    White,
+    /// Allows whatever no policy denies.
+    Black,
+}
+
+/// Login settings for the whole manager API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SecurityConfiguration {
+    /// Token lifetime in seconds. The manager accepts 30 or more and defaults to 900.
+    pub auth_token_exp_timeout: u64,
+    pub rbac_mode: RbacMode,
+}
+
+impl SecurityConfiguration {
+    /// Takes every setting, because an update replaces them all.
+    pub fn new(auth_token_exp_timeout: u64, rbac_mode: RbacMode) -> Self {
+        Self {
+            auth_token_exp_timeout,
+            rbac_mode,
+        }
+    }
+}
+
 /// Manager `/security` operations. ID slices must be nonempty.
 ///
 /// Batch methods retain item failures. Assigning or removing associations is
@@ -353,6 +383,99 @@ impl Security<'_> {
     pub async fn current_user(self) -> Result<Batch<CurrentUser>> {
         self.0
             .batch(Method::GET, &["security", "users", "me"], &[], None)
+            .await
+    }
+
+    /// Revokes every token of the current user, including this client's.
+    ///
+    /// A client with credentials logs in again on its next request. The manager
+    /// compares whole seconds, so a token issued in the same second is rejected
+    /// too and that request can still fail with HTTP 401.
+    ///
+    /// `DELETE /security/user/authenticate`.
+    pub async fn log_out(self) -> Result<Acknowledgement> {
+        self.0
+            .acknowledged(
+                Method::DELETE,
+                &["security", "user", "authenticate"],
+                &[],
+                None,
+            )
+            .await
+    }
+
+    /// Revokes the tokens of all users on all nodes, including this client's.
+    /// Use it when an API credential leaked, after changing the password:
+    /// revoking does not stop anyone from logging in again.
+    ///
+    /// Later requests behave as described in [`Self::log_out`].
+    ///
+    /// `PUT /security/user/revoke`. RBAC: `security:revoke`.
+    pub async fn revoke_all_tokens(self) -> Result<Acknowledgement> {
+        self.0
+            .acknowledged(Method::PUT, &["security", "user", "revoke"], &[], None)
+            .await
+    }
+
+    /// Allows or forbids [`ManagerAuth::run_as`](crate::ManagerAuth::run_as)
+    /// logins for a user and revokes the user's tokens.
+    ///
+    /// `PUT /security/users/{user_id}/run_as`. RBAC: `security:edit_run_as`.
+    pub async fn set_run_as(self, user: SecurityId, allow: bool) -> Result<Batch<User>> {
+        self.0
+            .batch(
+                Method::PUT,
+                &["security", "users", &user.get().to_string(), "run_as"],
+                &[("allow_run_as".into(), allow.to_string())],
+                None,
+            )
+            .await
+    }
+
+    /// Reads the token lifetime and RBAC mode.
+    ///
+    /// `GET /security/config`. RBAC: `security:read_config`.
+    pub async fn configuration(self) -> Result<SecurityConfiguration> {
+        self.0
+            .data(Method::GET, &["security", "config"], &[], None)
+            .await
+    }
+
+    /// Replaces the token lifetime and RBAC mode, and revokes all tokens on all
+    /// nodes. Later requests behave as described in [`Self::log_out`].
+    ///
+    /// This always sends both fields. The manager stores only what it receives: an
+    /// omitted field makes it reject valid tokens and returns to its default at
+    /// the next restart.
+    ///
+    /// `PUT /security/config`. RBAC: `security:update_config`.
+    pub async fn replace_configuration(
+        self,
+        configuration: &SecurityConfiguration,
+    ) -> Result<Acknowledgement> {
+        if configuration.auth_token_exp_timeout < 30 {
+            return Err(Error::invalid(
+                "auth_token_exp_timeout",
+                "must be at least 30 seconds",
+            ));
+        }
+        self.0
+            .acknowledged(
+                Method::PUT,
+                &["security", "config"],
+                &[],
+                Some(&json!(configuration)),
+            )
+            .await
+    }
+
+    /// Restores the default token lifetime and RBAC mode, and revokes all tokens
+    /// on all nodes. Later requests behave as described in [`Self::log_out`].
+    ///
+    /// `DELETE /security/config`. RBAC: `security:update_config`.
+    pub async fn reset_configuration(self) -> Result<Acknowledgement> {
+        self.0
+            .acknowledged(Method::DELETE, &["security", "config"], &[], None)
             .await
     }
 

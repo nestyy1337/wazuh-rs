@@ -14,6 +14,8 @@ ACCESSORS = {
     "indexer": "IndexerClient",
     "rootcheck": "Rootcheck", "mitre": "Mitre",
 }
+# Login happens inside other calls, so its evidence is the kind of credentials used.
+LOGINS = {"ManagerClient.login": "ManagerAuth::credentials(", "ManagerClient.login_as": "ManagerAuth::run_as("}
 REQUESTS = {"batch", "batch_body", "data", "raw", "acknowledged", "acknowledged_body", "send", "read"}
 
 
@@ -214,7 +216,7 @@ def validate(root, operations, manifest):
                 selections = {code(node) for node in walk(parse(f"fn evidence() {body}"), "scoped_identifier")}
                 require(kind is not None and f"ContentKind::{kind}" in selections, f"test does not select the content kind: {operation}")
             require(any(route_matches(route, operation, operations[operation].get("parameters", [])) for route in routes(sources[source], name, content_kind=kind)), f"Rust route differs: {name} mapped to {operation}")
-            if name == "ManagerClient.token":
-                require("ManagerAuth::credentials(" in body and "Agents.list" in calls, "authentication evidence must exercise credential login")
+            if name in LOGINS:
+                require(LOGINS[name] in body and "Agents.list" in calls, f"authentication evidence must exercise {name}")
             else:
                 require(name in calls, f"offline test does not call {name}: {evidence['test']}")

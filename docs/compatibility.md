@@ -12,7 +12,7 @@ Older managers return HTTP 404 for missing inventory routes. The client checks t
 
 ## Requests and failures
 
-Manager and indexer clients have separate credentials and connection pools. Clones share their client's pool and, for manager credentials, its JWT cache. If you provide a bearer token, you must replace it when it expires.
+Manager and indexer clients have separate credentials and connection pools. Clones share their client's pool and, for manager credentials, its JWT cache. `ManagerAuth::run_as` logs in on behalf of someone else, so use one client per represented user. If you provide a bearer token, you must replace it when it expires.
 
 Both clients use rustls. The tested AWS-LC defaults prefer hybrid `X25519MLKEM768` key exchange with TLS 1.3, but allow classical key exchange and TLS 1.2. The server and any rustls crypto provider installed by your application affect what gets negotiated. Hybrid key exchange does not imply post-quantum certificate authentication.
 

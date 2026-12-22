@@ -248,7 +248,7 @@ impl ManagerClient {
             )
             .await?;
         if response.status() == StatusCode::UNAUTHORIZED
-            && matches!(self.0.auth, ManagerAuth::Credentials { .. })
+            && !matches!(self.0.auth, ManagerAuth::Bearer(_))
         {
             drop(response);
             let (header, _) = operation
