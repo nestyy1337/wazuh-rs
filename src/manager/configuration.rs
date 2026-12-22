@@ -203,10 +203,14 @@ impl Configuration<'_> {
     /// Restarts all cluster nodes that the user may see and restart. Order and
     /// receipts are the same as in [`Self::restart_nodes`].
     ///
-    /// **Success does not mean that every node restarted.** Wazuh leaves out nodes
-    /// without `cluster:restart` permission and does not report them. Compare
-    /// `affected_items` with the nodes you expect, or name them in
-    /// [`Self::restart_nodes`], which reports a denied node.
+    /// **Success does not mean that every node restarted.** Wazuh leaves out
+    /// disconnected nodes, and workers without `cluster:restart` permission, and
+    /// does not report them. Compare `affected_items` with the nodes you expect, or
+    /// name them in [`Self::restart_nodes`], which reports a denied node.
+    ///
+    /// **An error does not mean that no node restarted.** From 4.14 on, a master
+    /// without that permission makes the call fail with HTTP 403 after the workers
+    /// accepted the restart. Before 4.14 it is left out like a worker.
     ///
     /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
     pub async fn restart_all_nodes(self) -> Result<Batch<String>> {
@@ -339,6 +343,8 @@ impl Configuration<'_> {
     /// fails. The rejection is an [`Error::PartialBatch`] whose item failure has
     /// the reason. For an invalid setting that is usually code 1908 with the
     /// parser's message. On success `extra["data"]` names the node that stored it.
+    /// With debug logging the manager writes the uploaded content, including any
+    /// credentials in it, to its log.
     ///
     /// `PUT /manager/configuration`. RBAC: `manager:update_config`, or
     /// `cluster:update_config` when clustering is enabled.
