@@ -163,6 +163,27 @@
         "Agents.list"
       ]
     },
+    "GET /agents/no_group": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:fleet_summaries_decode_native_shapes",
+      "methods": [
+        "Agents.ungrouped"
+      ]
+    },
+    "GET /agents/outdated": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:fleet_summaries_decode_native_shapes",
+      "methods": [
+        "Agents.outdated"
+      ]
+    },
+    "GET /agents/summary/status": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:fleet_summaries_decode_native_shapes",
+      "methods": [
+        "Agents.status_summary"
+      ]
+    },
     "GET /agents/upgrade_result": {
       "source": "src/manager/tasks.rs",
       "test": "tests/tasks.rs:upgrades_are_explicit_acceptance_receipts_and_results_retain_wire_variants",
@@ -306,6 +327,13 @@
         "Agents.groups"
       ]
     },
+    "GET /groups/{group_id}/agents": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:group_members_excludes_groups_that_wazuh_matches_by_pattern",
+      "methods": [
+        "Agents.group_members"
+      ]
+    },
     "GET /groups/{group_id}/configuration": {
       "source": "src/manager/agents.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
@@ -413,6 +441,13 @@
         "Mitre.techniques"
       ],
       "test": "tests/native_apis.rs:smaller_native_reads_and_session_closure_use_native_routes"
+    },
+    "GET /overview/agents": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:fleet_summaries_decode_native_shapes",
+      "methods": [
+        "Agents.overview"
+      ]
     },
     "GET /rootcheck/{agent_id}": {
       "source": "src/manager/rootcheck.rs",
@@ -642,9 +677,17 @@
     },
     "POST /agents": {
       "source": "src/manager/agents.rs",
-      "test": "tests/manager.rs:configuration_inventory_and_registration_use_their_actual_envelopes",
+      "test": "tests/agents.rs:enrollment_states_when_an_existing_agent_may_be_replaced",
       "methods": [
-        "Agents.register"
+        "Agents.register",
+        "Agents.register_replacing"
+      ]
+    },
+    "POST /agents/insert": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:enrollment_states_when_an_existing_agent_may_be_replaced",
+      "methods": [
+        "Agents.insert"
       ]
     },
     "POST /groups": {
@@ -730,6 +773,13 @@
       "methods": [
         "Agents.assign_group_many",
         "Agents.assign_group_many_with_mode"
+      ]
+    },
+    "PUT /agents/reconnect": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:reconnects_keep_every_receipt",
+      "methods": [
+        "Agents.reconnect"
       ]
     },
     "PUT /agents/restart": {

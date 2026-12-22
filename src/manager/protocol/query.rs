@@ -99,6 +99,15 @@ impl Query {
         self.filter("q", expression)
     }
 
+    /// Wraps the `q` expression in parentheses, for routes where the manager puts
+    /// its own condition in front without doing so. An `or` would escape it.
+    pub(in crate::manager) fn parenthesized(mut self) -> Self {
+        if let Some(expression) = self.filters.get_mut("q") {
+            *expression = format!("({expression})");
+        }
+        self
+    }
+
     pub fn sort(self, fields: impl Into<String>) -> Self {
         self.filter("sort", fields)
     }
