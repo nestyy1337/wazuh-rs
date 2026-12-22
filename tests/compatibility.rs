@@ -34,6 +34,9 @@ use wazuh_rs::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// A manager restart alone took up to 48 seconds in CI.
+const CASE_LIMIT: Duration = Duration::from_secs(180);
+
 #[derive(Serialize)]
 struct Case {
     name: &'static str,
@@ -67,8 +70,7 @@ impl Report {
         test: impl Future<Output = Result<()>>,
     ) -> Result<()> {
         let started = Instant::now();
-        // A manager restart alone took up to 48 seconds in CI.
-        let (status, detail) = match timeout(Duration::from_secs(180), test).await {
+        let (status, detail) = match timeout(CASE_LIMIT, test).await {
             Ok(Ok(())) => ("passed", None),
             Ok(Err(error)) => {
                 let unavailable = absent_on_this_version
@@ -91,7 +93,7 @@ impl Report {
                     }),
                 )
             }
-            Err(_) => ("failed", Some("case exceeded 90 seconds".into())),
+            Err(_) => ("failed", Some("case exceeded its time limit".into())),
         };
         println!("{name}: {status} {}", detail.as_deref().unwrap_or_default());
         self.cases.push(Case {
@@ -169,6 +171,14 @@ async fn unregistered(manager: &ManagerClient, id: &AgentId) -> Result<()> {
             .any(|failure| failure.error.code == 1701))
     })
     .await
+}
+
+fn rejected<T>(result: std::result::Result<T, Error>) -> bool {
+    result.is_err_and(|error| error.status() == Some(StatusCode::BAD_REQUEST))
+}
+
+fn denied<T>(result: std::result::Result<T, Error>) -> bool {
+    result.is_err_and(|error| error.status() == Some(StatusCode::FORBIDDEN))
 }
 
 /// Whether an error is expected while the manager restarts or its API comes back.
@@ -997,11 +1007,20 @@ async fn image_compatibility() -> Result<()> {
             Requirement::Nist80053,
             Requirement::Mitre,
         ] {
+            let covered = successful(detection.rule_requirements(requirement, &query).await?)?;
+            let id = covered
+                .affected_items
+                .iter()
+                .find(|id| !id.starts_with('$'))
+                .ok_or("stock rules cover no requirement of this framework")?;
+
+            // An ID from another framework would match no rule.
+            let tagged = Query::new().filter(requirement.as_str(), id).limit(1);
             require(
-                !successful(detection.rule_requirements(requirement, &query).await?)?
+                !successful(detection.rules(&tagged).await?)?
                     .affected_items
                     .is_empty(),
-                "stock rules cover no requirement of this framework",
+                "a listed requirement belongs to another framework",
             )?;
         }
         let lists = successful(
@@ -1120,21 +1139,42 @@ async fn image_compatibility() -> Result<()> {
             outdated.affected_items.iter().all(|item| item.id != agent),
             "an agent on the manager's version is listed as outdated",
         )?;
-        successful(manager.agents().ungrouped(&query).await?)?;
+        let ungrouped = successful(manager.agents().ungrouped(&query).await?)?;
+        require(
+            ungrouped.affected_items.iter().all(|item| item.id != agent),
+            "an agent with a group is listed as ungrouped",
+        )?;
+
+        // One node, so its members are all agents except the manager.
+        let node = overview
+            .nodes
+            .iter()
+            .find_map(|node| node.node_name.as_deref().filter(|name| *name != "unknown"))
+            .ok_or("fleet overview has no node")?;
+        let members = manager.agents().node_members(node).await?;
+        require(
+            members.contains(&agent) && members.iter().all(|id| id.as_str() != "000"),
+            "node members do not match the node",
+        )?;
+        require(
+            manager.agents().node_members("all").await?.is_empty()
+                && manager
+                    .agents()
+                    .node_members(&node.to_uppercase())
+                    .await?
+                    .is_empty(),
+            "node members include agents of another node",
+        )?;
     });
     case!("agents.import_and_replacement", {
         let created = manager.agents().register("matrix-import", "any").await?;
         let import = AgentImport::from_enrollment_key(&created.key)?;
         require(
-            manager
-                .agents()
-                .register("matrix-import", "any")
-                .await
-                .is_err(),
+            rejected(manager.agents().register("matrix-import", "any").await),
             "a duplicate name replaced the registered agent",
         )?;
         require(
-            manager.agents().insert(&import).await.is_err(),
+            rejected(manager.agents().insert(&import).await),
             "a duplicate ID replaced the registered agent",
         )?;
 
@@ -1279,7 +1319,7 @@ async fn image_compatibility() -> Result<()> {
         let member: Result<ManagerClient> = acting_as("matrix");
         let member = member?;
         require(
-            member.agents().get(&agent).await.is_err(),
+            denied(member.agents().get(&agent).await),
             "run-as worked before it was allowed",
         )?;
         let allowed = successful(security.set_run_as(user.id, true).await?)?;
@@ -1302,7 +1342,7 @@ async fn image_compatibility() -> Result<()> {
         )?;
         let stranger: Result<ManagerClient> = acting_as("other");
         require(
-            stranger?.agents().get(&agent).await.is_err(),
+            denied(stranger?.agents().get(&agent).await),
             "a context without a matching rule received permissions",
         )?;
 

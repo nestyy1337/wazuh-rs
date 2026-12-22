@@ -552,6 +552,7 @@ impl Fixture {
             InventoryKind::Networks,
             InventoryKind::Interfaces,
             InventoryKind::Protocols,
+            InventoryKind::Ports,
         ] {
             let query = InventoryQuery::new(kind).agent(&self.agent);
             let prefix = kind.default_indices().trim_end_matches('*');
@@ -568,6 +569,10 @@ impl Fixture {
                                 .process
                                 .as_ref()
                                 .is_some_and(|process| process.name.is_some()),
+                            InventoryKind::Ports => document
+                                .source
+                                .as_ref()
+                                .is_some_and(|source| source.port.is_some()),
                             InventoryKind::Users => document
                                 .user
                                 .as_ref()
@@ -625,12 +630,13 @@ impl Fixture {
             let network = document.network.as_ref();
             network.is_some_and(|network| network.ip.as_ref() == Some(&address))
         };
-        if holders.hits.hits.is_empty()
-            || !holders
-                .hits
-                .hits
-                .iter()
-                .all(|hit| holds_address(&hit.source))
+        let is_agent = |document: &InventoryDocument| {
+            let agent = document.agent.as_ref();
+            agent.and_then(|agent| agent.id.as_ref()) == Some(&self.agent)
+        };
+        let found = &holders.hits.hits;
+        if !found.iter().any(|hit| is_agent(&hit.source))
+            || !found.iter().all(|hit| holds_address(&hit.source))
         {
             return Err("address lookup did not return exactly its holders".into());
         }
