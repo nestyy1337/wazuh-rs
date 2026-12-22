@@ -22,6 +22,7 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 - Added: `Agents::insert` enrolls an agent under its existing ID and key, for moves between managers. It never replaces an agent. `AgentImport::from_enrollment_key` reads the key as the manager returns it.
 - Added: `Agents::register_replacing` removes a stale agent with the same name or IP. `register` now always tells the manager not to replace one.
 - Added: fleet counts with `Agents::status_summary` and `overview`, and `outdated` and `ungrouped` agent lists.
+- Added: `Detection::send_events` injects events, `lists` reads CDB lists with their entries, and `rule_groups` and `rule_requirements` list the tags rules use.
 
 ## 0.1.0 (2026-12-12)
 

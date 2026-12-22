@@ -1,4 +1,5 @@
-//! Manager `/rules` and `/decoders` catalogs and `/logtest` sessions.
+//! Manager `/rules`, `/decoders` and `/lists` catalogs, `/logtest` sessions and
+//! event injection.
 
 pub use crate::domain::Rule;
 use crate::{
@@ -19,6 +20,57 @@ pub struct Decoder {
     pub details: Option<Value>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+/// A CDB list with its entries. [`ContentFiles`](crate::manager::content::ContentFiles)
+/// reads and writes the files themselves.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CdbList {
+    pub filename: String,
+    #[serde(default)]
+    pub relative_dirname: Option<String>,
+    #[serde(default)]
+    pub items: Vec<CdbEntry>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CdbEntry {
+    pub key: String,
+    /// Empty for lists that only record membership.
+    #[serde(default)]
+    pub value: String,
+}
+
+/// A compliance or threat framework that rules are tagged with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Requirement {
+    PciDss,
+    Gdpr,
+    Hipaa,
+    Nist80053,
+    Gpg13,
+    Tsc,
+    Mitre,
+}
+
+impl Requirement {
+    /// The manager's name, which is also the [`Detection::rules`] filter for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PciDss => "pci_dss",
+            Self::Gdpr => "gdpr",
+            Self::Hipaa => "hipaa",
+            Self::Nist80053 => "nist-800-53",
+            Self::Gpg13 => "gpg13",
+            Self::Tsc => "tsc",
+            Self::Mitre => "mitre",
+        }
+    }
 }
 
 /// Direct result of `PUT /logtest`, not a manager batch.
@@ -220,6 +272,95 @@ impl<'a> Detection<'a> {
     /// Streams [`Self::rules`] from the query offset, stopping after a failed batch.
     pub fn rules_pages(self, query: Query) -> Pages<Rule> {
         self.0.pages(vec!["rules".into()], query)
+    }
+
+    /// Reads one page of the group names used by rules, not agent groups.
+    ///
+    /// `GET /rules/groups`. RBAC: `rules:read`.
+    pub async fn rule_groups(self, query: &Query) -> Result<Batch<String>> {
+        self.0
+            .batch(Method::GET, &["rules", "groups"], &query.params()?, None)
+            .await
+    }
+
+    /// Streams [`Self::rule_groups`] from the query offset, stopping after a failed batch.
+    pub fn rule_groups_pages(self, query: Query) -> Pages<String> {
+        self.0.pages(vec!["rules".into(), "groups".into()], query)
+    }
+
+    /// Reads one page of the requirement IDs that at least one rule is tagged
+    /// with, such as `10.2.5` for [`Requirement::PciDss`]. To list the rules behind
+    /// one, filter [`Self::rules`] with [`Requirement::as_str`] and the ID.
+    ///
+    /// `GET /rules/requirement/{requirement}`. RBAC: `rules:read`.
+    pub async fn rule_requirements(
+        self,
+        requirement: Requirement,
+        query: &Query,
+    ) -> Result<Batch<String>> {
+        self.0
+            .batch(
+                Method::GET,
+                &["rules", "requirement", requirement.as_str()],
+                &query.params()?,
+                None,
+            )
+            .await
+    }
+
+    /// Streams [`Self::rule_requirements`] from the query offset, stopping after a failed batch.
+    pub fn rule_requirements_pages(self, requirement: Requirement, query: Query) -> Pages<String> {
+        self.0.pages(
+            vec![
+                "rules".into(),
+                "requirement".into(),
+                requirement.as_str().into(),
+            ],
+            query,
+        )
+    }
+
+    /// Reads one page of CDB lists with all their entries. Large lists can exceed
+    /// the response size limit, so filter by `filename` or lower the page size.
+    ///
+    /// `GET /lists`. RBAC: `lists:read`.
+    pub async fn lists(self, query: &Query) -> Result<Batch<CdbList>> {
+        self.0
+            .batch(Method::GET, &["lists"], &query.params()?, None)
+            .await
+    }
+
+    /// Streams [`Self::lists`] from the query offset, stopping after a failed batch.
+    pub fn lists_pages(self, query: Query) -> Pages<CdbList> {
+        self.0.pages(vec!["lists".into()], query)
+    }
+
+    /// Sends 1 to 100 log lines to analysisd as real events. Unlike
+    /// [`Self::logtest`], matching rules raise alerts and can trigger active
+    /// responses.
+    ///
+    /// The alerts belong to the manager (agent 000) with location `API-Webhook`.
+    /// The batch repeats the events that were queued, which does not mean they
+    /// matched a rule. By default the manager allows 30 of these requests per
+    /// minute.
+    ///
+    /// `POST /events`. RBAC: `event:ingest`.
+    pub async fn send_events(self, events: &[impl AsRef<str>]) -> Result<Batch<String>> {
+        if !(1..=100).contains(&events.len()) {
+            return Err(Error::invalid("events", "must be 1 to 100 per request"));
+        }
+        let events: Vec<_> = events.iter().map(AsRef::as_ref).collect();
+        if events.iter().any(|event| event.is_empty()) {
+            return Err(Error::invalid("events", "cannot contain an empty event"));
+        }
+        self.0
+            .batch(
+                Method::POST,
+                &["events"],
+                &[],
+                Some(&json!({"events": events})),
+            )
+            .await
     }
 
     /// Reads one page of decoder definitions, not decoder files.

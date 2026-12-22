@@ -348,6 +348,13 @@
         "Configuration.group"
       ]
     },
+    "GET /lists": {
+      "source": "src/manager/detection.rs",
+      "test": "tests/detection.rs:rule_and_list_catalogs_page_through_native_routes",
+      "methods": [
+        "Detection.lists"
+      ]
+    },
     "GET /lists/files": {
       "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
@@ -485,6 +492,20 @@
         "ContentFiles.read"
       ],
       "content_kind": "Rules"
+    },
+    "GET /rules/groups": {
+      "source": "src/manager/detection.rs",
+      "test": "tests/detection.rs:rule_and_list_catalogs_page_through_native_routes",
+      "methods": [
+        "Detection.rule_groups"
+      ]
+    },
+    "GET /rules/requirement/{requirement}": {
+      "source": "src/manager/detection.rs",
+      "test": "tests/detection.rs:rule_and_list_catalogs_page_through_native_routes",
+      "methods": [
+        "Detection.rule_requirements"
+      ]
     },
     "GET /sca/{agent_id}": {
       "source": "src/manager/sca.rs",
@@ -688,6 +709,13 @@
       "test": "tests/agents.rs:enrollment_states_when_an_existing_agent_may_be_replaced",
       "methods": [
         "Agents.insert"
+      ]
+    },
+    "POST /events": {
+      "source": "src/manager/detection.rs",
+      "test": "tests/detection.rs:events_are_bounded_sent_once_and_keep_partial_failures",
+      "methods": [
+        "Detection.send_events"
       ]
     },
     "POST /groups": {
