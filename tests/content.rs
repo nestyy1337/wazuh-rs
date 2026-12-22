@@ -119,7 +119,8 @@ async fn configuration_replacement_is_full_content_without_hidden_reload() {
         .await
         .unwrap();
     assert_eq!(client.configuration().manager().await.unwrap(), xml);
-    client.configuration().replace_manager(xml).await.unwrap();
+    let uploaded = client.configuration().replace_manager(xml).await.unwrap();
+    assert_eq!(uploaded.extra["data"]["affected_items"], json!(["manager"]));
     assert_eq!(
         client
             .configuration()
