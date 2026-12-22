@@ -115,8 +115,8 @@ async fn an_expired_login_repeats_the_events_once() {
             let token = format!("token-{}", logins.fetch_add(1, Ordering::SeqCst));
             return Reply::json(200, json!({"data":{"token":token},"error":0}));
         }
-        assert_eq!(request.body, json!({"events":["event"]}));
-        if request.authorization == "Bearer token-0" {
+        let denied = request.body == json!({"events":["denied"]});
+        if denied || request.authorization == "Bearer token-0" {
             return Reply::json(401, json!({"title":"Unauthorized"}));
         }
         Reply::json(200, batch(json!(["event"]), 1))
@@ -130,4 +130,10 @@ async fn an_expired_login_repeats_the_events_once() {
     let paths: Vec<_> = server.requests().into_iter().map(|r| r.path).collect();
     let login = "/security/user/authenticate";
     assert_eq!(paths, [login, "/events", login, "/events"]);
+
+    // A second rejection is final.
+    assert!(client.detection().send_events(&["denied"]).await.is_err());
+    let requests = server.requests();
+    let denied = requests.iter().filter(|r| r.body["events"][0] == "denied");
+    assert_eq!(denied.count(), 2);
 }

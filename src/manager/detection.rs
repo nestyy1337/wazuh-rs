@@ -292,8 +292,9 @@ impl<'a> Detection<'a> {
     /// with, such as `10.2.5` for [`Requirement::PciDss`]. To list the rules behind
     /// one, filter [`Self::rules`] with [`Requirement::as_str`] and the ID.
     ///
-    /// The list for [`Requirement::Mitre`] also has `$(threat.software.id)`, a
-    /// placeholder that a stock rule fills from the event. It cannot be a filter.
+    /// The list for [`Requirement::Mitre`] also has the literal text
+    /// `$(threat.software.id)` from a stock rule. Wazuh does not replace it with an
+    /// ID and rejects it as a filter.
     ///
     /// `GET /rules/requirement/{requirement}`. RBAC: `rules:read`.
     pub async fn rule_requirements(
@@ -356,8 +357,9 @@ impl<'a> Detection<'a> {
     ///
     /// The client never repeats a request that may have queued events. After an
     /// error some can still be queued, so sending them again can duplicate alerts.
-    /// Only an HTTP 401 leads to a new login and one more attempt, for clients that
-    /// log in with credentials. The manager sends it before it queues any event.
+    /// Only an HTTP 401 leads to a new login and one more attempt, except for
+    /// clients with a fixed [`ManagerAuth::Bearer`](crate::ManagerAuth::Bearer)
+    /// token. The manager sends it before it queues any event.
     ///
     /// `POST /events`. RBAC: `event:ingest`.
     pub async fn send_events(self, events: &[impl AsRef<str>]) -> Result<Batch<String>> {
