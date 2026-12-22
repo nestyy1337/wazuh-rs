@@ -433,7 +433,13 @@ async fn run_as_logs_in_with_the_context_and_renews_a_rejected_token() {
     );
 
     // The manager treats an empty context as absent and grants the account's own roles.
-    for context in [json!({}), json!(null), json!(["soc-l1"])] {
+    // It also drops null values first, such as an absent `Option`.
+    for context in [
+        json!({}),
+        json!(null),
+        json!(["soc-l1"]),
+        json!({"name":null,"groups":null}),
+    ] {
         assert!(matches!(
             ManagerClient::new(
                 "https://localhost",
@@ -445,4 +451,40 @@ async fn run_as_logs_in_with_the_context_and_renews_a_rejected_token() {
             })
         ));
     }
+}
+
+#[tokio::test]
+async fn logging_out_drops_the_cached_token_even_if_the_manager_still_accepts_it() {
+    let logins = AtomicUsize::new(0);
+    let server = Server::start(move |request| {
+        match (request.method.as_str(), request.path.as_str()) {
+            ("POST", "/security/user/authenticate") => {
+                let token = format!("token-{}", logins.fetch_add(1, Ordering::SeqCst));
+                Reply::json(200, json!({"data":{"token":token},"error":0}))
+            }
+            ("DELETE", "/security/user/authenticate") => {
+                assert_eq!(request.authorization, "Bearer token-0");
+                Reply::json(200, json!({"message":"User was logged out","error":0}))
+            }
+            // Before 4.14.8 a user without roles is not logged out.
+            ("GET", "/agents") => Reply::json(200, batch(json!([]), 0)),
+            _ => panic!("unexpected request"),
+        }
+    })
+    .await;
+    let client = server.manager_auth(ManagerAuth::credentials("gateway", "secret"));
+    let clone = client.clone();
+
+    client.agents().list(&Query::new()).await.unwrap();
+    client.security().log_out().await.unwrap();
+    clone.agents().list(&Query::new()).await.unwrap();
+    client.agents().list(&Query::new()).await.unwrap();
+
+    let used: Vec<_> = server
+        .requests()
+        .into_iter()
+        .filter(|request| request.path == "/agents")
+        .map(|request| request.authorization)
+        .collect();
+    assert_eq!(used, ["Bearer token-0", "Bearer token-1", "Bearer token-1"]);
 }

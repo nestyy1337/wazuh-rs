@@ -284,6 +284,8 @@ pub enum RbacMode {
 #[non_exhaustive]
 pub struct SecurityConfiguration {
     /// Token lifetime in seconds. The manager accepts 30 or more and defaults to 900.
+    /// This client renews a token 30 seconds before it expires, so a lifetime near
+    /// the minimum makes it log in before every request.
     pub auth_token_exp_timeout: u64,
     pub rbac_mode: RbacMode,
 }
@@ -386,7 +388,14 @@ impl Security<'_> {
             .await
     }
 
-    /// Revokes every token of the current user, including this client's.
+    /// Revokes every token of the current user, including this client's. For a
+    /// [`ManagerAuth::run_as`](crate::ManagerAuth::run_as) client that user is the
+    /// service account, so this logs out everyone it represents.
+    ///
+    /// **Before Wazuh 4.14.8 this has no effect on a user without roles of its
+    /// own**, which is typical for such a service account. The manager reports
+    /// success, but the tokens stay valid until they expire. Use
+    /// [`Self::revoke_all_tokens`] there.
     ///
     /// A client with credentials logs in again on its next request. The manager
     /// compares whole seconds, so a token issued in the same second is rejected
@@ -394,21 +403,28 @@ impl Security<'_> {
     ///
     /// `DELETE /security/user/authenticate`.
     pub async fn log_out(self) -> Result<Acknowledgement> {
-        self.0
+        let receipt = self
+            .0
             .acknowledged(
                 Method::DELETE,
                 &["security", "user", "authenticate"],
                 &[],
                 None,
             )
-            .await
+            .await?;
+
+        // The old token can still work, see above, so a 401 may never come.
+        self.0.forget_token().await;
+        Ok(receipt)
     }
 
     /// Revokes the tokens of all users on all nodes, including this client's.
     /// Use it when an API credential leaked, after changing the password:
     /// revoking does not stop anyone from logging in again.
     ///
-    /// Later requests behave as described in [`Self::log_out`].
+    /// The manager replaces its signing keys, so this covers every token. A client
+    /// with credentials logs in again after the first HTTP 401. A request sent
+    /// before all manager processes have the new keys can still fail with 401.
     ///
     /// `PUT /security/user/revoke`. RBAC: `security:revoke`.
     pub async fn revoke_all_tokens(self) -> Result<Acknowledgement> {
@@ -418,7 +434,8 @@ impl Security<'_> {
     }
 
     /// Allows or forbids [`ManagerAuth::run_as`](crate::ManagerAuth::run_as)
-    /// logins for a user and revokes the user's tokens.
+    /// logins for a user and revokes the user's tokens, with the same exception
+    /// before Wazuh 4.14.8 as [`Self::log_out`].
     ///
     /// `PUT /security/users/{user_id}/run_as`. RBAC: `security:edit_run_as`.
     pub async fn set_run_as(self, user: SecurityId, allow: bool) -> Result<Batch<User>> {
@@ -442,7 +459,7 @@ impl Security<'_> {
     }
 
     /// Replaces the token lifetime and RBAC mode, and revokes all tokens on all
-    /// nodes. Later requests behave as described in [`Self::log_out`].
+    /// nodes. Later requests behave as described in [`Self::revoke_all_tokens`].
     ///
     /// This always sends both fields. The manager stores only what it receives: an
     /// omitted field makes it reject valid tokens and returns to its default at
@@ -470,7 +487,8 @@ impl Security<'_> {
     }
 
     /// Restores the default token lifetime and RBAC mode, and revokes all tokens
-    /// on all nodes. Later requests behave as described in [`Self::log_out`].
+    /// on all nodes. Later requests behave as described in
+    /// [`Self::revoke_all_tokens`].
     ///
     /// `DELETE /security/config`. RBAC: `security:update_config`.
     pub async fn reset_configuration(self) -> Result<Acknowledgement> {

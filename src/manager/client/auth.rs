@@ -60,9 +60,13 @@ impl ManagerAuth {
     /// roles by matching `context` against its role mapping rules. The account
     /// needs `allow_run_as`, see [`Security::set_run_as`].
     ///
-    /// `context` is a nonempty JSON object of your choosing, such as
-    /// `{"name": "analyst", "groups": ["soc-l1"]}`. A context that matches no
-    /// rule still logs in, but without roles, so later calls are denied.
+    /// `context` is a JSON object of your choosing, such as
+    /// `{"name": "analyst", "groups": ["soc-l1"]}`, with at least one value that
+    /// is not null.
+    ///
+    /// A context that matches no rule still logs in, but without roles. In the
+    /// default RBAC mode `white` its later calls are denied. **In mode `black`
+    /// they are all allowed**, because `black` permits whatever no policy denies.
     ///
     /// [`Security::set_run_as`]: crate::manager::security::Security::set_run_as
     pub fn run_as(
@@ -92,10 +96,17 @@ impl ManagerAuth {
                 context,
             } => {
                 basic(username, password.expose_secret())?;
-                // The manager treats `{}` as no context and grants the account's
-                // own roles instead of the ones for the represented person.
-                if context.as_object().is_none_or(serde_json::Map::is_empty) {
-                    return Err(Error::invalid("context", "must be a nonempty JSON object"));
+                // The manager drops null values. It treats an empty rest as no
+                // context and grants the account's own roles instead of the ones
+                // for the represented person.
+                if context
+                    .as_object()
+                    .is_none_or(|context| context.values().all(Value::is_null))
+                {
+                    return Err(Error::invalid(
+                        "context",
+                        "must be a JSON object with a value that is not null",
+                    ));
                 }
             }
             ManagerAuth::Bearer(secret) => {
@@ -177,6 +188,13 @@ impl ManagerClient {
             expires_at,
         });
         Ok((header, generation))
+    }
+
+    /// Makes the next request log in again instead of using the cached token.
+    pub(in crate::manager) async fn forget_token(&self) {
+        if let Some(token) = self.0.token.lock().await.as_mut() {
+            token.expires_at = Some(0);
+        }
     }
 
     async fn login(&self, auth: &HeaderValue, operation: Operation) -> Result<HttpResponse> {
