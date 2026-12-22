@@ -1002,10 +1002,10 @@ async fn image_compatibility() -> Result<()> {
                 .any(|group| group == "wazuh_rs"),
             "fixture rule group missing",
         )?;
-        for requirement in [
-            Requirement::PciDss,
-            Requirement::Nist80053,
-            Requirement::Mitre,
+        for (requirement, filter) in [
+            (Requirement::PciDss, "pci_dss"),
+            (Requirement::Nist80053, "nist-800-53"),
+            (Requirement::Mitre, "mitre"),
         ] {
             let covered = successful(detection.rule_requirements(requirement, &query).await?)?;
             let id = covered
@@ -1015,7 +1015,7 @@ async fn image_compatibility() -> Result<()> {
                 .ok_or("stock rules cover no requirement of this framework")?;
 
             // An ID from another framework would match no rule.
-            let tagged = Query::new().filter(requirement.as_str(), id).limit(1);
+            let tagged = Query::new().filter(filter, id).limit(1);
             require(
                 !successful(detection.rules(&tagged).await?)?
                     .affected_items
@@ -1145,15 +1145,24 @@ async fn image_compatibility() -> Result<()> {
             "an agent with a group is listed as ungrouped",
         )?;
 
-        // One node, so its members are all agents except the manager.
         let node = overview
             .nodes
             .iter()
             .find_map(|node| node.node_name.as_deref().filter(|name| *name != "unknown"))
             .ok_or("fleet overview has no node")?;
+        let all = successful(manager.agents().list(&Query::new()).await?)?;
+        let expected: BTreeSet<_> = all
+            .affected_items
+            .into_iter()
+            .filter(|item| {
+                let own_node = item.extra.get("node_name").is_some_and(|name| name == node);
+                own_node && item.id.as_str() != "000"
+            })
+            .map(|item| item.id)
+            .collect();
         let members = manager.agents().node_members(node).await?;
         require(
-            members.contains(&agent) && members.iter().all(|id| id.as_str() != "000"),
+            expected.contains(&agent) && BTreeSet::from_iter(members) == expected,
             "node members do not match the node",
         )?;
         require(
@@ -1270,14 +1279,16 @@ async fn image_compatibility() -> Result<()> {
             "reset did not restore the default configuration",
         )?;
         revoked().await?;
-        // No check that other tokens are rejected: up to 4.14.12 one of the two
-        // authentication processes can miss a logout. In CI on 4.14.11 an old
-        // token still worked after 80 seconds.
-        security.log_out().await?;
-        usable().await?;
         security.revoke_all_tokens().await?;
         usable().await?;
         revoked().await?;
+
+        // Last, because it can revoke the token that the checks above watch. It
+        // does not have to: up to 4.14.12 one of the two authentication processes
+        // can miss a logout. In CI on 4.14.11 an old token still worked after 80
+        // seconds.
+        security.log_out().await?;
+        usable().await?;
 
         let password = "MatrixRunAs!1234";
         let user = successful(

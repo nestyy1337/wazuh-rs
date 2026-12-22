@@ -564,6 +564,8 @@ impl Fixture {
                     // The compatibility suite left its own documents for this agent.
                     hit.index.starts_with(prefix)
                         && !hit.index.ends_with("wazuh-rs-fixture")
+                        && document.agent.as_ref().and_then(|agent| agent.id.as_ref())
+                            == Some(&self.agent)
                         && match kind {
                             InventoryKind::Processes => document
                                 .process
