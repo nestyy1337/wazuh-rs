@@ -2,6 +2,10 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0, minor releases can contain breaking changes.
 
+## 0.2.0 (unreleased)
+
+- Fixed: `diagnostics().timed_out` is true when the manager times out a request (API code 3021). It matched a body field Wazuh does not send.
+
 ## 0.1.0 (2026-12-12)
 
 First public release.

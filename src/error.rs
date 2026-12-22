@@ -486,11 +486,10 @@ impl Error {
     }
 }
 
+/// The manager gave up on the request after `intervals.request_timeout` (10
+/// seconds by default). Match the code: the text is in `detail` and can change.
 fn wazuh_timeout(body: &serde_json::Value) -> bool {
-    matches!(
-        body.get("details").and_then(serde_json::Value::as_str),
-        Some("Timeout executing API request" | "Timeout executing API request.")
-    )
+    body.get("error").and_then(serde_json::Value::as_u64) == Some(3021)
 }
 
 pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
