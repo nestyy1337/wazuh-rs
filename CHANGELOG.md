@@ -4,14 +4,16 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 
 ## 0.2.0 (unreleased)
 
-- Fixed: requests sent after about five idle seconds no longer fail with "connection closed before message completed". The client drops idle connections before the manager does, and retries reads whose connection closed before an answer.
+- Fixed: requests sent after about five idle seconds no longer fail with "connection closed before message completed". The client drops idle connections before the manager does, and retries reads whose connection closed before an answer. Raw GET requests to `_search/scroll` are no longer retried at all, because a repeat could skip a page.
 - Fixed: `diagnostics().timed_out` is true when the manager times out a request (API code 3021). It matched a body field Wazuh does not send.
 - Fixed: operations on `AgentTargets` send `wait_for_complete=true`. The manager's 10-second limit could drop the receipts of a dispatch it had partly carried out. The client's own timeouts still apply.
-- Changed: one request accepts at most 1000 agents. Longer lists could exceed the manager's 16 KiB request limit and fail with HTTP 400. Split them with `AgentTargets::chunks`.
+- Changed (breaking): one request accepts at most 1000 agents. Longer lists could exceed the manager's 16 KiB request limit and fail with HTTP 400. Split them with `AgentTargets::chunks`.
 - Fixed: log pages are limited to 500 entries, as in the manager specification. Limits from 501 to 2000 passed validation and then failed with HTTP 400.
-- Fixed: `CurrentUser` roles carry their mapping rules in `EffectiveRole::rules`. The previous `rule` field was always `None`. Both types now keep unrecognized fields in `extra`.
-- Fixed: `Configuration::replace_manager` reports a rejected `ossec.conf` as `Error::PartialBatch` with the item error, such as code 1908 and the parser's message. It was API error 1 with the reason only in the raw details.
+- Fixed (breaking): `CurrentUser` roles carry their mapping rules in `EffectiveRole::rules`. The previous `rule` field was always `None`. Both types now keep unrecognized fields in `extra`.
+- Fixed (breaking): `Configuration::replace_manager` reports a rejected `ossec.conf` as `Error::PartialBatch` with the item error, such as code 1908 and the parser's message. It was API error 1 with the reason only in the raw details.
 - Fixed: file hash hunts match the VirusTotal integration's `data.virustotal.source.md5` and `.source.sha1`. The MD5 and SHA-256 fields used before do not exist.
+- Fixed: `Configuration::manager` and `group` return an error when the manager answers a raw file read with a JSON batch. They returned the JSON as if it were the file.
+- Changed: requests that name a cluster node reject `unknown`. Wazuh runs those on the master, and reports `unknown` as the node of agents that never connected.
 - Added: `Configuration::restart_manager`, `restart_nodes` and `restart_all_nodes`.
 - Added: per-node configuration with `Configuration::node`, `replace_node` and `validate_nodes`, and settings in use with `active_manager` and `active_node`.
 

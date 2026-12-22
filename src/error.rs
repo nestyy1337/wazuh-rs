@@ -166,8 +166,9 @@ pub enum Error {
         message: &'static str,
         response: Option<Box<ResponseMetadata>>,
     },
-    /// Item failures surfaced by [`crate::Batch::into_result`] or item traversal.
-    #[error("item traversal stopped on a failed batch, API code {code}")]
+    /// Item failures surfaced by [`crate::Batch::into_result`], item traversal or a
+    /// rejected configuration. `failed_items` has the reasons.
+    #[error("the manager reported {total_failed_items} failed items, API code {code}")]
     #[non_exhaustive]
     PartialBatch {
         code: u64,
