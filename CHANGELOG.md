@@ -4,6 +4,7 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 
 ## 0.2.0 (unreleased)
 
+- Fixed: requests sent after about five idle seconds no longer fail with "connection closed before message completed". The client drops idle connections before the manager does, and retries reads whose connection closed before an answer.
 - Fixed: `diagnostics().timed_out` is true when the manager times out a request (API code 3021). It matched a body field Wazuh does not send.
 - Fixed: operations on `AgentTargets` send `wait_for_complete=true`. The manager's 10-second limit could drop the receipts of a dispatch it had partly carried out. The client's own timeouts still apply.
 - Changed: one request accepts at most 1000 agents. Longer lists could exceed the manager's 16 KiB request limit and fail with HTTP 400. Split them with `AgentTargets::chunks`.

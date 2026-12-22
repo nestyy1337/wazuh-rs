@@ -146,6 +146,9 @@ impl Transport {
             .tls_backend_rustls()
             .timeout(options.timeout)
             .connect_timeout(options.connect_timeout)
+            // The manager API closes connections after 5 idle seconds. A request
+            // sent at that moment is lost, and a write cannot be retried.
+            .pool_idle_timeout(Duration::from_secs(4))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .https_only(!options.allow_http)

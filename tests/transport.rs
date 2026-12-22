@@ -10,9 +10,10 @@ use std::{
     },
     time::Duration,
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wazuh_rs::{
-    Error, ManagerAuth, ManagerClient, Method, Query, RequestBody, RequestOptions, StatusCode,
-    error::Delivery,
+    AgentId, AgentTargets, Error, ManagerAuth, ManagerClient, Method, Query, RequestBody,
+    RequestOptions, StatusCode, error::Delivery,
 };
 
 #[tokio::test]
@@ -622,4 +623,56 @@ async fn per_attempt_limits_and_indexer_raw_readers_preserve_transport_rules() {
             .unwrap(),
         [0xff]
     );
+}
+
+/// Reads each request, then closes the first connection without answering, as a
+/// server does when its keep-alive ends while a request is on the way.
+async fn closing_server() -> (String, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let received = Arc::new(AtomicUsize::new(0));
+    let count = received.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+            }
+            if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                continue;
+            }
+
+            let body = batch(json!([]), 0).to_string();
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+            stream.write_all((head + &body).as_bytes()).await.unwrap();
+        }
+    });
+    (url, received)
+}
+
+#[tokio::test]
+async fn reads_survive_a_connection_closed_before_the_answer_but_writes_do_not_repeat() {
+    let client = |url: String| {
+        ManagerClient::builder(url, ManagerAuth::bearer("token"))
+            .connection(options())
+            .build()
+            .unwrap()
+    };
+
+    let (url, received) = closing_server().await;
+    client(url).agents().list(&Query::new()).await.unwrap();
+    assert_eq!(received.load(Ordering::SeqCst), 2);
+
+    let (url, received) = closing_server().await;
+    let targets = AgentTargets::one(AgentId::new("001").unwrap());
+    let error = client(url).agents().restart(&targets).await.unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Transport {
+            delivery: Delivery::Unknown,
+            ..
+        }
+    ));
+    assert_eq!(received.load(Ordering::SeqCst), 1);
 }

@@ -132,8 +132,10 @@ impl Transport {
 
             let response = match response {
                 Ok(response) => response,
+                // Covers failed connections, timeouts and connections that the
+                // server closed before answering. Only replay-safe reads get here.
                 Err(Error::Transport { source, .. })
-                    if attempt < retries && (source.is_connect() || source.is_timeout()) =>
+                    if attempt < retries && source.is_request() =>
                 {
                     drop(permit);
                     backoff(operation, Duration::from_millis(100 * (1 << attempt))).await?;
