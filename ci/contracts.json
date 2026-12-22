@@ -775,16 +775,9 @@
         "Agents.assign_group_many_with_mode"
       ]
     },
-    "PUT /agents/node/{node_id}/restart": {
-      "source": "src/manager/agents.rs",
-      "test": "tests/agents.rs:reconnects_and_node_restarts_keep_every_receipt",
-      "methods": [
-        "Agents.restart_node_agents"
-      ]
-    },
     "PUT /agents/reconnect": {
       "source": "src/manager/agents.rs",
-      "test": "tests/agents.rs:reconnects_and_node_restarts_keep_every_receipt",
+      "test": "tests/agents.rs:reconnects_keep_every_receipt",
       "methods": [
         "Agents.reconnect"
       ]

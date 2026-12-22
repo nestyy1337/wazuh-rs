@@ -1,6 +1,6 @@
 //! Manager `/agents` and `/groups` operations, including enrollment and active settings.
 
-use super::protocol::{node_name, target_params};
+use super::protocol::target_params;
 use crate::{
     Acknowledgement, AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
     SecretString, manager::pagination::Pages, protocol::wazuh_time, transport::segment,
@@ -277,7 +277,18 @@ impl AgentImport {
     /// `key` is the last field of the agent's `client.keys` line: 64 letters and
     /// digits. `ip` is an address, a CIDR block or `any`.
     pub fn new(id: AgentId, name: &str, ip: &str, key: SecretString) -> Result<Self> {
-        id.require_endpoint()?;
+        // The key file keeps IDs as text, but the database as numbers. `0007` would
+        // pass the check for duplicates and then collide with agent `007`.
+        let canonical = id
+            .as_str()
+            .parse::<i32>()
+            .is_ok_and(|number| number > 0 && format!("{number:03}") == id.as_str());
+        if !canonical {
+            return Err(Error::invalid(
+                "id",
+                "must be an agent number as Wazuh writes it, such as 007 or 1234",
+            ));
+        }
         enrollment_identity(name, ip)?;
         let secret = key.expose_secret();
         if secret.len() != 64 || !secret.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
@@ -404,8 +415,8 @@ impl Agents<'_> {
             .pages(vec!["agents".into(), "outdated".into()], query)
     }
 
-    /// Reads one page of agents that belong to no group and so receive no shared
-    /// configuration.
+    /// Reads one page of agents that belong to no group. Most have not connected
+    /// yet, because the manager assigns a group when they do.
     ///
     /// `GET /agents/no_group`. RBAC: `agent:read`.
     pub async fn ungrouped(self, query: &Query) -> Result<Batch<Agent>> {
@@ -429,7 +440,7 @@ impl Agents<'_> {
             .await
     }
     /// Registers an agent and returns its enrollment key directly. Fails when
-    /// another agent has the same name or IP.
+    /// another agent has the same name or IP, except for the IP `any`.
     ///
     /// `POST /agents`. RBAC: `agent:create`.
     ///
@@ -475,7 +486,8 @@ impl Agents<'_> {
     }
 
     /// Enrolls an agent under its existing ID and key. Fails when another agent has
-    /// the same ID, name or IP.
+    /// the same ID, name or IP, except for the IP `any`. Groups are not carried
+    /// over.
     ///
     /// To replace such an agent, [`remove`](Self::remove) it first and wait until
     /// [`get`](Self::get) answers with item error 1701. Wazuh can replace an agent
@@ -557,6 +569,10 @@ impl Agents<'_> {
     /// where `_` matches any character and case is ignored: `web_1` also selects
     /// `web-1` and `WEB_1`. This method drops such agents from the answer.
     ///
+    /// The result is empty for a group without agents, which
+    /// [`AgentTargets::selected`] rejects. It lacks agents that the user may not
+    /// read, and can miss one if the membership changes during the call.
+    ///
     /// `GET /groups/{group_id}/agents`. RBAC: `group:read`, `agent:read`.
     pub async fn group_members(self, group: &str) -> Result<Vec<AgentId>> {
         segment("group", group)?;
@@ -572,26 +588,30 @@ impl Agents<'_> {
             .await
     }
 
-    /// Restarts the agents that report to one cluster node, not the node itself.
-    /// A disabled cluster is an error.
+    /// Reads the agents that report to exactly this cluster node, without the
+    /// manager itself. To restart them, continue as in [`Self::group_members`].
     ///
-    /// The manager leaves out agents that are not connected without reporting them,
-    /// so a successful batch can be empty. [`Self::restart`] does report them.
+    /// Wazuh's own `PUT /agents/node/{node_id}/restart` is left out for similar
+    /// reasons. It ignores case, treats `all` as every agent, and leaves out
+    /// disconnected agents without reporting them.
     ///
-    /// `PUT /agents/node/{node_id}/restart`. RBAC: `cluster:read`, `agent:restart`.
-    pub async fn restart_node_agents(self, node: &str) -> Result<Batch<AgentId>> {
-        node_name(node)?;
-        // The manager drops a filter for `all` and would restart every agent.
-        if node == "all" {
-            return Err(Error::invalid("node", "cannot be `all`"));
-        }
+    /// `GET /agents`. RBAC: `agent:read`.
+    pub async fn node_members(self, node: &str) -> Result<Vec<AgentId>> {
+        segment("node", node)?;
         self.0
-            .batch(
-                Method::PUT,
-                &["agents", "node", node, "restart"],
-                &[("wait_for_complete".into(), "true".into())],
-                None,
+            .pages(
+                vec!["agents".into()],
+                Query::new()
+                    .filter("node_name", node)
+                    .select("id,node_name"),
             )
+            .items()
+            .try_filter(|agent: &Agent| {
+                let matches = agent.extra.get("node_name").and_then(Value::as_str) == Some(node);
+                ready(matches && agent.id.require_endpoint().is_ok())
+            })
+            .map_ok(|agent| agent.id)
+            .try_collect()
             .await
     }
 

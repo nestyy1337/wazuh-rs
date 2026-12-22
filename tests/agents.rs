@@ -13,7 +13,7 @@ fn agent(id: &str) -> AgentId {
 }
 
 #[tokio::test]
-async fn reconnects_and_node_restarts_keep_every_receipt() {
+async fn reconnects_keep_every_receipt() {
     let server = Server::start(|request| {
         assert_eq!(request.method, "PUT");
         assert_eq!(request.query["wait_for_complete"], "true");
@@ -22,7 +22,6 @@ async fn reconnects_and_node_restarts_keep_every_receipt() {
                 assert_eq!(request.query["agents_list"], "001,002");
                 Reply::json(200, batch(json!(["001", "002"]), 2))
             }
-            "/agents/node/worker/restart" => Reply::json(200, batch(json!(["003"]), 1)),
             _ => panic!("unexpected request"),
         }
     })
@@ -34,19 +33,35 @@ async fn reconnects_and_node_restarts_keep_every_receipt() {
     let reconnected = agents.reconnect(&targets).await.unwrap();
     assert_eq!(reconnected.affected_items.len(), 2);
 
-    let node = agents.restart_node_agents("worker").await.unwrap();
-    assert_eq!(node.affected_items, [agent("003")]);
-    assert_eq!(server.requests().len(), 2);
-
-    // Wazuh would restart every agent for `all`.
-    for result in [
+    assert!(matches!(
         agents.reconnect(&AgentTargets::one(agent("000"))).await,
-        agents.restart_node_agents("").await,
-        agents.restart_node_agents("all").await,
-        agents.restart_node_agents("unknown").await,
-    ] {
-        assert!(matches!(result, Err(Error::InvalidInput { .. })));
-    }
+        Err(Error::InvalidInput { .. })
+    ));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn node_members_excludes_other_nodes_and_the_manager() {
+    let server = Server::start(|request| {
+        assert_eq!(request.path, "/agents");
+        assert_eq!(request.query["select"], "id,node_name");
+        // Wazuh ignores case, and drops the filter for `all`.
+        assert!(["worker", "all"].contains(&request.query["node_name"].as_str()));
+        let agents = json!([
+            {"id":"000","node_name":"worker"},
+            {"id":"001","node_name":"worker"},
+            {"id":"002","node_name":"Worker"},
+            {"id":"003"}
+        ]);
+        Reply::json(200, batch(agents, 4))
+    })
+    .await;
+
+    let client = server.manager();
+    let agents = client.agents();
+    assert_eq!(agents.node_members("worker").await.unwrap(), [agent("001")]);
+    assert_eq!(agents.node_members("all").await.unwrap(), []);
+    assert!(agents.node_members("").await.is_err());
     assert_eq!(server.requests().len(), 2);
 }
 
@@ -105,7 +120,6 @@ async fn enrollment_states_when_an_existing_agent_may_be_replaced() {
         assert_eq!(request.method, "POST");
         let force = &request.body["force"];
         match (request.path.as_str(), request.body["name"].as_str().unwrap()) {
-            // Leaving `force` out would hand the decision to the manager's settings.
             ("/agents", "new") => assert_eq!(force, &json!({"enabled":false})),
             ("/agents", "rebuilt") => assert_eq!(
                 force,
@@ -155,7 +169,11 @@ fn imports_reject_keys_the_manager_cannot_use() {
         AgentImport::new(agent(id), "host", "any", SecretString::new(key)).is_ok()
     };
     assert!(import("007", &"a".repeat(64)));
-    assert!(!import("000", &"a".repeat(64)));
+    // These would collide with other agents in the manager's database.
+    for id in ["000", "0000", "0007", "2147483648"] {
+        assert!(!import(id, &"a".repeat(64)));
+    }
+    assert!(import("1234", &"a".repeat(64)));
     assert!(!import("007", &"a".repeat(63)));
     assert!(!import("007", &"-".repeat(64)));
 
