@@ -292,6 +292,9 @@ impl<'a> Detection<'a> {
     /// with, such as `10.2.5` for [`Requirement::PciDss`]. To list the rules behind
     /// one, filter [`Self::rules`] with [`Requirement::as_str`] and the ID.
     ///
+    /// The list for [`Requirement::Mitre`] also has `$(threat.software.id)`, a
+    /// placeholder that a stock rule fills from the event. It cannot be a filter.
+    ///
     /// `GET /rules/requirement/{requirement}`. RBAC: `rules:read`.
     pub async fn rule_requirements(
         self,
