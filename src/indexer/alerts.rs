@@ -67,7 +67,8 @@ impl AlertQuery {
     /// IPs and usernames use source, destination and Windows event fields,
     /// including the addresses and the `User` field of Sysmon. Usernames are
     /// case-sensitive, and Sysmon records them with the domain, such as
-    /// `CORP\alice`.
+    /// `CORP\alice`. The value from an alert, where Wazuh stores two backslashes,
+    /// works as well.
     /// Hashes use the FIM before/after fields, the `VirusTotal` integration's
     /// fields and `data`. That integration records MD5 and SHA-1 only.
     /// Use [`Self::filter`] for deployment-specific mappings.
@@ -136,6 +137,7 @@ fn indicator_filter(indicator: &Indicator) -> Result<Value> {
             "data.srcuser",
             "data.dstuser",
             "data.win.eventdata.targetUserName",
+            "data.win.eventdata.user",
         ],
         Indicator::FileHash(_) => match value.len() {
             32 => &[
@@ -165,7 +167,8 @@ fn indicator_filter(indicator: &Indicator) -> Result<Value> {
         .collect();
 
     // Wazuh keeps the backslashes of Windows event data escaped, so the account
-    // `CORP\alice` is stored with two of them.
+    // `CORP\alice` is stored with two of them. A value copied from an alert has
+    // them already and matches the field list above.
     if let Indicator::User(_) = indicator {
         let stored = value.replace('\\', r"\\");
         should.push(json!({"term": {"data.win.eventdata.user": stored}}));
@@ -249,10 +252,15 @@ mod tests {
         let event: Value =
             serde_json::from_str(r#"{"user":"EXCHANGETEST\\\\Administrator"}"#).unwrap();
 
-        let user = Indicator::User(r"EXCHANGETEST\Administrator".into());
-        let clause = indicator_filter(&user).unwrap();
-        let should = clause["bool"]["should"].as_array().unwrap();
-        assert!(should.contains(&json!({"term": {"data.win.eventdata.user": event["user"]}})));
+        // The account name as people write it, and as copied from an alert.
+        let written = r"EXCHANGETEST\Administrator";
+        let copied = event["user"].as_str().unwrap();
+        for user in [written, copied] {
+            let clause = indicator_filter(&Indicator::User(user.into())).unwrap();
+            let should = clause["bool"]["should"].as_array().unwrap();
+            let expected = json!({"term": {"data.win.eventdata.user": event["user"]}});
+            assert!(should.contains(&expected), "{user}");
+        }
     }
 
     #[test]

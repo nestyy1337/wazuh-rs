@@ -148,9 +148,9 @@ impl InventoryQuery {
     ///   have it.
     /// - an IP address on either side of ports, or assigned in networks. A
     ///   listening socket matches too.
-    /// - a user in users, or as a member in groups. The match is case-sensitive.
-    ///   Names have no domain, and besides local accounts Wazuh can list
-    ///   directory accounts, so the same name can be another person.
+    /// - a user in users, or as a member in groups. The match is case-sensitive
+    ///   and needs the exact name that the endpoint reports. On Linux that can be a
+    ///   directory account, with or without a domain, such as `alice@example.org`.
     ///
     /// Any other combination fails the search instead of matching nothing.
     /// Use [`AlertQuery::indicator`](super::AlertQuery::indicator) for past events.
