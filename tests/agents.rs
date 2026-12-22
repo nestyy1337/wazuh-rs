@@ -13,7 +13,7 @@ fn agent(id: &str) -> AgentId {
 }
 
 #[tokio::test]
-async fn reconnects_and_scoped_restarts_keep_every_receipt() {
+async fn reconnects_and_node_restarts_keep_every_receipt() {
     let server = Server::start(|request| {
         assert_eq!(request.method, "PUT");
         assert_eq!(request.query["wait_for_complete"], "true");
@@ -22,11 +22,6 @@ async fn reconnects_and_scoped_restarts_keep_every_receipt() {
                 assert_eq!(request.query["agents_list"], "001,002");
                 Reply::json(200, batch(json!(["001", "002"]), 2))
             }
-            "/agents/group/team/restart" => Reply::json(200, json!({"error":2,"data":{
-                "affected_items":["001"],"total_affected_items":1,
-                "failed_items":[{"id":["002"],"error":{"code":1707,"message":"Agent is not active"}}],"total_failed_items":1
-            }})),
-            "/agents/group/empty/restart" => Reply::json(200, batch(json!([]), 0)),
             "/agents/node/worker/restart" => Reply::json(200, batch(json!(["003"]), 1)),
             _ => panic!("unexpected request"),
         }
@@ -39,23 +34,66 @@ async fn reconnects_and_scoped_restarts_keep_every_receipt() {
     let reconnected = agents.reconnect(&targets).await.unwrap();
     assert_eq!(reconnected.affected_items.len(), 2);
 
-    let group = agents.restart_group("team").await.unwrap();
-    assert_eq!(group.affected_items, [agent("001")]);
-    assert_eq!(group.failed_items[0].error.code, 1707);
-    assert!(agents.restart_group("empty").await.unwrap().is_success());
-
     let node = agents.restart_node_agents("worker").await.unwrap();
     assert_eq!(node.affected_items, [agent("003")]);
-    assert_eq!(server.requests().len(), 4);
+    assert_eq!(server.requests().len(), 2);
 
+    // Wazuh would restart every agent for `all`.
     for result in [
         agents.reconnect(&AgentTargets::one(agent("000"))).await,
-        agents.restart_group("../all").await,
         agents.restart_node_agents("").await,
+        agents.restart_node_agents("all").await,
+        agents.restart_node_agents("unknown").await,
     ] {
         assert!(matches!(result, Err(Error::InvalidInput { .. })));
     }
-    assert_eq!(server.requests().len(), 4);
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn group_members_excludes_groups_that_wazuh_matches_by_pattern() {
+    let server = Server::start(|request| {
+        assert_eq!(request.path, "/groups/web_1/agents");
+        assert_eq!(request.query["select"], "id,group");
+        // `LIKE '%,web_1,%'` selects all of these.
+        let agents = [
+            json!({"id":"001","group":["default","web_1"]}),
+            json!({"id":"002","group":["web-1"]}),
+            json!({"id":"003","group":["WEB_1"]}),
+            json!({"id":"004","group":["web_1"]}),
+            json!({"id":"005","group":["web","1"]}),
+        ];
+        let offset: usize = request.query["offset"].parse().unwrap();
+        let page = &agents[offset..agents.len().min(offset + 3)];
+        Reply::json(200, batch(json!(page), agents.len()))
+    })
+    .await;
+
+    let client = server.manager();
+    let members = client.agents().group_members("web_1").await.unwrap();
+    assert_eq!(members, [agent("001"), agent("004")]);
+    assert_eq!(server.requests().len(), 2);
+
+    assert!(client.agents().group_members("../all").await.is_err());
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn an_ungrouped_filter_cannot_escape_the_group_condition() {
+    let server = Server::start(|request| {
+        assert_eq!(request.path, "/agents/no_group");
+        // Wazuh sends `id!=000;group=null;` in front, where `;` is `and`.
+        assert_eq!(request.query["q"], "(name=web,name=db)");
+        Reply::json(200, batch(json!([]), 0))
+    })
+    .await;
+
+    let client = server.manager();
+    let query = Query::new().wql("name=web,name=db");
+    client.agents().ungrouped(&query).await.unwrap();
+    let pages = client.agents().ungrouped_pages(query);
+    pages.items().try_collect::<Vec<_>>().await.unwrap();
+    assert_eq!(server.requests().len(), 2);
 }
 
 #[tokio::test]
@@ -77,15 +115,12 @@ async fn enrollment_states_when_an_existing_agent_may_be_replaced() {
                 assert_eq!(request.body["id"], "007");
                 assert_eq!(request.body["ip"], "any");
                 assert_eq!(request.body["key"], json!(raw));
-                if force["enabled"] == true {
-                    assert_eq!(
-                        force,
-                        &json!({"enabled":true,"disconnected_time":{"enabled":false},"after_registration_time":"0s"})
-                    );
-                } else {
-                    assert_eq!(force, &json!({"enabled":false}));
-                }
+                assert_eq!(force, &json!({"enabled":false}));
             }
+            ("/agents", "forced") => assert_eq!(
+                force,
+                &json!({"enabled":true,"disconnected_time":{"enabled":false},"after_registration_time":"0s"})
+            ),
             _ => panic!("unexpected request"),
         }
         Reply::json(200, json!({"error":0,"data":{"id":"007","key":line}}))
@@ -99,14 +134,17 @@ async fn enrollment_states_when_an_existing_agent_may_be_replaced() {
         .register_replacing("rebuilt", "any", &ReplaceExisting::new())
         .await
         .unwrap();
-
-    let import = AgentImport::from_enrollment_key(&registration.key).unwrap();
-    assert!(!format!("{import:?}").contains("0123456789abcdef"));
-    agents.insert(&import, None).await.unwrap();
     let replace = ReplaceExisting::new()
         .even_if_connected()
         .registered_for(Duration::ZERO);
-    let inserted = agents.insert(&import, Some(&replace)).await.unwrap();
+    agents
+        .register_replacing("forced", "any", &replace)
+        .await
+        .unwrap();
+
+    let import = AgentImport::from_enrollment_key(&registration.key).unwrap();
+    assert!(!format!("{import:?}").contains("0123456789abcdef"));
+    let inserted = agents.insert(&import).await.unwrap();
     assert_eq!(inserted.id, agent("007"));
     assert_eq!(server.requests().len(), 4);
 }

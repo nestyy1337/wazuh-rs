@@ -116,6 +116,15 @@ def routes(methods, name, seen=(), content_kind=None):
     if found:
         require(len(found) == 1, f"expected one dispatch in {name}; review coverage mapping")
         return found[0]
+    # A method that only streams a collection names its path in `pages(vec![...], query)`.
+    streams = [code(call.child_by_field_name("arguments").named_children[0])
+               for call in walk(body, "call_expression") if field_call(call)[0] == "pages"]
+    if streams:
+        require(len(streams) == 1, f"expected one page stream in {name}")
+        path = re.fullmatch(r"vec!\[(.*?),?\s*\]", streams[0], re.DOTALL)
+        require(path is not None, f"review page stream in {name}")
+        parts = [part.strip().removesuffix(".into()") for part in path[1].split(",")]
+        return [("GET", [part[1:-1] if part.startswith('"') else None for part in parts])]
     delegates = [method for call in walk(body, "call_expression")
                  for method, receiver in [field_call(call)] if receiver is not None and code(receiver) == "self"
                  and f'{name.split(".")[0]}.{method}' in methods]

@@ -327,6 +327,13 @@
         "Agents.groups"
       ]
     },
+    "GET /groups/{group_id}/agents": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:group_members_excludes_groups_that_wazuh_matches_by_pattern",
+      "methods": [
+        "Agents.group_members"
+      ]
+    },
     "GET /groups/{group_id}/configuration": {
       "source": "src/manager/agents.rs",
       "test": "tests/soc.rs:agent_management_and_detection_workflows_match_the_contract",
@@ -768,23 +775,16 @@
         "Agents.assign_group_many_with_mode"
       ]
     },
-    "PUT /agents/group/{group_id}/restart": {
-      "source": "src/manager/agents.rs",
-      "test": "tests/agents.rs:reconnects_and_scoped_restarts_keep_every_receipt",
-      "methods": [
-        "Agents.restart_group"
-      ]
-    },
     "PUT /agents/node/{node_id}/restart": {
       "source": "src/manager/agents.rs",
-      "test": "tests/agents.rs:reconnects_and_scoped_restarts_keep_every_receipt",
+      "test": "tests/agents.rs:reconnects_and_node_restarts_keep_every_receipt",
       "methods": [
         "Agents.restart_node_agents"
       ]
     },
     "PUT /agents/reconnect": {
       "source": "src/manager/agents.rs",
-      "test": "tests/agents.rs:reconnects_and_scoped_restarts_keep_every_receipt",
+      "test": "tests/agents.rs:reconnects_and_node_restarts_keep_every_receipt",
       "methods": [
         "Agents.reconnect"
       ]

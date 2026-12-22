@@ -1,15 +1,16 @@
 //! Manager `/agents` and `/groups` operations, including enrollment and active settings.
 
-use super::protocol::target_params;
+use super::protocol::{node_name, target_params};
 use crate::{
     Acknowledgement, AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
     SecretString, manager::pagination::Pages, protocol::wazuh_time, transport::segment,
 };
 use base64::Engine;
+use futures_util::TryStreamExt;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fmt, time::Duration};
+use std::{collections::BTreeMap, fmt, future::ready, time::Duration};
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,10 +185,11 @@ pub struct Registration {
     pub key: SecretString,
 }
 
-/// When a new enrollment may remove an agent that has the same name, IP or ID.
+/// When [`Agents::register_replacing`] may remove an agent with the same name or IP.
 ///
-/// By default the old agent must be registered and disconnected for more than an
-/// hour. The new agent gets its own ID, so past alerts stay under the old one.
+/// By default the old agent must be registered for at least an hour and, if it
+/// ever connected, disconnected for at least an hour. The new agent gets its own
+/// ID, so past alerts stay under the old one.
 #[derive(Debug, Clone, Copy)]
 #[must_use]
 pub struct ReplaceExisting {
@@ -211,6 +213,8 @@ impl ReplaceExisting {
     }
 
     /// Requires the old agent to be disconnected for this long, in whole seconds.
+    /// The manager does not apply this to an agent that never connected. Only
+    /// [`Self::registered_for`] protects one that is still being installed.
     pub fn disconnected_for(mut self, duration: Duration) -> Self {
         self.disconnected_for = Some(duration);
         self
@@ -229,8 +233,8 @@ impl ReplaceExisting {
     }
 }
 
-/// The `force` object. It is always sent: without it the manager applies the
-/// policy in its own `<auth><force>` settings, which can replace an agent.
+/// The `force` object. It is always sent: an insert without it follows defaults
+/// that differ between versions and can replace an agent.
 fn force(replace: Option<&ReplaceExisting>) -> Value {
     let Some(replace) = replace else {
         return json!({"enabled": false});
@@ -405,6 +409,7 @@ impl Agents<'_> {
     ///
     /// `GET /agents/no_group`. RBAC: `agent:read`.
     pub async fn ungrouped(self, query: &Query) -> Result<Batch<Agent>> {
+        let query = query.clone().parenthesized();
         self.0
             .batch(Method::GET, &["agents", "no_group"], &query.params()?, None)
             .await
@@ -412,8 +417,10 @@ impl Agents<'_> {
 
     /// Streams [`Self::ungrouped`] from the query offset, stopping after a failed batch.
     pub fn ungrouped_pages(self, query: Query) -> Pages<Agent> {
-        self.0
-            .pages(vec!["agents".into(), "no_group".into()], query)
+        self.0.pages(
+            vec!["agents".into(), "no_group".into()],
+            query.parenthesized(),
+        )
     }
 
     /// Reads enrollment identity without requesting inventory or configuration fields.
@@ -425,13 +432,20 @@ impl Agents<'_> {
     /// another agent has the same name or IP.
     ///
     /// `POST /agents`. RBAC: `agent:create`.
-    /// An immediate read can briefly report item error 1701 (agent does not exist).
+    ///
+    /// The manager answers before it has stored the agent. For a moment a read or
+    /// removal can fail with item error 1701 or 1731, and a replacement as a
+    /// duplicate. Wait until [`Self::get`] returns the agent before changing it.
     pub async fn register(self, name: &str, ip: &str) -> Result<Registration> {
         self.create(name, ip, None).await
     }
 
-    /// Registers an agent like [`Self::register`], first removing an agent with the
-    /// same name or IP if it meets the conditions.
+    /// Registers an agent like [`Self::register`], first removing agents with the
+    /// same name or IP that meet the conditions.
+    ///
+    /// The manager handles the IP first and then the name. This can remove two
+    /// agents, if one has the IP and another the name. It can also fail after
+    /// removing the first, if the second does not meet the conditions.
     ///
     /// `POST /agents`. RBAC: `agent:create`.
     pub async fn register_replacing(
@@ -460,18 +474,20 @@ impl Agents<'_> {
             .await
     }
 
-    /// Enrolls an agent under its existing ID and key. Without `replace` it fails
-    /// when another agent has the same ID, name or IP.
+    /// Enrolls an agent under its existing ID and key. Fails when another agent has
+    /// the same ID, name or IP.
+    ///
+    /// To replace such an agent, [`remove`](Self::remove) it first and wait until
+    /// [`get`](Self::get) answers with item error 1701. Wazuh can replace an agent
+    /// here by itself, but with a reused ID it then deletes the new agent from its
+    /// database while reporting success, so this method never asks for that.
     ///
     /// The endpoint must also be pointed at this manager. The agent stays
-    /// registered on the old one until you remove it there.
+    /// registered on the old one until you remove it there. With `debug2` logging
+    /// the manager writes the key to its API log.
     ///
     /// `POST /agents/insert`. RBAC: `agent:create`.
-    pub async fn insert(
-        self,
-        agent: &AgentImport,
-        replace: Option<&ReplaceExisting>,
-    ) -> Result<Registration> {
+    pub async fn insert(self, agent: &AgentImport) -> Result<Registration> {
         self.0
             .data(
                 Method::POST,
@@ -482,7 +498,7 @@ impl Agents<'_> {
                     "name": agent.name,
                     "ip": agent.ip,
                     "key": agent.key.expose_secret(),
-                    "force": force(replace),
+                    "force": force(None),
                 })),
             )
             .await
@@ -532,30 +548,43 @@ impl Agents<'_> {
             .await
     }
 
-    /// Restarts the current members of a group. The manager resolves them, so
-    /// this has no limit on the number of agents. Disconnected members are item
-    /// failures. A group without agents gives an empty, successful batch.
+    /// Reads the agents that belong to exactly this group. To restart a group, pass
+    /// them to [`AgentTargets::selected`] and send each of its
+    /// [`chunks`](AgentTargets::chunks) to [`Self::restart`].
     ///
-    /// `PUT /agents/group/{group_id}/restart`. RBAC: `group:read`, `agent:read`,
-    /// `agent:restart`.
-    pub async fn restart_group(self, group: &str) -> Result<Batch<AgentId>> {
+    /// Wazuh's own `PUT /agents/group/{group_id}/restart` is left out, because it
+    /// can restart agents outside the group. It compares names with SQL `LIKE`,
+    /// where `_` matches any character and case is ignored: `web_1` also selects
+    /// `web-1` and `WEB_1`. This method drops such agents from the answer.
+    ///
+    /// `GET /groups/{group_id}/agents`. RBAC: `group:read`, `agent:read`.
+    pub async fn group_members(self, group: &str) -> Result<Vec<AgentId>> {
         segment("group", group)?;
         self.0
-            .batch(
-                Method::PUT,
-                &["agents", "group", group, "restart"],
-                &[("wait_for_complete".into(), "true".into())],
-                None,
+            .pages(
+                vec!["groups".into(), group.into(), "agents".into()],
+                Query::new().select("id,group"),
             )
+            .items()
+            .try_filter(|agent: &Agent| ready(agent.group.iter().any(|name| name == group)))
+            .map_ok(|agent| agent.id)
+            .try_collect()
             .await
     }
 
     /// Restarts the agents that report to one cluster node, not the node itself.
     /// A disabled cluster is an error.
     ///
+    /// The manager leaves out agents that are not connected without reporting them,
+    /// so a successful batch can be empty. [`Self::restart`] does report them.
+    ///
     /// `PUT /agents/node/{node_id}/restart`. RBAC: `cluster:read`, `agent:restart`.
     pub async fn restart_node_agents(self, node: &str) -> Result<Batch<AgentId>> {
-        segment("node", node)?;
+        node_name(node)?;
+        // The manager drops a filter for `all` and would restart every agent.
+        if node == "all" {
+            return Err(Error::invalid("node", "cannot be `all`"));
+        }
         self.0
             .batch(
                 Method::PUT,
