@@ -470,9 +470,10 @@ impl Security<'_> {
     }
 
     /// Replaces the token lifetime and RBAC mode, and revokes the tokens of all
-    /// users, with the same limits on a cluster as [`Self::revoke_all_tokens`].
-    /// Later requests also behave as described there. An error can arrive after the
-    /// settings changed.
+    /// users. On a cluster it skips disconnected nodes, and a node that fails can go
+    /// unreported, as with [`Self::revoke_all_tokens`]. Unlike there, it does not
+    /// matter which nodes the user may see. Later requests behave as described
+    /// there. An error can arrive after the settings changed.
     ///
     /// This always sends both fields. The manager stores only what it receives: an
     /// omitted field makes it reject valid tokens and returns to its default at
