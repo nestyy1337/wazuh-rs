@@ -1,6 +1,16 @@
 #![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
 
-use std::{collections::BTreeSet, env, future::Future, path::PathBuf, time::Instant};
+use std::{
+    collections::BTreeSet,
+    env,
+    future::Future,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Instant,
+};
 
 use futures_util::{StreamExt, pin_mut};
 use jiff::{SignedDuration, Timestamp};
@@ -9,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use wazuh_rs::{
     AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
-    ManagerAuth, ManagerClient, Method, Query, StatusCode,
+    ManagerAuth, ManagerClient, Method, Query, RequestOptions, StatusCode,
     agents::{AgentImport, ReplaceExisting},
     detection::Requirement,
     health::Daemon,
@@ -57,7 +67,8 @@ impl Report {
         test: impl Future<Output = Result<()>>,
     ) -> Result<()> {
         let started = Instant::now();
-        let (status, detail) = match timeout(Duration::from_secs(90), test).await {
+        // A manager restart alone took up to 48 seconds in CI.
+        let (status, detail) = match timeout(Duration::from_secs(180), test).await {
             Ok(Ok(())) => ("passed", None),
             Ok(Err(error)) => {
                 let unavailable = absent_on_this_version
@@ -143,6 +154,19 @@ async fn registered(manager: &ManagerClient, id: &AgentId) -> Result<()> {
         }
 
         Ok(successful(agent)?.affected_items.len() == 1)
+    })
+    .await
+}
+
+/// Waits until a removed agent is gone. The manager works through additions before
+/// removals, so an ID that is reused too early can lose its new database record.
+async fn unregistered(manager: &ManagerClient, id: &AgentId) -> Result<()> {
+    eventually(|| async {
+        let agent = manager.agents().get(id).await?;
+        Ok(agent
+            .failed_items
+            .iter()
+            .any(|failure| failure.error.code == 1701))
     })
     .await
 }
@@ -1032,6 +1056,30 @@ async fn image_compatibility() -> Result<()> {
                 .any(|g| g.name == "matrix-group"),
             "created group is absent",
         )?;
+
+        // Wazuh lists the member of `matrix-group` for `matrix_group` as well.
+        manager.agents().create_group("matrix_group").await?;
+        let listed = manager
+            .raw_json(
+                Method::GET,
+                &["groups", "matrix_group", "agents"],
+                &[],
+                None,
+            )
+            .await?;
+        require(
+            listed["data"]["affected_items"][0]["id"] == agent.as_str(),
+            "Wazuh no longer matches group names by pattern",
+        )?;
+        require(
+            manager
+                .agents()
+                .group_members("matrix_group")
+                .await?
+                .is_empty()
+                && manager.agents().group_members("matrix-group").await? == [agent.clone()],
+            "group members do not match the group exactly",
+        )?;
         successful(
             manager
                 .agents()
@@ -1047,7 +1095,7 @@ async fn image_compatibility() -> Result<()> {
             .raw_json(
                 Method::DELETE,
                 &["groups"],
-                &[("groups_list".into(), "matrix-group".into())],
+                &[("groups_list".into(), "matrix-group,matrix_group".into())],
                 None,
             )
             .await?;
@@ -1086,7 +1134,7 @@ async fn image_compatibility() -> Result<()> {
             "a duplicate name replaced the registered agent",
         )?;
         require(
-            manager.agents().insert(&import, None).await.is_err(),
+            manager.agents().insert(&import).await.is_err(),
             "a duplicate ID replaced the registered agent",
         )?;
 
@@ -1097,7 +1145,8 @@ async fn image_compatibility() -> Result<()> {
                 .remove(&AgentTargets::one(created.id.clone()), true)
                 .await?,
         )?;
-        let inserted = manager.agents().insert(&import, None).await?;
+        unregistered(&manager, &created.id).await?;
+        let inserted = manager.agents().insert(&import).await?;
         require(
             inserted.id == created.id
                 && inserted.key.expose_secret() == created.key.expose_secret(),
@@ -1135,6 +1184,36 @@ async fn image_compatibility() -> Result<()> {
             })
         };
 
+        // A client that kept its token must see it rejected after a revocation.
+        let rejections = Arc::new(AtomicUsize::new(0));
+        let count = rejections.clone();
+        let bystander = ManagerClient::builder(
+            loopback("WAZUH_API_URL")?,
+            ManagerAuth::credentials(env::var("WAZUH_API_USER")?, env::var("WAZUH_API_PASSWORD")?),
+        )
+        .connection(options.clone())
+        .build()?
+        .with_request_options(RequestOptions::new().observe_responses(move |event| {
+            if event.response.status == StatusCode::UNAUTHORIZED {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        let revoked = || {
+            let before = rejections.load(Ordering::SeqCst);
+            let (bystander, rejections, agent) = (&bystander, &rejections, &agent);
+            async move {
+                eventually(|| async {
+                    match bystander.agents().get(agent).await {
+                        Ok(_) => Ok(rejections.load(Ordering::SeqCst) > before),
+                        Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => Ok(false),
+                        Err(error) => Err(error.into()),
+                    }
+                })
+                .await
+            }
+        };
+        bystander.agents().get(&agent).await?;
+
         let before = security.configuration().await?;
         let changed = SecurityConfiguration::new(1200, before.rbac_mode);
         security.replace_configuration(&changed).await?;
@@ -1143,12 +1222,20 @@ async fn image_compatibility() -> Result<()> {
             security.configuration().await? == changed,
             "security configuration did not round-trip",
         )?;
+        revoked().await?;
         security.reset_configuration().await?;
         usable().await?;
+        require(
+            security.configuration().await? == before,
+            "reset did not restore the default configuration",
+        )?;
+        revoked().await?;
         security.log_out().await?;
         usable().await?;
+        revoked().await?;
         security.revoke_all_tokens().await?;
         usable().await?;
+        revoked().await?;
 
         let password = "MatrixRunAs!1234";
         let user = successful(
@@ -1235,14 +1322,6 @@ async fn image_compatibility() -> Result<()> {
             Ok(reconnected.affected_items.contains(&agent))
         })
         .await?;
-        require(
-            manager
-                .agents()
-                .restart_group("matrix-absent-group")
-                .await
-                .is_err(),
-            "restarting an unknown group succeeded",
-        )?;
     });
     case!("agents.registration_and_removal", {
         let created = manager

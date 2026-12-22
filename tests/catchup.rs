@@ -11,7 +11,8 @@ use wazuh_rs::{
     content::ContentKind,
     health::Daemon,
     indexer::{
-        AlertQuery, CveId, Indicator, InventoryKind, InventoryQuery, TimeRange, VulnerabilityQuery,
+        AlertQuery, CveId, Indicator, InventoryDocument, InventoryKind, InventoryQuery, TimeRange,
+        VulnerabilityQuery,
     },
     indexer_security::{IndexPermission, RoleDefinition, RoleMappingDefinition, UserDefinition},
     poll::{WaitOptions, WaitOutcome},
@@ -539,11 +540,11 @@ impl Fixture {
             }
         })
         .await?;
-        // Every index an enrolled Linux agent fills, with a field that proves the
-        // document decoded into its typed form.
+        // Every index the agent container fills, with a field that proves the
+        // document decoded into its typed form. Services are missing, because
+        // syscollector reads them over D-Bus and the container has none.
         for kind in [
             InventoryKind::Processes,
-            InventoryKind::Services,
             InventoryKind::Users,
             InventoryKind::Groups,
             InventoryKind::System,
@@ -559,8 +560,18 @@ impl Fixture {
                     let document = &hit.source;
                     let host = document.host.as_ref();
                     let network = document.network.as_ref();
+                    // The compatibility suite left its own documents for this agent.
                     hit.index.starts_with(prefix)
+                        && !hit.index.ends_with("wazuh-rs-fixture")
                         && match kind {
+                            InventoryKind::Processes => document
+                                .process
+                                .as_ref()
+                                .is_some_and(|process| process.name.is_some()),
+                            InventoryKind::Users => document
+                                .user
+                                .as_ref()
+                                .is_some_and(|user| user.name.is_some()),
                             InventoryKind::Groups => document
                                 .group
                                 .as_ref()
@@ -578,7 +589,7 @@ impl Fixture {
                                 .interface
                                 .as_ref()
                                 .is_some_and(|interface| interface.name.is_some()),
-                            _ => true,
+                            _ => false,
                         }
                 })),
                 Err(Error::Http {
@@ -610,8 +621,18 @@ impl Fixture {
                     .indicator(&Indicator::Ip(address.parse()?)),
             )
             .await?;
-        if holders.hits.hits.is_empty() {
-            return Err("address lookup found no endpoint".into());
+        let holds_address = |document: &InventoryDocument| {
+            let network = document.network.as_ref();
+            network.is_some_and(|network| network.ip.as_ref() == Some(&address))
+        };
+        if holders.hits.hits.is_empty()
+            || !holders
+                .hits
+                .hits
+                .iter()
+                .all(|hit| holds_address(&hit.source))
+        {
+            return Err("address lookup did not return exactly its holders".into());
         }
         println!(
             "native dpkg inventory: agent={}, version={expected}",
@@ -1039,6 +1060,15 @@ impl Fixture {
             || initial.affected_items[0].status.as_deref() != Some("active")
         {
             return Err("upgrade agent does not match the enrolled source version".into());
+        }
+        let outdated = successful(self.manager.agents().outdated(&Query::new()).await?)?;
+        if !outdated.affected_items.iter().any(|item| item.id == *agent)
+            || outdated
+                .affected_items
+                .iter()
+                .any(|item| item.id == self.agent)
+        {
+            return Err("outdated agents do not match the enrolled versions".into());
         }
 
         let accepted = successful(
