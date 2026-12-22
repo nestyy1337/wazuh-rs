@@ -3,7 +3,8 @@
 use crate::{
     Acknowledgement, AgentId, Batch, Error, ManagerClient, Method, RequestBody, Result,
     manager::poll::{self, Observation, WaitOptions, WaitOutcome},
-    transport::segment,
+    manager::protocol::batch_from,
+    transport::{JsonResponse, segment},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -228,7 +229,8 @@ impl Configuration<'_> {
 
     /// Reads the complete `ossec.conf` as text with `raw=true`.
     ///
-    /// `GET /manager/configuration`. RBAC: `manager:read`.
+    /// `GET /manager/configuration`. RBAC: `manager:read`, or `cluster:read` when
+    /// clustering is enabled.
     pub async fn manager(self) -> Result<String> {
         self.0
             .raw(
@@ -242,11 +244,20 @@ impl Configuration<'_> {
             .await
     }
 
-    /// Uploads complete ossec.conf content. No automatic restart is performed.
+    /// Uploads complete `ossec.conf` content without restarting the manager.
+    ///
+    /// The manager validates the file and restores the previous one if that
+    /// fails. The rejection is an [`Error::PartialBatch`] whose item failure has
+    /// the reason. For an invalid setting that is usually code 1908 with the
+    /// parser's message. On success `extra["data"]` names the node that stored it.
+    ///
+    /// `PUT /manager/configuration`. RBAC: `manager:update_config`, or
+    /// `cluster:update_config` when clustering is enabled.
     pub async fn replace_manager(self, xml: &str) -> Result<Acknowledgement> {
         require_content(xml)?;
-        self.0
-            .acknowledged_body(
+        let response = self
+            .0
+            .response_json(
                 Method::PUT,
                 &["manager", "configuration"],
                 &[],
@@ -255,7 +266,8 @@ impl Configuration<'_> {
                     content_type: "application/octet-stream",
                 }),
             )
-            .await
+            .await?;
+        uploaded(response)
     }
 
     /// Checks the manager's stored configuration, not arbitrary supplied XML.
@@ -355,6 +367,17 @@ fn nodes_query(nodes: &[&str]) -> Result<Vec<(String, String)>> {
         Vec::new()
     } else {
         vec![("nodes_list".into(), nodes.join(","))]
+    })
+}
+
+/// One file goes to one node, so a failed item means nothing was replaced.
+fn uploaded(response: JsonResponse) -> Result<Acknowledgement> {
+    let data = response.value.get("data").cloned();
+    let batch: Batch<String> = batch_from(response)?.into_result()?;
+
+    Ok(Acknowledgement {
+        message: batch.message,
+        extra: data.map(|data| ("data".into(), data)).into_iter().collect(),
     })
 }
 

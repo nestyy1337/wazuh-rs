@@ -166,8 +166,9 @@ pub enum Error {
         message: &'static str,
         response: Option<Box<ResponseMetadata>>,
     },
-    /// Item failures surfaced by [`crate::Batch::into_result`] or item traversal.
-    #[error("item traversal stopped on a failed batch, API code {code}")]
+    /// Item failures surfaced by [`crate::Batch::into_result`], item traversal or a
+    /// rejected configuration. `failed_items` has the reasons.
+    #[error("the manager reported {total_failed_items} failed items, API code {code}")]
     #[non_exhaustive]
     PartialBatch {
         code: u64,
@@ -486,11 +487,10 @@ impl Error {
     }
 }
 
+/// The manager gave up on the request after `intervals.request_timeout` (10
+/// seconds by default). Match the code: the text is in `detail` and can change.
 fn wazuh_timeout(body: &serde_json::Value) -> bool {
-    matches!(
-        body.get("details").and_then(serde_json::Value::as_str),
-        Some("Timeout executing API request" | "Timeout executing API request.")
-    )
+    body.get("error").and_then(serde_json::Value::as_u64) == Some(3021)
 }
 
 pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {

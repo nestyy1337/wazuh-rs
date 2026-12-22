@@ -95,7 +95,7 @@ async fn triage_prioritizes_critical_vulnerabilities_before_limiting_hits() {
 async fn triage_retains_structured_diagnostics_without_logging_response_values() {
     let manager = Server::start(|request| {
         if request.path == "/sca/001" {
-            Reply::json(500, json!({"error":1000,"message":"Wazuh internal error","details":"Timeout executing API request","token":"echoed-secret"}))
+            Reply::json(500, json!({"title":"Wazuh Internal Error","detail":"Timeout executing API request","error":3021,"token":"echoed-secret"}))
         } else {
             Reply::json(200, batch(json!([]), 0))
         }
@@ -111,7 +111,7 @@ async fn triage_retains_structured_diagnostics_without_logging_response_values()
         .unwrap();
     let serialized = serde_json::to_value(&report).unwrap();
     assert_eq!(serialized["policies"]["diagnostics"]["http_status"], 500);
-    assert_eq!(serialized["policies"]["diagnostics"]["api_code"], 1000);
+    assert_eq!(serialized["policies"]["diagnostics"]["api_code"], 3021);
     assert_eq!(serialized["policies"]["diagnostics"]["timed_out"], true);
     assert_eq!(
         serialized["failed_checks"]["diagnostics"],
@@ -120,7 +120,7 @@ async fn triage_retains_structured_diagnostics_without_logging_response_values()
     assert!(!serialized.to_string().contains("echoed-secret"));
     assert!(!format!("{report:?}").contains("echoed-secret"));
     assert!(
-        matches!(report.policies.source_error(), Some(Error::Http { body, .. }) if body["details"] == "Timeout executing API request" && body["token"] == "echoed-secret")
+        matches!(report.policies.source_error(), Some(Error::Http { body, .. }) if body["detail"] == "Timeout executing API request" && body["token"] == "echoed-secret")
     );
     let Section::Unavailable { error, .. } = &report.policies else {
         panic!("policies should be unavailable")
@@ -423,7 +423,7 @@ async fn triage_uses_a_lightweight_agent_identity_projection() {
             } else {
                 Reply::json(
                     500,
-                    json!({"error":1000,"details":"Timeout executing API request"}),
+                    json!({"title":"Wazuh Internal Error","detail":"Timeout executing API request","error":3021}),
                 )
             }
         } else {

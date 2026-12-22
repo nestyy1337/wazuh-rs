@@ -75,6 +75,10 @@ impl ActiveResponse<'_> {
     ///
     /// `PUT /active-response`. RBAC: `active-response:command`.
     /// An accepted command need not run, even on a connected agent during a reload.
+    ///
+    /// The manager queries each agent before sending, so allow for the number of
+    /// targets with [`RequestOptions::request_timeout`](crate::RequestOptions::request_timeout)
+    /// (30 seconds by default). A timeout leaves delivery unknown.
     pub async fn dispatch(
         self,
         targets: &AgentTargets,

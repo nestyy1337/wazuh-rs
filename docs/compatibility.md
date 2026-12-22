@@ -18,7 +18,8 @@ Both clients use rustls. The tested AWS-LC defaults prefer hybrid `X25519MLKEM76
 
 - Both clients require HTTPS by default, reject credentials in URLs and disable redirects. Add a private CA with `ConnectionOptions::root_certificate_pem` rather than disabling verification.
 - Defaults per client are 16 concurrent attempts, 8 MiB per response, a 5-second connect timeout and a 30-second request timeout. Consume or drop raw responses to release their permits. `RequestOptions::operation_timeout` also covers queueing, authentication, retries and body reads. Use an absolute `deadline` to bound multiple pages.
-- Retryable reads get up to two retries by default. Writes are never retried on transport errors, timeouts or transient server errors. With manager credentials, an explicit HTTP 401 can trigger one replay with a fresh JWT, including for writes.
+- Operations on `AgentTargets` ask the manager to wait for completion, so a large dispatch is limited by the client's timeouts and not by the manager's 10 seconds. A cluster still ends requests that it forwards to another node after 200 seconds. Raise `RequestOptions::request_timeout` for many agents.
+- Retryable reads get up to two retries by default. Advancing an indexer scroll is not retryable, not even as a raw GET. Writes are never retried on transport errors, timeouts or transient server errors. With manager credentials, an explicit HTTP 401 can trigger one replay with a fresh JWT, including for writes.
 - `Error::Transport` distinguishes a request known not to have been sent from uncertain delivery. For uncertain writes, read back the state before deciding whether to retry. Error bodies, headers and decode details may contain secrets even when the displayed error does not.
 
 Enable the optional `tracing` feature to record route templates, request IDs, attempts, status and timing without credentials, headers or bodies.

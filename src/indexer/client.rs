@@ -154,7 +154,8 @@ impl IndexerClient {
         Self(self.0.clone(), options)
     }
 
-    /// Raw same-origin JSON request. Only GET/HEAD retry transient HTTP errors.
+    /// Raw same-origin JSON request. Only GET/HEAD retry transient failures, except
+    /// `_search/scroll`, where a repeated request would skip a page.
     pub async fn raw_json(
         &self,
         method: Method,
@@ -162,11 +163,12 @@ impl IndexerClient {
         query: &[(String, String)],
         body: Option<&Value>,
     ) -> Result<Value> {
-        let safe = method == Method::GET || method == Method::HEAD;
+        let safe = replay_safe(&method, path);
         Ok(self.request(method, path, query, body, safe).await?.value)
     }
 
     /// Sends a same-origin request and defers status checks to the bounded body readers.
+    /// Retries like [`Self::raw_json`].
     pub async fn raw(
         &self,
         method: Method,
@@ -174,7 +176,7 @@ impl IndexerClient {
         query: &[(String, String)],
         body: Option<RequestBody<'_>>,
     ) -> Result<HttpResponse> {
-        let safe = method == Method::GET || method == Method::HEAD;
+        let safe = replay_safe(&method, path);
         self.0
             .transport
             .send(
@@ -320,4 +322,10 @@ impl IndexerClient {
         )
         .await
     }
+}
+
+/// The indexer also accepts GET to advance a scroll. If the answer is lost, a
+/// repeated request returns the page after it.
+fn replay_safe(method: &Method, path: &[&str]) -> bool {
+    (*method == Method::GET || *method == Method::HEAD) && !path.starts_with(&["_search", "scroll"])
 }

@@ -90,6 +90,50 @@ async fn token_expiration_is_refreshed_before_the_next_request() {
 }
 
 #[tokio::test]
+async fn oversized_target_lists_are_rejected_unsent_and_can_be_split() {
+    let server = Server::start(|_| Reply::json(200, batch(json!([]), 0))).await;
+    let client = server.manager();
+    let ids = |count: usize| (1..=count).map(|id| AgentId::new(format!("{id:010}")).unwrap());
+
+    let targets = AgentTargets::selected(ids(AgentTargets::MAX_PER_REQUEST + 1)).unwrap();
+    assert!(matches!(
+        client.agents().restart(&targets).await,
+        Err(Error::InvalidInput {
+            field: "agents",
+            ..
+        })
+    ));
+    assert!(server.requests().is_empty());
+
+    let sets: Vec<_> = targets.chunks().collect();
+    assert_eq!(
+        sets.iter().map(|set| set.ids().len()).collect::<Vec<_>>(),
+        [1000, 1]
+    );
+    for set in &sets {
+        client.agents().restart(set).await.unwrap();
+    }
+    let sent: Vec<_> = server
+        .requests()
+        .iter()
+        .flat_map(|request| {
+            let list = &request.query["agents_list"];
+            // Commas are percent-encoded on the wire. The manager reads 16 KiB.
+            assert!(list.replace(',', "%2C").len() < 14 * 1024);
+            list.split(',').map(str::to_owned).collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        targets
+            .ids()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
 async fn partial_and_total_batch_failures_survive_http_200() {
     let server = Server::start(|_| Reply::json(200, json!({"error":2,"message":"partial","data":{
         "affected_items":["001"],"total_affected_items":1,
@@ -103,6 +147,8 @@ async fn partial_and_total_batch_failures_survive_http_200() {
     assert_eq!(result.failed_items[0].id, vec![json!("999")]);
     assert_eq!(result.affected_items[0].as_str(), "001");
     assert_eq!(server.requests()[0].query["agents_list"], "001,999");
+    // Without this the manager drops the receipts of a slow dispatch after 10 seconds.
+    assert_eq!(server.requests()[0].query["wait_for_complete"], "true");
     let server = Server::start(|_| Reply::json(200, json!({"error":1,"data":{
         "affected_items":[],"total_affected_items":0,
         "failed_items":[{"id":["001","999"],"error":{"code":1701,"message":"missing"}}],"total_failed_items":2

@@ -65,7 +65,8 @@ impl AlertQuery {
 
     /// Matches an exact term in any of the stock fields for the indicator.
     /// IPs and usernames use source, destination and Windows event fields.
-    /// Hashes use the FIM before/after fields, `data.virustotal` and `data`.
+    /// Hashes use the FIM before/after fields, the `VirusTotal` integration's
+    /// fields and `data`. That integration records MD5 and SHA-1 only.
     /// Use [`Self::filter`] for deployment-specific mappings.
     pub fn indicator(mut self, indicator: &Indicator) -> Self {
         if let Some(filter) = self.invalid.record(indicator_filter(indicator)) {
@@ -127,19 +128,27 @@ fn indicator_filter(indicator: &Indicator) -> Result<Value> {
             "data.dstuser",
             "data.win.eventdata.targetUserName",
         ],
-        Indicator::FileHash(_) => {
-            let algorithm = match value.len() {
-                32 => "md5",
-                40 => "sha1",
-                _ => "sha256",
-            };
-            &[
-                &format!("syscheck.{algorithm}_after"),
-                &format!("syscheck.{algorithm}_before"),
-                &format!("data.virustotal.{algorithm}"),
-                &format!("data.{algorithm}"),
-            ]
-        }
+        Indicator::FileHash(_) => match value.len() {
+            32 => &[
+                "syscheck.md5_after",
+                "syscheck.md5_before",
+                "data.virustotal.source.md5",
+                "data.md5",
+            ],
+            // `virustotal.sha1` is only present when VirusTotal knows the file.
+            40 => &[
+                "syscheck.sha1_after",
+                "syscheck.sha1_before",
+                "data.virustotal.source.sha1",
+                "data.virustotal.sha1",
+                "data.sha1",
+            ],
+            _ => &[
+                "syscheck.sha256_after",
+                "syscheck.sha256_before",
+                "data.sha256",
+            ],
+        },
     };
     let should: Vec<_> = fields
         .iter()
@@ -201,6 +210,16 @@ mod tests {
                 clause["bool"]["should"][0]["term"][format!("syscheck.{algorithm}_after")],
                 "ab".repeat(length / 2)
             );
+        }
+
+        // `integrations/virustotal.py` nests the scanned file's hashes in `source`.
+        for (length, field) in [
+            (32, "data.virustotal.source.md5"),
+            (40, "data.virustotal.source.sha1"),
+        ] {
+            let clause = indicator_filter(&Indicator::FileHash("a".repeat(length))).unwrap();
+            let should = clause["bool"]["should"].as_array().unwrap();
+            assert!(should.iter().any(|term| !term["term"][field].is_null()));
         }
 
         assert!(indicator_filter(&Indicator::FileHash("z".repeat(32))).is_err());

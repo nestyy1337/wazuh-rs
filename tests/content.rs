@@ -56,6 +56,28 @@ async fn file_lifecycles_preserve_content_and_use_upstream_content_types() {
 }
 
 #[tokio::test]
+async fn a_rejected_manager_configuration_keeps_the_manager_reason() {
+    let server = Server::start(|_| {
+        Reply::json(200, json!({"error":1,"message":"Could not update configuration","data":{
+            "affected_items":[],"total_affected_items":0,
+            "failed_items":[{"id":["manager"],"error":{"code":1908,"message":"Error validating configuration: (1235)"}}],"total_failed_items":1
+        }}))
+    })
+    .await;
+
+    let error = server
+        .manager()
+        .configuration()
+        .replace_manager("<ossec_config/>")
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, Error::PartialBatch { failed_items, .. } if failed_items[0].error.code == 1908)
+    );
+}
+
+#[tokio::test]
 async fn configuration_replacement_is_full_content_without_hidden_reload() {
     let xml = "<agent_config><!-- retained --><localfile><location>/tmp/probe</location><log_format>syslog</log_format></localfile></agent_config>";
     let server =
@@ -75,7 +97,11 @@ async fn configuration_replacement_is_full_content_without_hidden_reload() {
                             "application/octet-stream"
                         }
                     );
-                    Reply::json(200, json!({"error":0,"message":"uploaded"}))
+                    if request.path.starts_with("/groups") {
+                        Reply::json(200, json!({"error":0,"message":"uploaded"}))
+                    } else {
+                        Reply::json(200, batch(json!(["manager"]), 1))
+                    }
                 }
                 ("GET", "/manager/configuration/validation") => Reply::json(
                     200,
@@ -93,7 +119,8 @@ async fn configuration_replacement_is_full_content_without_hidden_reload() {
         .await
         .unwrap();
     assert_eq!(client.configuration().manager().await.unwrap(), xml);
-    client.configuration().replace_manager(xml).await.unwrap();
+    let uploaded = client.configuration().replace_manager(xml).await.unwrap();
+    assert_eq!(uploaded.extra["data"]["affected_items"], json!(["manager"]));
     assert_eq!(
         client
             .configuration()

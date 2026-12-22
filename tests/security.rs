@@ -86,7 +86,7 @@ async fn current_identity_and_privilege_discovery_keep_native_shapes() {
     let server=Server::start(|request| {
         assert_eq!(request.method,"GET");
         match request.path.as_str() {
-            "/security/users/me" => Reply::json(200,batch(json!([{"id":100,"username":"reader","roles":[{"id":101,"name":"agent-reader","policies":[{"id":102,"name":"read-agent","policy":{"actions":["agent:read"],"resources":["agent:id:001"],"effect":"allow"}}]}]}]),1)),
+            "/security/users/me" => Reply::json(200,batch(json!([{"id":100,"username":"reader","roles":[{"id":101,"name":"agent-reader","policies":[{"id":102,"name":"read-agent","policy":{"actions":["agent:read"],"resources":["agent:id:001"],"effect":"allow"}}],"rules":[{"id":103,"name":"map-reader","rule":{"FIND":{"username":"reader"}}}],"future":true}]}]),1)),
             "/security/users/me/policies" => Reply::json(200,json!({"error":0,"data":{"rbac_mode":"white","agent:read":{"agent:id:001":"allow"},"security:read":{"*:*:*":"deny"}}})),
             "/security/actions" => { assert_eq!(request.query["endpoint"],"GET /agents"); Reply::json(200,json!({"error":0,"data":{"agent:read":{"description":"read agents","resources":["agent:id"],"related_endpoints":["GET /agents"],"example":{"effect":"allow"},"future":true}}})) },
             "/security/resources" => { assert_eq!(request.query["resource"],"agent:id"); Reply::json(200,json!({"error":0,"data":{"agent:id":{"description":"agent identifiers","future":true}}})) },
@@ -95,12 +95,17 @@ async fn current_identity_and_privilege_discovery_keep_native_shapes() {
     }).await;
     let client = server.manager();
     let security = client.security();
-    assert_eq!(
-        security.current_user().await.unwrap().affected_items[0].roles[0].policies[0]
-            .id
-            .get(),
-        102
-    );
+    let user = security
+        .current_user()
+        .await
+        .unwrap()
+        .affected_items
+        .remove(0);
+    let role = &user.roles[0];
+    assert_eq!(role.policies[0].id.get(), 102);
+    assert_eq!(role.rules[0].id.get(), 103);
+    assert_eq!(role.rules[0].rule["FIND"]["username"], "reader");
+    assert_eq!(role.extra["future"], true);
     let policies = security.effective_policies().await.unwrap();
     assert_eq!(policies.rbac_mode, "white");
     assert!(matches!(

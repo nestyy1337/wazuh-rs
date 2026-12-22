@@ -85,6 +85,14 @@ impl AgentRef {
 pub struct AgentTargets(Vec<AgentId>);
 
 impl AgentTargets {
+    /// The most agents one manager request can name.
+    ///
+    /// IDs travel in the URL. The manager's HTTP server can reject a request
+    /// whose line and headers exceed 16 KiB, depending on how the network
+    /// splits it. This count stays below that even for ten-digit IDs, with
+    /// room for a token and the other parameters.
+    pub const MAX_PER_REQUEST: usize = 1000;
+
     /// Defers the check for manager ID `000` until the request is built.
     pub fn one(id: AgentId) -> Self {
         Self(vec![id])
@@ -105,6 +113,16 @@ impl AgentTargets {
 
     pub fn ids(&self) -> &[AgentId] {
         &self.0
+    }
+
+    /// Splits the targets into sets of at most [`Self::MAX_PER_REQUEST`].
+    ///
+    /// Send one request per set. Earlier sets stay affected if a later request
+    /// fails, so keep each receipt.
+    pub fn chunks(&self) -> impl Iterator<Item = Self> + '_ {
+        self.0
+            .chunks(Self::MAX_PER_REQUEST)
+            .map(|ids| Self(ids.to_vec()))
     }
 
     pub(crate) fn checked_ids(&self) -> Result<&[AgentId]> {

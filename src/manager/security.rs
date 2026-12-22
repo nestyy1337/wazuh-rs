@@ -284,6 +284,8 @@ pub struct CurrentUser {
     pub allow_run_as: bool,
     #[serde(default)]
     pub roles: Vec<EffectiveRole>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -293,8 +295,11 @@ pub struct EffectiveRole {
     pub name: String,
     #[serde(default)]
     pub policies: Vec<Policy>,
+    /// The mapping rules that can grant this role to a `run_as` login.
     #[serde(default)]
-    pub rule: Option<Value>,
+    pub rules: Vec<MappingRule>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
