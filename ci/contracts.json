@@ -732,6 +732,27 @@
         "Agents.assign_group_many_with_mode"
       ]
     },
+    "PUT /agents/group/{group_id}/restart": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:reconnects_and_scoped_restarts_keep_every_receipt",
+      "methods": [
+        "Agents.restart_group"
+      ]
+    },
+    "PUT /agents/node/{node_id}/restart": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:reconnects_and_scoped_restarts_keep_every_receipt",
+      "methods": [
+        "Agents.restart_node_agents"
+      ]
+    },
+    "PUT /agents/reconnect": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:reconnects_and_scoped_restarts_keep_every_receipt",
+      "methods": [
+        "Agents.reconnect"
+      ]
+    },
     "PUT /agents/restart": {
       "source": "src/manager/agents.rs",
       "test": "tests/manager.rs:partial_and_total_batch_failures_survive_http_200",

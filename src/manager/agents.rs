@@ -214,6 +214,55 @@ impl Agents<'_> {
             )
             .await
     }
+    /// Asks agents to drop their manager connection and connect again, without
+    /// restarting. Reports dispatch like [`Self::restart`].
+    ///
+    /// `PUT /agents/reconnect`. RBAC: `agent:reconnect`.
+    pub async fn reconnect(self, targets: &AgentTargets) -> Result<Batch<AgentId>> {
+        self.0
+            .batch(
+                Method::PUT,
+                &["agents", "reconnect"],
+                &target_params(targets)?,
+                None,
+            )
+            .await
+    }
+
+    /// Restarts the current members of a group. The manager resolves them, so
+    /// this has no limit on the number of agents. Disconnected members are item
+    /// failures. A group without agents gives an empty, successful batch.
+    ///
+    /// `PUT /agents/group/{group_id}/restart`. RBAC: `group:read`, `agent:read`,
+    /// `agent:restart`.
+    pub async fn restart_group(self, group: &str) -> Result<Batch<AgentId>> {
+        segment("group", group)?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["agents", "group", group, "restart"],
+                &[("wait_for_complete".into(), "true".into())],
+                None,
+            )
+            .await
+    }
+
+    /// Restarts the agents that report to one cluster node, not the node itself.
+    /// A disabled cluster is an error.
+    ///
+    /// `PUT /agents/node/{node_id}/restart`. RBAC: `cluster:read`, `agent:restart`.
+    pub async fn restart_node_agents(self, node: &str) -> Result<Batch<AgentId>> {
+        segment("node", node)?;
+        self.0
+            .batch(
+                Method::PUT,
+                &["agents", "node", node, "restart"],
+                &[("wait_for_complete".into(), "true".into())],
+                None,
+            )
+            .await
+    }
+
     /// Reads one page of manager groups, not local OS groups.
     ///
     /// `GET /groups`. RBAC: `group:read`.

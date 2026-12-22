@@ -18,6 +18,7 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 - Added: per-node configuration with `Configuration::node`, `replace_node` and `validate_nodes`, and settings in use with `active_manager` and `active_node`.
 - Added: token revocation with `Security::log_out` and `revoke_all_tokens`, and login settings with `configuration`, `replace_configuration` and `reset_configuration`.
 - Added: `ManagerAuth::run_as` logs in with an authorization context, and `Security::set_run_as` allows it for a user.
+- Added: `Agents::reconnect`, `restart_group` and `restart_node_agents`.
 
 ## 0.1.0 (2026-12-12)
 
