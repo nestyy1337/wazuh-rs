@@ -112,7 +112,10 @@ impl Query {
         self.filter("sort", fields)
     }
 
-    /// Requests only these comma-separated fields. Include `id` when reading agents.
+    /// Requests only these comma-separated fields. Include the field that names an
+    /// item, such as `id` for agents or `filename` for lists, because the typed
+    /// models require it. With a `distinct` filter Wazuh leaves it out unless it is
+    /// selected.
     pub fn select(self, fields: impl Into<String>) -> Self {
         self.filter("select", fields)
     }

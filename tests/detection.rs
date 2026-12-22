@@ -69,6 +69,7 @@ async fn rule_and_list_catalogs_page_through_native_routes() {
 async fn events_are_bounded_sent_once_and_keep_partial_failures() {
     let server = Server::start(|request| {
         assert_eq!((request.method.as_str(), request.path.as_str()), ("POST", "/events"));
+        assert_eq!(request.query["wait_for_complete"], "true");
         if request.body["events"][0] == "unavailable" {
             return Reply::json(503, json!({"title":"unavailable"}));
         }

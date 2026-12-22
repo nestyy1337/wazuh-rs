@@ -320,8 +320,12 @@ impl<'a> Detection<'a> {
         )
     }
 
-    /// Reads one page of CDB lists with all their entries. Large lists can exceed
-    /// the response size limit, so filter by `filename` or lower the page size.
+    /// Reads one page of CDB lists with their entries. Large lists can exceed the
+    /// response size limit, so filter by `filename` or lower the page size.
+    ///
+    /// One list that Wazuh cannot parse, such as an empty file or one with a blank
+    /// line, fails the whole request with code 1800. Filter by the `filename` of
+    /// another list to read that one.
     ///
     /// `GET /lists`. RBAC: `lists:read`.
     pub async fn lists(self, query: &Query) -> Result<Batch<CdbList>> {
@@ -335,14 +339,20 @@ impl<'a> Detection<'a> {
         self.0.pages(vec!["lists".into()], query)
     }
 
-    /// Sends 1 to 100 log lines to analysisd as real events. Unlike
-    /// [`Self::logtest`], matching rules raise alerts and can trigger active
+    /// Sends 1 to 100 log lines to analysisd as real events. Unlike with
+    /// [`Self::logtest`], matching rules can raise alerts and trigger active
     /// responses.
     ///
     /// The alerts belong to the manager (agent 000) with location `API-Webhook`.
     /// The batch repeats the events that were queued, which does not mean they
-    /// matched a rule. By default the manager allows 30 of these requests per
-    /// minute.
+    /// matched a rule. Events over about 65,500 bytes are item failures with code
+    /// 1012, and identical ones share one failure. The manager allows at most 30 of
+    /// these requests per minute.
+    ///
+    /// The client never repeats a request that may have queued events. After an
+    /// error some can still be queued, so sending them again can duplicate alerts.
+    /// Only an HTTP 401, which the manager sends before it reads the events, leads
+    /// to a new login and one more attempt.
     ///
     /// `POST /events`. RBAC: `event:ingest`.
     pub async fn send_events(self, events: &[impl AsRef<str>]) -> Result<Batch<String>> {
@@ -357,7 +367,9 @@ impl<'a> Detection<'a> {
             .batch(
                 Method::POST,
                 &["events"],
-                &[],
+                // Without this the manager gives up after 10 seconds, but keeps
+                // queueing. The caller would not learn what was sent.
+                &[("wait_for_complete".into(), "true".into())],
                 Some(&json!({"events": events})),
             )
             .await
