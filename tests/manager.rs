@@ -103,6 +103,8 @@ async fn partial_and_total_batch_failures_survive_http_200() {
     assert_eq!(result.failed_items[0].id, vec![json!("999")]);
     assert_eq!(result.affected_items[0].as_str(), "001");
     assert_eq!(server.requests()[0].query["agents_list"], "001,999");
+    // Without this the manager drops the receipts of a slow dispatch after 10 seconds.
+    assert_eq!(server.requests()[0].query["wait_for_complete"], "true");
     let server = Server::start(|_| Reply::json(200, json!({"error":1,"data":{
         "affected_items":[],"total_affected_items":0,
         "failed_items":[{"id":["001","999"],"error":{"code":1701,"message":"missing"}}],"total_failed_items":2
