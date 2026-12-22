@@ -1224,7 +1224,7 @@ async fn image_compatibility() -> Result<()> {
             })
         };
 
-        // A client that kept its token must see it rejected after a revocation.
+        // A client that kept its token must see it rejected when all are revoked.
         let rejections = Arc::new(AtomicUsize::new(0));
         let count = rejections.clone();
         let bystander = ManagerClient::builder(
@@ -1270,9 +1270,11 @@ async fn image_compatibility() -> Result<()> {
             "reset did not restore the default configuration",
         )?;
         revoked().await?;
+        // No check that other tokens are rejected: up to 4.14.12 one of the two
+        // authentication processes can miss a logout. In CI on 4.14.11 an old
+        // token still worked after 80 seconds.
         security.log_out().await?;
         usable().await?;
-        revoked().await?;
         security.revoke_all_tokens().await?;
         usable().await?;
         revoked().await?;
