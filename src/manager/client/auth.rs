@@ -7,7 +7,7 @@ use crate::{
 use base64::Engine;
 use reqwest::{Method, header::HeaderValue};
 use serde_json::Value;
-use std::fmt;
+use std::{fmt, sync::atomic::Ordering};
 
 #[derive(Clone)]
 #[non_exhaustive]
@@ -65,9 +65,13 @@ impl ManagerAuth {
     /// is not null.
     ///
     /// A context that matches no rule still logs in, but without roles. In the
-    /// default RBAC mode `white` its later calls are denied. **In mode `black`
-    /// they are all allowed**, because `black` permits whatever no policy denies.
+    /// default RBAC mode `white` it is denied every call that needs a permission.
+    /// **In mode `black` it is allowed all of them**, because `black` permits
+    /// whatever no policy denies. In both modes it can call
+    /// [`Security::log_out`], which needs no permission and logs out everyone the
+    /// service account represents.
     ///
+    /// [`Security::log_out`]: crate::manager::security::Security::log_out
     /// [`Security::set_run_as`]: crate::manager::security::Security::set_run_as
     pub fn run_as(
         username: impl Into<String>,
@@ -134,6 +138,11 @@ impl ManagerClient {
         }
 
         let mut cached = self.0.token.lock().await;
+        if self.0.logged_out.swap(false, Ordering::AcqRel)
+            && let Some(token) = cached.as_mut()
+        {
+            token.expires_at = Some(0);
+        }
         if let Some(token) = cached.as_ref() {
             let fresh = token
                 .expires_at
@@ -191,10 +200,8 @@ impl ManagerClient {
     }
 
     /// Makes the next request log in again instead of using the cached token.
-    pub(in crate::manager) async fn forget_token(&self) {
-        if let Some(token) = self.0.token.lock().await.as_mut() {
-            token.expires_at = Some(0);
-        }
+    pub(in crate::manager) fn forget_token(&self) {
+        self.0.logged_out.store(true, Ordering::Release);
     }
 
     async fn login(&self, auth: &HeaderValue, operation: Operation) -> Result<HttpResponse> {

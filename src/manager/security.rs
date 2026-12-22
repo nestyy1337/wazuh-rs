@@ -388,14 +388,18 @@ impl Security<'_> {
             .await
     }
 
-    /// Revokes every token of the current user, including this client's. For a
+    /// Revokes the tokens of the current user, including this client's. For a
     /// [`ManagerAuth::run_as`](crate::ManagerAuth::run_as) client that user is the
     /// service account, so this logs out everyone it represents.
     ///
-    /// **Before Wazuh 4.14.8 this has no effect on a user without roles of its
-    /// own**, which is typical for such a service account. The manager reports
-    /// success, but the tokens stay valid until they expire. Use
-    /// [`Self::revoke_all_tokens`] there.
+    /// **Do not rely on this for a leaked token.** Use
+    /// [`Self::revoke_all_tokens`]. The manager reports success, but a token can
+    /// stay valid until it expires:
+    ///
+    /// - The manager checks tokens in two processes by default, each with its own
+    ///   cache. Up to 4.14.12, one of them can miss the revocation.
+    /// - Before 4.14.8, nothing is revoked for a user without roles of its own,
+    ///   which is typical for a run-as service account.
     ///
     /// A client with credentials logs in again on its next request. The manager
     /// compares whole seconds, so a token issued in the same second is rejected
@@ -414,19 +418,25 @@ impl Security<'_> {
             .await?;
 
         // The old token can still work, see above, so a 401 may never come.
-        self.0.forget_token().await;
+        self.0.forget_token();
         Ok(receipt)
     }
 
-    /// Revokes the tokens of all users on all nodes, including this client's.
-    /// Use it when an API credential leaked, after changing the password:
-    /// revoking does not stop anyone from logging in again.
+    /// Revokes the tokens of all users, including this client's. Use it when an API
+    /// credential leaked, after changing the password: revoking does not stop
+    /// anyone from logging in again.
+    ///
+    /// On a cluster this reaches the connected nodes that the user may see. Wazuh
+    /// does not report the others, whose tokens stay valid, so the user needs
+    /// `cluster:read` for every node. If one node fails, the call is an error
+    /// although others have revoked their tokens.
     ///
     /// The manager replaces its signing keys, so this covers every token. A client
     /// with credentials logs in again after the first HTTP 401. A request sent
     /// before all manager processes have the new keys can still fail with 401.
     ///
-    /// `PUT /security/user/revoke`. RBAC: `security:revoke`.
+    /// `PUT /security/user/revoke`. RBAC: `security:revoke`, and `cluster:read` when
+    /// clustering is enabled.
     pub async fn revoke_all_tokens(self) -> Result<Acknowledgement> {
         self.0
             .acknowledged(Method::PUT, &["security", "user", "revoke"], &[], None)
@@ -434,8 +444,8 @@ impl Security<'_> {
     }
 
     /// Allows or forbids [`ManagerAuth::run_as`](crate::ManagerAuth::run_as)
-    /// logins for a user and revokes the user's tokens, with the same exception
-    /// before Wazuh 4.14.8 as [`Self::log_out`].
+    /// logins for a user and revokes the user's tokens, with the same exceptions as
+    /// [`Self::log_out`].
     ///
     /// `PUT /security/users/{user_id}/run_as`. RBAC: `security:edit_run_as`.
     pub async fn set_run_as(self, user: SecurityId, allow: bool) -> Result<Batch<User>> {
@@ -458,8 +468,9 @@ impl Security<'_> {
             .await
     }
 
-    /// Replaces the token lifetime and RBAC mode, and revokes all tokens on all
-    /// nodes. Later requests behave as described in [`Self::revoke_all_tokens`].
+    /// Replaces the token lifetime and RBAC mode, and revokes the tokens of all
+    /// users on all connected nodes. Later requests behave as described in
+    /// [`Self::revoke_all_tokens`]. An error can arrive after the settings changed.
     ///
     /// This always sends both fields. The manager stores only what it receives: an
     /// omitted field makes it reject valid tokens and returns to its default at
@@ -486,9 +497,14 @@ impl Security<'_> {
             .await
     }
 
-    /// Restores the default token lifetime and RBAC mode, and revokes all tokens
-    /// on all nodes. Later requests behave as described in
-    /// [`Self::revoke_all_tokens`].
+    /// Restores the settings that the manager started with, and revokes tokens like
+    /// [`Self::replace_configuration`].
+    ///
+    /// **These are Wazuh's defaults only if the manager started with them.** At
+    /// startup Wazuh overwrites its defaults with the stored settings, so after a
+    /// restart a reset can keep mode `black` and still report success. To be sure
+    /// of the defaults, pass `SecurityConfiguration::new(900, RbacMode::White)` to
+    /// [`Self::replace_configuration`].
     ///
     /// `DELETE /security/config`. RBAC: `security:update_config`.
     pub async fn reset_configuration(self) -> Result<Acknowledgement> {

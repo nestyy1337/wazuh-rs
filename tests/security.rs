@@ -2,7 +2,10 @@ mod common;
 
 use common::{Reply, Server, batch};
 use serde_json::json;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 use wazuh_rs::{
     Error, ManagerAuth, ManagerClient, Query, SecretString, StatusCode,
     security::{Effect, Policy, PolicyDefinition, RbacMode, SecurityConfiguration, SecurityId},
@@ -331,11 +334,11 @@ async fn token_control_and_login_settings_use_native_routes() {
                 )
             }
             ("PUT", "/security/users/100/run_as") => {
-                assert_eq!(request.query["allow_run_as"], "true");
+                let allowed = request.query["allow_run_as"] == "true";
                 Reply::json(
                     200,
                     batch(
-                        json!([{"id":100,"username":"gateway","allow_run_as":true,"roles":[]}]),
+                        json!([{"id":100,"username":"gateway","allow_run_as":allowed,"roles":[]}]),
                         1,
                     ),
                 )
@@ -369,6 +372,8 @@ async fn token_control_and_login_settings_use_native_routes() {
     security.revoke_all_tokens().await.unwrap();
     let user = security.set_run_as(id(100), true).await.unwrap();
     assert_eq!(user.affected_items[0].allow_run_as, Some(true));
+    let user = security.set_run_as(id(100), false).await.unwrap();
+    assert_eq!(user.affected_items[0].allow_run_as, Some(false));
 
     // Changing one setting must not reset the other.
     let mut settings = security.configuration().await.unwrap();
@@ -376,7 +381,7 @@ async fn token_control_and_login_settings_use_native_routes() {
     settings.auth_token_exp_timeout = 300;
     security.replace_configuration(&settings).await.unwrap();
     security.reset_configuration().await.unwrap();
-    assert_eq!(server.requests().len(), 6);
+    assert_eq!(server.requests().len(), 7);
 
     settings.auth_token_exp_timeout = 29;
     assert!(matches!(
@@ -386,7 +391,7 @@ async fn token_control_and_login_settings_use_native_routes() {
             ..
         })
     ));
-    assert_eq!(server.requests().len(), 6);
+    assert_eq!(server.requests().len(), 7);
 }
 
 #[tokio::test]
@@ -487,4 +492,52 @@ async fn logging_out_drops_the_cached_token_even_if_the_manager_still_accepts_it
         .map(|request| request.authorization)
         .collect();
     assert_eq!(used, ["Bearer token-0", "Bearer token-1", "Bearer token-1"]);
+}
+
+#[tokio::test]
+async fn logging_out_does_not_wait_for_the_login_of_a_clone() {
+    let logins = AtomicUsize::new(0);
+    let server = Server::start(move |request| {
+        match (request.method.as_str(), request.path.as_str()) {
+            ("POST", "/security/user/authenticate") => {
+                let login = logins.fetch_add(1, Ordering::SeqCst);
+                let reply = json!({"data":{"token":format!("token-{login}")},"error":0});
+                // Only the login of the clone is slow.
+                let delay = Duration::from_millis(if login == 1 { 1_500 } else { 0 });
+                Reply::json(200, reply).delay(delay)
+            }
+            ("DELETE", "/security/user/authenticate") => {
+                Reply::json(200, json!({"message":"User was logged out","error":0}))
+                    .delay(Duration::from_millis(200))
+            }
+            ("GET", "/agents") if request.authorization == "Bearer token-0" => {
+                Reply::json(401, json!({"title":"Unauthorized"}))
+            }
+            ("GET", "/agents" | "/groups") => Reply::json(200, batch(json!([]), 0)),
+            _ => panic!("unexpected request"),
+        }
+    })
+    .await;
+    let client = server.manager_auth(ManagerAuth::credentials("gateway", "secret"));
+    client.agents().groups(&Query::new()).await.unwrap();
+
+    // The clone is rejected and logs in again while the logout is on its way.
+    let clone = client.clone();
+    let started = Instant::now();
+    let (elapsed, listed) = tokio::join!(
+        async {
+            client.security().log_out().await.unwrap();
+            started.elapsed()
+        },
+        async { clone.agents().list(&Query::new()).await },
+    );
+    assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+    listed.unwrap();
+
+    // The token of that login may be older than the logout, so it is not reused.
+    client.agents().list(&Query::new()).await.unwrap();
+    assert_eq!(
+        server.requests().last().unwrap().authorization,
+        "Bearer token-2"
+    );
 }

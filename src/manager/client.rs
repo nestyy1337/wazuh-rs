@@ -16,7 +16,11 @@ use auth::Token;
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::{Arc, atomic::AtomicBool},
+};
 use tokio::sync::Mutex;
 
 /// Clones share a connection pool, request permits and a manager JWT cache.
@@ -36,6 +40,9 @@ struct Inner {
     transport: Transport,
     auth: ManagerAuth,
     token: Mutex<Option<Token>>,
+    /// Set after a logout. A flag, because a login of a clone can hold `token`
+    /// for longer than the caller's deadline allows.
+    logged_out: AtomicBool,
 }
 
 #[must_use]
@@ -68,6 +75,7 @@ impl ManagerBuilder {
                 transport: Transport::new(&self.base, self.connection, routes::operation_name)?,
                 auth: self.auth,
                 token: Mutex::new(None),
+                logged_out: AtomicBool::new(false),
             }),
             RequestOptions::default(),
         ))
