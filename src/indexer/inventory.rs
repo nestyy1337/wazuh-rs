@@ -14,15 +14,17 @@
 //! # Find endpoints with a connection to an address
 //!
 //! ```no_run
+//! use serde_json::json;
 //! use std::net::IpAddr;
 //! use wazuh_rs::{
 //!     IndexerClient,
-//!     indexer::{Aggregation, Indicator, InventoryKind, InventoryQuery, SearchOptions, TermsAggregation},
+//!     indexer::{Aggregation, InventoryKind, InventoryQuery, SearchOptions, TermsAggregation},
 //! };
 //!
 //! async fn connected_endpoints(indexer: &IndexerClient, address: IpAddr) -> wazuh_rs::Result<TermsAggregation> {
 //!     let query = InventoryQuery::new(InventoryKind::Ports)
-//!         .indicator(&Indicator::Ip(address))
+//!         .filter(json!({"term": {"destination.ip": address}}))
+//!         .filter(json!({"term": {"interface.state": "established"}}))
 //!         .options(SearchOptions::new().aggregate("agents", Aggregation::terms("agent.id", 1000)));
 //!     indexer.search_inventory(&query).await?.aggregation("agents")
 //! }
@@ -45,7 +47,8 @@ pub enum InventoryKind {
     Users,
     BrowserExtensions,
     /// Open sockets. `source` is always the endpoint's own side and
-    /// `destination` the remote one, whoever opened the connection.
+    /// `destination` the remote one, whoever opened the connection. An agent whose
+    /// syscollector does not set `<ports all="yes">` reports only listening ones.
     Ports,
     /// Installed Windows updates.
     Hotfixes,
@@ -139,9 +142,13 @@ impl InventoryQuery {
 
     /// Matches an indicator in the current state of the endpoints:
     ///
-    /// - a SHA-256 file hash in browser extensions
-    /// - an IP address on either side of ports, or assigned in networks
-    /// - a user in users, or as a member in groups
+    /// - a SHA-256 hash in browser extensions. This is the hash of the extension's
+    ///   `manifest.json`, not of its package, and only Chromium-based browsers
+    ///   have it.
+    /// - an IP address on either side of ports, or assigned in networks. A
+    ///   listening socket matches too.
+    /// - a user in users, or as a member in groups. These are local accounts,
+    ///   without a domain, and the match is case-sensitive.
     ///
     /// Any other combination fails the search instead of matching nothing.
     /// Use [`AlertQuery::indicator`](super::AlertQuery::indicator) for past events.

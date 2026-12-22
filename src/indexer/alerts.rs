@@ -65,7 +65,8 @@ impl AlertQuery {
 
     /// Matches an exact term in any of the stock fields for the indicator.
     /// IPs and usernames use source, destination and Windows event fields,
-    /// including Sysmon network connections.
+    /// including those of Sysmon. Usernames are case-sensitive, and Sysmon records
+    /// them with the domain, such as `CORP\alice`.
     /// Hashes use the FIM before/after fields, the `VirusTotal` integration's
     /// fields and `data`. That integration records MD5 and SHA-1 only.
     /// Use [`Self::filter`] for deployment-specific mappings.
@@ -134,6 +135,7 @@ fn indicator_filter(indicator: &Indicator) -> Result<Value> {
             "data.srcuser",
             "data.dstuser",
             "data.win.eventdata.targetUserName",
+            "data.win.eventdata.user",
         ],
         Indicator::FileHash(_) => match value.len() {
             32 => &[
@@ -232,6 +234,13 @@ mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[test]
+    fn user_indicators_cover_sysmon() {
+        let clause = indicator_filter(&Indicator::User(r"CORP\alice".into())).unwrap();
+        let should = clause["bool"]["should"].as_array().unwrap();
+        assert!(should.contains(&json!({"term": {"data.win.eventdata.user": r"CORP\alice"}})));
     }
 
     #[test]
