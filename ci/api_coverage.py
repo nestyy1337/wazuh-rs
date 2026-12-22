@@ -16,7 +16,7 @@ ACCESSORS = {
 }
 # Login happens inside other calls, so its evidence is the kind of credentials used.
 LOGINS = {"ManagerClient.login": "ManagerAuth::credentials(", "ManagerClient.login_as": "ManagerAuth::run_as("}
-REQUESTS = {"batch", "batch_body", "data", "raw", "acknowledged", "acknowledged_body", "send", "read"}
+REQUESTS = {"batch", "batch_body", "response_json", "data", "raw", "acknowledged", "acknowledged_body", "send", "read"}
 
 
 def require(condition, message):
