@@ -14,7 +14,7 @@ ACCESSORS = {
     "indexer": "IndexerClient",
     "rootcheck": "Rootcheck", "mitre": "Mitre",
 }
-REQUESTS = {"batch", "batch_body", "data", "raw", "acknowledged", "acknowledged_body", "send", "read"}
+REQUESTS = {"batch", "batch_body", "response_json", "data", "raw", "acknowledged", "acknowledged_body", "send", "read"}
 
 
 def require(condition, message):
