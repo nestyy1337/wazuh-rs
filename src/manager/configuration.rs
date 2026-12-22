@@ -120,7 +120,8 @@ impl Configuration<'_> {
     /// only sets a flag and the reload happens later.
     /// There is no restart fallback.
     ///
-    /// `PUT /manager/analysisd/reload`. RBAC: `manager:read`, `manager:restart`.
+    /// `PUT /manager/analysisd/reload`. RBAC: `manager:read`, `manager:restart`, or
+    /// `cluster:read`, `cluster:restart` when clustering is enabled.
     pub async fn reload_analysisd(self) -> Result<Batch<ReloadReceipt>> {
         self.require_ruleset_support().await?;
         self.0
@@ -185,10 +186,10 @@ impl Configuration<'_> {
     /// Receipts have the same meaning as in [`Self::restart_manager`]. Check
     /// `failed_items` for nodes that did not accept the restart.
     ///
-    /// Wazuh 4.14 restarts the master after the other nodes. If the master then
-    /// refuses, for example because of missing permissions, the whole call is an
-    /// error although the other nodes are already restarting. Earlier versions
-    /// restart all nodes at the same time.
+    /// An error does not mean that nothing restarted. An internal error on one node
+    /// replaces the receipts of all others. Wazuh 4.14 also restarts the master
+    /// last, so if the master refuses, the other nodes are already restarting.
+    /// Earlier versions restart all nodes at the same time.
     ///
     /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
     pub async fn restart_nodes(self, nodes: &[&str]) -> Result<Batch<String>> {
@@ -199,8 +200,13 @@ impl Configuration<'_> {
         self.send_cluster_restart(&nodes_query(nodes)?).await
     }
 
-    /// Restarts all visible cluster nodes. Order, receipts and errors are the same
-    /// as in [`Self::restart_nodes`].
+    /// Restarts all cluster nodes that the user may see and restart. Order and
+    /// receipts are the same as in [`Self::restart_nodes`].
+    ///
+    /// **Success does not mean that every node restarted.** Wazuh leaves out nodes
+    /// without `cluster:restart` permission and does not report them. Compare
+    /// `affected_items` with the nodes you expect, or name them in
+    /// [`Self::restart_nodes`], which reports a denied node.
     ///
     /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
     pub async fn restart_all_nodes(self) -> Result<Batch<String>> {
@@ -403,7 +409,8 @@ impl Configuration<'_> {
 
     /// Uploads complete `ossec.conf` content to one node without restarting it.
     /// Nodes do not share this file. Rejections are reported as in
-    /// [`Self::replace_manager`].
+    /// [`Self::replace_manager`]. With debug logging the manager writes the
+    /// uploaded content, including any credentials in it, to its log.
     ///
     /// `PUT /cluster/{node_id}/configuration`. RBAC: `cluster:read`,
     /// `cluster:update_config`.

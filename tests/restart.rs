@@ -145,7 +145,18 @@ async fn node_configuration_targets_one_node() {
 
     assert!(config.node("../manager").await.is_err());
     assert!(config.replace_node("worker", " ").await.is_err());
+
+    // Wazuh would run these on the master.
     assert!(config.replace_node("unknown", xml).await.is_err());
+    assert!(config.node("unknown").await.is_err());
+    assert!(config.validate_nodes(&["unknown"]).await.is_err());
+    assert!(
+        config
+            .active_node("unknown", "analysis", "global")
+            .await
+            .is_err()
+    );
+    assert!(client.health().node_status("unknown").await.is_err());
     assert_eq!(server.requests().len(), 6);
 }
 
