@@ -1,6 +1,16 @@
 #![allow(clippy::too_many_lines, reason = "scenario tests read top to bottom")]
 
-use std::{collections::BTreeSet, env, future::Future, path::PathBuf, time::Instant};
+use std::{
+    collections::BTreeSet,
+    env,
+    future::Future,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Instant,
+};
 
 use futures_util::{StreamExt, pin_mut};
 use jiff::{SignedDuration, Timestamp};
@@ -9,17 +19,23 @@ use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use wazuh_rs::{
     AgentId, AgentTargets, Batch, ConnectionOptions, Error, IndexerAuth, IndexerClient,
-    ManagerAuth, ManagerClient, Method, Query, StatusCode,
+    ManagerAuth, ManagerClient, Method, Query, RequestOptions, StatusCode,
+    agents::{AgentImport, ReplaceExisting},
+    detection::Requirement,
     health::Daemon,
     indexer::{
         Aggregation, AlertQuery, CveId, DateHistogramAggregation, Indicator, InventoryKind,
         InventoryQuery, SearchOptions, SortOrder, TermsAggregation, TimeRange, VulnerabilityQuery,
     },
     response::ResponseCommand,
+    security::{Effect, PolicyDefinition, SecurityConfiguration},
     soc::{HuntQuery, Section, SocClient, TriageOptions},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// A manager restart alone took up to 48 seconds in CI.
+const CASE_LIMIT: Duration = Duration::from_secs(180);
 
 #[derive(Serialize)]
 struct Case {
@@ -54,7 +70,7 @@ impl Report {
         test: impl Future<Output = Result<()>>,
     ) -> Result<()> {
         let started = Instant::now();
-        let (status, detail) = match timeout(Duration::from_secs(90), test).await {
+        let (status, detail) = match timeout(CASE_LIMIT, test).await {
             Ok(Ok(())) => ("passed", None),
             Ok(Err(error)) => {
                 let unavailable = absent_on_this_version
@@ -77,7 +93,7 @@ impl Report {
                     }),
                 )
             }
-            Err(_) => ("failed", Some("case exceeded 90 seconds".into())),
+            Err(_) => ("failed", Some("case exceeded its time limit".into())),
         };
         println!("{name}: {status} {}", detail.as_deref().unwrap_or_default());
         self.cases.push(Case {
@@ -120,6 +136,59 @@ where
         sleep(Duration::from_secs(2)).await;
     }
     Err("expected fixture state was not observed within 80 seconds".into())
+}
+
+/// Waits until the manager can read an agent that was registered a moment ago.
+///
+/// The key file and the agent database can get a new agent after the response.
+/// Until then a removal fails with 1701 or 1731 and a replacement with a duplicate
+/// name. For reads only 1701 means "not yet"; anything else fails.
+async fn registered(manager: &ManagerClient, id: &AgentId) -> Result<()> {
+    eventually(|| async {
+        let agent = manager.agents().get(id).await?;
+        if !agent.failed_items.is_empty()
+            && agent
+                .failed_items
+                .iter()
+                .all(|failure| failure.error.code == 1701)
+        {
+            return Ok(false);
+        }
+
+        Ok(successful(agent)?.affected_items.len() == 1)
+    })
+    .await
+}
+
+/// Waits until a removed agent is gone. The manager works through additions before
+/// removals, so an ID that is reused too early can lose its new database record.
+async fn unregistered(manager: &ManagerClient, id: &AgentId) -> Result<()> {
+    eventually(|| async {
+        let agent = manager.agents().get(id).await?;
+        Ok(agent
+            .failed_items
+            .iter()
+            .any(|failure| failure.error.code == 1701))
+    })
+    .await
+}
+
+fn rejected<T>(result: std::result::Result<T, Error>) -> bool {
+    result.is_err_and(|error| error.status() == Some(StatusCode::BAD_REQUEST))
+}
+
+fn denied<T>(result: std::result::Result<T, Error>) -> bool {
+    result.is_err_and(|error| error.status() == Some(StatusCode::FORBIDDEN))
+}
+
+/// Whether an error is expected while the manager restarts or its API comes back.
+fn restarting(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Transport { .. } | Error::Api { code: 1017, .. }
+    ) || error
+        .status()
+        .is_some_and(|status| status.is_server_error())
 }
 
 fn loopback(variable: &str) -> Result<String> {
@@ -886,16 +955,17 @@ async fn image_compatibility() -> Result<()> {
             "triage did not retain expected inventory availability",
         )?;
     });
+    // Reads the alerts that the manager indexes itself, not the seeded fixtures.
+    let ingestion = IndexerClient::builder(
+        loopback("WAZUH_INDEXER_URL")?,
+        IndexerAuth::basic(
+            env::var("WAZUH_INDEXER_USER")?,
+            env::var("WAZUH_INDEXER_PASSWORD")?,
+        ),
+    )
+    .connection(options.clone())
+    .build()?;
     case!("ingestion.fim_alert", {
-        let ingestion = IndexerClient::builder(
-            loopback("WAZUH_INDEXER_URL")?,
-            IndexerAuth::basic(
-                env::var("WAZUH_INDEXER_USER")?,
-                env::var("WAZUH_INDEXER_PASSWORD")?,
-            ),
-        )
-        .connection(options)
-        .build()?;
         let query = AlertQuery::new(time)
             .agent(&agent)
             .filter(json!({"term":{"syscheck.path":"/fixtures/fim/known-file"}}));
@@ -917,6 +987,69 @@ async fn image_compatibility() -> Result<()> {
                 }))
         })
         .await?;
+    });
+    case!("detection.catalogs_and_event_injection", {
+        let detection = manager.detection();
+        let groups = successful(
+            detection
+                .rule_groups(&Query::new().filter("search", "wazuh_rs"))
+                .await?,
+        )?;
+        require(
+            groups
+                .affected_items
+                .iter()
+                .any(|group| group == "wazuh_rs"),
+            "fixture rule group missing",
+        )?;
+        for (requirement, filter) in [
+            (Requirement::PciDss, "pci_dss"),
+            (Requirement::Nist80053, "nist-800-53"),
+            (Requirement::Mitre, "mitre"),
+        ] {
+            let covered = successful(detection.rule_requirements(requirement, &query).await?)?;
+            let id = covered
+                .affected_items
+                .iter()
+                .find(|id| !id.starts_with('$'))
+                .ok_or("stock rules cover no requirement of this framework")?;
+
+            // An ID from another framework would match no rule.
+            let tagged = Query::new().filter(filter, id).limit(1);
+            require(
+                !successful(detection.rules(&tagged).await?)?
+                    .affected_items
+                    .is_empty(),
+                "a listed requirement belongs to another framework",
+            )?;
+        }
+        let lists = successful(
+            detection
+                .lists(&Query::new().filter("filename", "audit-keys"))
+                .await?,
+        )?;
+        require(
+            lists.affected_items[0]
+                .items
+                .iter()
+                .any(|entry| entry.key == "audit-wazuh-w" && entry.value == "write"),
+            "CDB list entries missing",
+        )?;
+
+        let started = Timestamp::now() - SignedDuration::from_secs(5);
+        let sent = successful(
+            detection
+                .send_events(&[r#"{"wazuh_rs_fixture":"known-event"}"#])
+                .await?,
+        )?;
+        require(sent.affected_items.len() == 1, "event was not queued")?;
+        let window = TimeRange::new(started, started + SignedDuration::from_mins(5))?;
+        let alerts = AlertQuery::new(window)
+            .agent(&AgentId::new("000")?)
+            .rule("110001")
+            .filter(json!({"term":{"location":"API-Webhook"}}));
+        eventually(|| async { Ok(!ingestion.search_alerts(&alerts).await?.hits.hits.is_empty()) })
+            .await?;
     });
     case!("groups.lifecycle_and_configuration", {
         manager.agents().create_group("matrix-group").await?;
@@ -942,6 +1075,30 @@ async fn image_compatibility() -> Result<()> {
                 .any(|g| g.name == "matrix-group"),
             "created group is absent",
         )?;
+
+        // Wazuh lists the member of `matrix-group` for `matrix_group` as well.
+        manager.agents().create_group("matrix_group").await?;
+        let listed = manager
+            .raw_json(
+                Method::GET,
+                &["groups", "matrix_group", "agents"],
+                &[],
+                None,
+            )
+            .await?;
+        require(
+            listed["data"]["affected_items"][0]["id"] == agent.as_str(),
+            "Wazuh no longer matches group names by pattern",
+        )?;
+        require(
+            manager
+                .agents()
+                .group_members("matrix_group")
+                .await?
+                .is_empty()
+                && manager.agents().group_members("matrix-group").await? == [agent.clone()],
+            "group members do not match the group exactly",
+        )?;
         successful(
             manager
                 .agents()
@@ -957,11 +1114,255 @@ async fn image_compatibility() -> Result<()> {
             .raw_json(
                 Method::DELETE,
                 &["groups"],
-                &[("groups_list".into(), "matrix-group".into())],
+                &[("groups_list".into(), "matrix-group,matrix_group".into())],
                 None,
             )
             .await?;
         require(deleted["error"] == 0, "fixture group cleanup failed")?;
+    });
+    case!("agents.fleet_summaries", {
+        let status = manager.agents().status_summary().await?;
+        require(
+            status.connection.active >= 1 && status.connection.total >= status.connection.active,
+            "status summary does not count the fixture agent",
+        )?;
+        let overview = manager.agents().overview().await?;
+        require(
+            overview.agent_status.connection.total == status.connection.total
+                && overview.agent_os.iter().any(|os| os.count > 0)
+                && overview.groups.iter().any(|group| group.name == "default")
+                && overview.last_registered_agent.len() == 1,
+            "fleet overview is incomplete",
+        )?;
+        let outdated = successful(manager.agents().outdated(&query).await?)?;
+        require(
+            outdated.affected_items.iter().all(|item| item.id != agent),
+            "an agent on the manager's version is listed as outdated",
+        )?;
+        let ungrouped = successful(manager.agents().ungrouped(&query).await?)?;
+        require(
+            ungrouped.affected_items.iter().all(|item| item.id != agent),
+            "an agent with a group is listed as ungrouped",
+        )?;
+
+        let node = overview
+            .nodes
+            .iter()
+            .find_map(|node| node.node_name.as_deref().filter(|name| *name != "unknown"))
+            .ok_or("fleet overview has no node")?;
+        let all = successful(manager.agents().list(&Query::new()).await?)?;
+        let expected: BTreeSet<_> = all
+            .affected_items
+            .into_iter()
+            .filter(|item| {
+                let own_node = item.extra.get("node_name").is_some_and(|name| name == node);
+                own_node && item.id.as_str() != "000"
+            })
+            .map(|item| item.id)
+            .collect();
+        let members = manager.agents().node_members(node).await?;
+        require(
+            expected.contains(&agent) && BTreeSet::from_iter(members) == expected,
+            "node members do not match the node",
+        )?;
+        require(
+            manager.agents().node_members("all").await?.is_empty()
+                && manager
+                    .agents()
+                    .node_members(&node.to_uppercase())
+                    .await?
+                    .is_empty(),
+            "node members include agents of another node",
+        )?;
+    });
+    case!("agents.import_and_replacement", {
+        let created = manager.agents().register("matrix-import", "any").await?;
+        let import = AgentImport::from_enrollment_key(&created.key)?;
+        require(
+            rejected(manager.agents().register("matrix-import", "any").await),
+            "a duplicate name replaced the registered agent",
+        )?;
+        require(
+            rejected(manager.agents().insert(&import).await),
+            "a duplicate ID replaced the registered agent",
+        )?;
+
+        registered(&manager, &created.id).await?;
+        successful(
+            manager
+                .agents()
+                .remove(&AgentTargets::one(created.id.clone()), true)
+                .await?,
+        )?;
+        unregistered(&manager, &created.id).await?;
+        let inserted = manager.agents().insert(&import).await?;
+        require(
+            inserted.id == created.id
+                && inserted.key.expose_secret() == created.key.expose_secret(),
+            "import changed the agent's ID or key",
+        )?;
+
+        registered(&manager, &inserted.id).await?;
+        let replace = ReplaceExisting::new().registered_for(Duration::ZERO);
+        let replacement = manager
+            .agents()
+            .register_replacing("matrix-import", "any", &replace)
+            .await?;
+        require(
+            replacement.id != created.id,
+            "replacement kept the old identity",
+        )?;
+        registered(&manager, &replacement.id).await?;
+        successful(
+            manager
+                .agents()
+                .remove(&AgentTargets::one(replacement.id), true)
+                .await?,
+        )?;
+    });
+    case!("security.tokens_run_as_and_settings", {
+        let security = manager.security();
+        // A token issued in the second of a revocation is rejected as well.
+        let usable = || {
+            eventually(|| async {
+                match manager.agents().get(&agent).await {
+                    Ok(_) => Ok(true),
+                    Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => Ok(false),
+                    Err(error) => Err(error.into()),
+                }
+            })
+        };
+
+        // A client that kept its token must see it rejected when all are revoked.
+        let rejections = Arc::new(AtomicUsize::new(0));
+        let count = rejections.clone();
+        let bystander = ManagerClient::builder(
+            loopback("WAZUH_API_URL")?,
+            ManagerAuth::credentials(env::var("WAZUH_API_USER")?, env::var("WAZUH_API_PASSWORD")?),
+        )
+        .connection(options.clone())
+        .build()?
+        .with_request_options(RequestOptions::new().observe_responses(move |event| {
+            if event.response.status == StatusCode::UNAUTHORIZED {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        let revoked = || {
+            let before = rejections.load(Ordering::SeqCst);
+            let (bystander, rejections, agent) = (&bystander, &rejections, &agent);
+            async move {
+                eventually(|| async {
+                    match bystander.agents().get(agent).await {
+                        Ok(_) => Ok(rejections.load(Ordering::SeqCst) > before),
+                        Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => Ok(false),
+                        Err(error) => Err(error.into()),
+                    }
+                })
+                .await
+            }
+        };
+        bystander.agents().get(&agent).await?;
+
+        let before = security.configuration().await?;
+        let changed = SecurityConfiguration::new(1200, before.rbac_mode);
+        security.replace_configuration(&changed).await?;
+        usable().await?;
+        require(
+            security.configuration().await? == changed,
+            "security configuration did not round-trip",
+        )?;
+        revoked().await?;
+        security.reset_configuration().await?;
+        usable().await?;
+        require(
+            security.configuration().await? == before,
+            "reset did not restore the default configuration",
+        )?;
+        revoked().await?;
+        security.revoke_all_tokens().await?;
+        usable().await?;
+        revoked().await?;
+
+        // Last, because it can revoke the token that the checks above watch. It
+        // does not have to: up to 4.14.12 one of the two authentication processes
+        // can miss a logout. In CI on 4.14.11 an old token still worked after 80
+        // seconds.
+        security.log_out().await?;
+        usable().await?;
+
+        let password = "MatrixRunAs!1234";
+        let user = successful(
+            security
+                .create_user("matrix-gateway", &password.into())
+                .await?,
+        )?
+        .affected_items
+        .remove(0);
+        let role = successful(security.create_role("matrix-run-as").await?)?
+            .affected_items
+            .remove(0);
+        let definition =
+            PolicyDefinition::new(Effect::Allow, ["agent:read"], [format!("agent:id:{agent}")])?;
+        let policy = successful(security.create_policy("matrix-run-as", &definition).await?)?
+            .affected_items
+            .remove(0);
+        let mapping = successful(
+            security
+                .create_mapping_rule("matrix-run-as", &json!({"MATCH":{"team":"matrix"}}))
+                .await?,
+        )?
+        .affected_items
+        .remove(0);
+        successful(security.assign_policies(role.id, &[policy.id]).await?)?;
+        successful(
+            security
+                .assign_mapping_rules(role.id, &[mapping.id])
+                .await?,
+        )?;
+
+        let acting_as = |team: &str| {
+            ManagerClient::builder(
+                loopback("WAZUH_API_URL")?,
+                ManagerAuth::run_as("matrix-gateway", password, json!({"team": team})),
+            )
+            .connection(options.clone())
+            .build()
+            .map_err(Into::into)
+        };
+        let member: Result<ManagerClient> = acting_as("matrix");
+        let member = member?;
+        require(
+            denied(member.agents().get(&agent).await),
+            "run-as worked before it was allowed",
+        )?;
+        let allowed = successful(security.set_run_as(user.id, true).await?)?;
+        require(
+            allowed.affected_items[0].allow_run_as == Some(true),
+            "run-as was not enabled",
+        )?;
+        eventually(|| async {
+            match member.agents().get(&agent).await {
+                Ok(batch) => Ok(successful(batch)?.affected_items.len() == 1),
+                Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await?;
+        let me = successful(member.security().current_user().await?)?;
+        require(
+            me.affected_items[0].roles[0].rules[0].id == mapping.id,
+            "current user lacks the mapping rule of its role",
+        )?;
+        let stranger: Result<ManagerClient> = acting_as("other");
+        require(
+            denied(stranger?.agents().get(&agent).await),
+            "a context without a matching rule received permissions",
+        )?;
+
+        successful(security.delete_users(&[user.id]).await?)?;
+        successful(security.delete_roles(&[role.id]).await?)?;
+        successful(security.delete_policies(&[policy.id]).await?)?;
+        successful(security.delete_mapping_rules(&[mapping.id]).await?)?;
     });
     case!("agents.restart_dispatch", {
         let restarted = successful(manager.agents().restart(&targets).await?)?;
@@ -969,6 +1370,11 @@ async fn image_compatibility() -> Result<()> {
             restarted.affected_items.contains(&agent),
             "restart dispatch omitted the fixture agent",
         )?;
+        eventually(|| async {
+            let reconnected = manager.agents().reconnect(&targets).await?;
+            Ok(reconnected.affected_items.contains(&agent))
+        })
+        .await?;
     });
     case!("agents.registration_and_removal", {
         let created = manager
@@ -979,22 +1385,7 @@ async fn image_compatibility() -> Result<()> {
             !created.key.expose_secret().is_empty(),
             "registration key missing",
         )?;
-        // A registered agent can take a moment to reach the agent database:
-        // CI on 4.14.11 read it back 10 ms after registration and got item
-        // failure 1701. Only that code means "not yet"; anything else fails.
-        eventually(|| async {
-            let registered = manager.agents().get(&created.id).await?;
-            if !registered.failed_items.is_empty()
-                && registered
-                    .failed_items
-                    .iter()
-                    .all(|failure| failure.error.code == 1701)
-            {
-                return Ok(false);
-            }
-            Ok(successful(registered)?.affected_items.len() == 1)
-        })
-        .await?;
+        registered(&manager, &created.id).await?;
         let removed = successful(
             manager
                 .agents()
@@ -1005,6 +1396,56 @@ async fn image_compatibility() -> Result<()> {
             removed.affected_items.contains(&created.id),
             "removal did not include the created agent",
         )?;
+    });
+
+    case!("manager.restart_and_active_configuration", {
+        let configuration = manager.configuration();
+        let original = configuration.manager().await?;
+        let changed = original.replacen("<logall>no</logall>", "<logall>yes</logall>", 1);
+        require(changed != original, "fixture has no logall setting")?;
+        require(
+            matches!(
+                configuration.replace_manager("<ossec_config><global><logall>maybe</logall></global></ossec_config>").await,
+                Err(Error::PartialBatch { failed_items, .. }) if failed_items[0].error.code == 1908
+            ),
+            "an invalid configuration was not rejected with its reason",
+        )?;
+        require(
+            configuration.manager().await? == original,
+            "a rejected configuration changed the stored file",
+        )?;
+
+        let active = || async {
+            let settings = configuration.active_manager("analysis", "global").await?;
+            Ok::<_, Error>(settings.into_result()?.affected_items[0]["global"]["logall"].clone())
+        };
+        configuration.replace_manager(&changed).await?;
+        require(
+            active().await? == "no",
+            "an upload changed the active settings without a restart",
+        )?;
+        let restarted = successful(configuration.restart_manager().await?)?;
+        require(
+            restarted.affected_items.len() == 1,
+            "restart receipt does not name the manager",
+        )?;
+        eventually(|| async {
+            match active().await {
+                Ok(logall) => Ok(logall == "yes"),
+                Err(Error::PartialBatch { .. }) => Ok(false),
+                Err(error) if restarting(&error) => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await?;
+        configuration.replace_manager(&original).await?;
+
+        // Later suites need the agent back.
+        eventually(|| async {
+            let current = successful(manager.agents().get(&agent).await?)?;
+            Ok(current.affected_items[0].status.as_deref() == Some("active"))
+        })
+        .await?;
     });
 
     report.completed = true;

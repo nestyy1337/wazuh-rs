@@ -10,7 +10,10 @@ use wazuh_rs::{
     agents::GroupAssignment,
     content::ContentKind,
     health::Daemon,
-    indexer::{AlertQuery, CveId, InventoryKind, InventoryQuery, TimeRange, VulnerabilityQuery},
+    indexer::{
+        AlertQuery, CveId, Indicator, InventoryDocument, InventoryKind, InventoryQuery, TimeRange,
+        VulnerabilityQuery,
+    },
     indexer_security::{IndexPermission, RoleDefinition, RoleMappingDefinition, UserDefinition},
     poll::{WaitOptions, WaitOutcome},
     rule_authoring::{CustomRule, ListLookup, RuleFile},
@@ -537,6 +540,108 @@ impl Fixture {
             }
         })
         .await?;
+        // Every index the agent container fills, with a field that proves the
+        // document decoded into its typed form. Services are missing, because
+        // syscollector reads them over D-Bus and the container has none.
+        for kind in [
+            InventoryKind::Processes,
+            InventoryKind::Users,
+            InventoryKind::Groups,
+            InventoryKind::System,
+            InventoryKind::Hardware,
+            InventoryKind::Networks,
+            InventoryKind::Interfaces,
+            InventoryKind::Protocols,
+            InventoryKind::Ports,
+        ] {
+            let query = InventoryQuery::new(kind).agent(&self.agent);
+            let prefix = kind.default_indices().trim_end_matches('*');
+            eventually(async || match self.indexer.search_inventory(&query).await {
+                Ok(response) => Ok(response.hits.hits.iter().any(|hit| {
+                    let document = &hit.source;
+                    let host = document.host.as_ref();
+                    let network = document.network.as_ref();
+                    // The compatibility suite left its own documents for this agent.
+                    hit.index.starts_with(prefix)
+                        && !hit.index.ends_with("wazuh-rs-fixture")
+                        && document.agent.as_ref().and_then(|agent| agent.id.as_ref())
+                            == Some(&self.agent)
+                        && match kind {
+                            InventoryKind::Processes => document
+                                .process
+                                .as_ref()
+                                .is_some_and(|process| process.name.is_some()),
+                            InventoryKind::Ports => document
+                                .source
+                                .as_ref()
+                                .is_some_and(|source| source.port.is_some()),
+                            InventoryKind::Users => document
+                                .user
+                                .as_ref()
+                                .is_some_and(|user| user.name.is_some()),
+                            InventoryKind::Groups => document
+                                .group
+                                .as_ref()
+                                .is_some_and(|group| group.name.is_some()),
+                            InventoryKind::System => host.is_some_and(|host| {
+                                host.hostname.is_some()
+                                    && host.os.as_ref().is_some_and(|os| os.platform.is_some())
+                            }),
+                            InventoryKind::Hardware => host.is_some_and(|host| host.cpu.is_some()),
+                            InventoryKind::Networks => network.is_some_and(|net| net.ip.is_some()),
+                            InventoryKind::Protocols => {
+                                network.is_some_and(|net| net.r#type.is_some())
+                            }
+                            InventoryKind::Interfaces => document
+                                .interface
+                                .as_ref()
+                                .is_some_and(|interface| interface.name.is_some()),
+                            _ => false,
+                        }
+                })),
+                Err(Error::Http {
+                    status: StatusCode::NOT_FOUND,
+                    body,
+                    ..
+                }) if body["error"]["type"] == "index_not_found_exception" => Ok(false),
+                Err(error) => Err(error.into()),
+            })
+            .await
+            .map_err(|error| format!("{kind:?}: {error}"))?;
+        }
+
+        // The state index must answer "who has this address now".
+        let networks = self
+            .indexer
+            .search_inventory(&InventoryQuery::new(InventoryKind::Networks).agent(&self.agent))
+            .await?;
+        let address = networks
+            .hits
+            .hits
+            .iter()
+            .find_map(|hit| hit.source.network.as_ref()?.ip.clone())
+            .ok_or("indexed network has no address")?;
+        let holders = self
+            .indexer
+            .search_inventory(
+                &InventoryQuery::new(InventoryKind::Networks)
+                    .indicator(&Indicator::Ip(address.parse()?)),
+            )
+            .await?;
+        let holds_address = |document: &InventoryDocument| {
+            let network = document.network.as_ref();
+            network.is_some_and(|network| network.ip.as_ref() == Some(&address))
+        };
+        let is_agent = |document: &InventoryDocument| {
+            let agent = document.agent.as_ref();
+            agent.and_then(|agent| agent.id.as_ref()) == Some(&self.agent)
+        };
+        let found = &holders.hits.hits;
+        if !found.iter().any(|hit| is_agent(&hit.source))
+            || !found.iter().all(|hit| holds_address(&hit.source))
+        {
+            return Err("address lookup did not return exactly its holders".into());
+        }
         println!(
             "native dpkg inventory: agent={}, version={expected}",
             self.agent
@@ -963,6 +1068,15 @@ impl Fixture {
             || initial.affected_items[0].status.as_deref() != Some("active")
         {
             return Err("upgrade agent does not match the enrolled source version".into());
+        }
+        let outdated = successful(self.manager.agents().outdated(&Query::new()).await?)?;
+        if !outdated.affected_items.iter().any(|item| item.id == *agent)
+            || outdated
+                .affected_items
+                .iter()
+                .any(|item| item.id == self.agent)
+        {
+            return Err("outdated agents do not match the enrolled versions".into());
         }
 
         let accepted = successful(

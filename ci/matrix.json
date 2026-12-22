@@ -1,5 +1,5 @@
 {
-  "suite_revision": 3,
+  "suite_revision": 4,
   "platform": "linux/amd64",
   "catchup_cases": [
     "groups.add_replace_and_checksum_synchronization",
@@ -38,7 +38,12 @@
     "indexer.inventory_services",
     "indexer.inventory_users",
     "indexer.inventory_browser_extensions",
-    "indexer.aggregations_and_timeline"
+    "indexer.aggregations_and_timeline",
+    "agents.fleet_summaries",
+    "agents.import_and_replacement",
+    "security.tokens_run_as_and_settings",
+    "detection.catalogs_and_event_injection",
+    "manager.restart_and_active_configuration"
   ],
   "agent_base": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02",
   "fixture_dependencies": {
