@@ -642,9 +642,17 @@
     },
     "POST /agents": {
       "source": "src/manager/agents.rs",
-      "test": "tests/manager.rs:configuration_inventory_and_registration_use_their_actual_envelopes",
+      "test": "tests/agents.rs:enrollment_states_when_an_existing_agent_may_be_replaced",
       "methods": [
-        "Agents.register"
+        "Agents.register",
+        "Agents.register_replacing"
+      ]
+    },
+    "POST /agents/insert": {
+      "source": "src/manager/agents.rs",
+      "test": "tests/agents.rs:enrollment_states_when_an_existing_agent_may_be_replaced",
+      "methods": [
+        "Agents.insert"
       ]
     },
     "POST /groups": {

@@ -5,10 +5,12 @@ use crate::{
     Acknowledgement, AgentId, AgentTargets, Batch, Error, ManagerClient, Query, Result,
     SecretString, manager::pagination::Pages, protocol::wazuh_time, transport::segment,
 };
+use base64::Engine;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt, time::Duration};
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -107,7 +109,141 @@ pub struct ConfigurationSync {
 #[non_exhaustive]
 pub struct Registration {
     pub id: AgentId,
+    /// The line for the agent's `client.keys`, base64-encoded: ID, name, IP and
+    /// key. [`AgentImport::from_enrollment_key`] reads it.
     pub key: SecretString,
+}
+
+/// When a new enrollment may remove an agent that has the same name, IP or ID.
+///
+/// By default the old agent must be registered and disconnected for more than an
+/// hour. The new agent gets its own ID, so past alerts stay under the old one.
+#[derive(Debug, Clone, Copy)]
+#[must_use]
+pub struct ReplaceExisting {
+    disconnected_for: Option<Duration>,
+    registered_for: Duration,
+}
+
+impl Default for ReplaceExisting {
+    fn default() -> Self {
+        let hour = Duration::from_secs(60 * 60);
+        Self {
+            disconnected_for: Some(hour),
+            registered_for: hour,
+        }
+    }
+}
+
+impl ReplaceExisting {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Requires the old agent to be disconnected for this long, in whole seconds.
+    pub fn disconnected_for(mut self, duration: Duration) -> Self {
+        self.disconnected_for = Some(duration);
+        self
+    }
+
+    /// Replaces the old agent even while it is connected.
+    pub fn even_if_connected(mut self) -> Self {
+        self.disconnected_for = None;
+        self
+    }
+
+    /// Requires the old registration to be at least this old, in whole seconds.
+    pub fn registered_for(mut self, duration: Duration) -> Self {
+        self.registered_for = duration;
+        self
+    }
+}
+
+/// The `force` object. It is always sent: without it the manager applies the
+/// policy in its own `<auth><force>` settings, which can replace an agent.
+fn force(replace: Option<&ReplaceExisting>) -> Value {
+    let Some(replace) = replace else {
+        return json!({"enabled": false});
+    };
+
+    let mut disconnected = json!({"enabled": replace.disconnected_for.is_some()});
+    if let Some(duration) = replace.disconnected_for {
+        disconnected["value"] = json!(format!("{}s", duration.as_secs()));
+    }
+    json!({
+        "enabled": true,
+        "disconnected_time": disconnected,
+        "after_registration_time": format!("{}s", replace.registered_for.as_secs()),
+    })
+}
+
+/// An agent to enroll under an ID and key it already has, such as when moving it
+/// to another manager. The endpoint then connects without a new enrollment.
+#[derive(Clone)]
+#[must_use]
+pub struct AgentImport {
+    id: AgentId,
+    name: String,
+    ip: String,
+    key: SecretString,
+}
+
+/// Omits the key.
+impl fmt::Debug for AgentImport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentImport")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("ip", &self.ip)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AgentImport {
+    /// `key` is the last field of the agent's `client.keys` line: 64 letters and
+    /// digits. `ip` is an address, a CIDR block or `any`.
+    pub fn new(id: AgentId, name: &str, ip: &str, key: SecretString) -> Result<Self> {
+        id.require_endpoint()?;
+        enrollment_identity(name, ip)?;
+        let secret = key.expose_secret();
+        if secret.len() != 64 || !secret.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return Err(Error::invalid("key", "must be 64 letters and digits"));
+        }
+        Ok(Self {
+            id,
+            name: name.into(),
+            ip: ip.into(),
+            key,
+        })
+    }
+
+    /// Reads the base64 form that [`Agents::enrollment_key`] and
+    /// [`Agents::register`] return.
+    pub fn from_enrollment_key(key: &SecretString) -> Result<Self> {
+        let malformed = || Error::invalid("key", "is not a base64 client.keys line");
+        let bytes = Zeroizing::new(
+            base64::engine::general_purpose::STANDARD
+                .decode(key.expose_secret())
+                .map_err(|_| malformed())?,
+        );
+        let line = std::str::from_utf8(&bytes).map_err(|_| malformed())?;
+
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let [id, name, ip, key] = fields[..] else {
+            return Err(malformed());
+        };
+        Self::new(AgentId::new(id)?, name, ip, SecretString::new(key))
+    }
+}
+
+fn enrollment_identity(name: &str, ip: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(Error::invalid("name", "cannot be empty"));
+    }
+    if ip.is_empty() {
+        return Err(Error::invalid("ip", "cannot be empty"));
+    }
+    Ok(())
 }
 
 /// Controls `force_single_group` on both single and bulk assignments.
@@ -165,26 +301,73 @@ impl Agents<'_> {
         self.get_with_query(id, &Query::new().select("id,name,status").limit(1))
             .await
     }
-    /// Registers an agent and returns its enrollment key directly.
+    /// Registers an agent and returns its enrollment key directly. Fails when
+    /// another agent has the same name or IP.
     ///
     /// `POST /agents`. RBAC: `agent:create`.
     /// An immediate read can briefly report item error 1701 (agent does not exist).
     pub async fn register(self, name: &str, ip: &str) -> Result<Registration> {
-        if name.is_empty() {
-            return Err(Error::invalid("name", "cannot be empty"));
-        }
-        if ip.is_empty() {
-            return Err(Error::invalid("ip", "cannot be empty"));
-        }
+        self.create(name, ip, None).await
+    }
+
+    /// Registers an agent like [`Self::register`], first removing an agent with the
+    /// same name or IP if it meets the conditions.
+    ///
+    /// `POST /agents`. RBAC: `agent:create`.
+    pub async fn register_replacing(
+        self,
+        name: &str,
+        ip: &str,
+        replace: &ReplaceExisting,
+    ) -> Result<Registration> {
+        self.create(name, ip, Some(replace)).await
+    }
+
+    async fn create(
+        self,
+        name: &str,
+        ip: &str,
+        replace: Option<&ReplaceExisting>,
+    ) -> Result<Registration> {
+        enrollment_identity(name, ip)?;
         self.0
             .data(
                 Method::POST,
                 &["agents"],
                 &[],
-                Some(&json!({"name": name, "ip": ip})),
+                Some(&json!({"name": name, "ip": ip, "force": force(replace)})),
             )
             .await
     }
+
+    /// Enrolls an agent under its existing ID and key. Without `replace` it fails
+    /// when another agent has the same ID, name or IP.
+    ///
+    /// The endpoint must also be pointed at this manager. The agent stays
+    /// registered on the old one until you remove it there.
+    ///
+    /// `POST /agents/insert`. RBAC: `agent:create`.
+    pub async fn insert(
+        self,
+        agent: &AgentImport,
+        replace: Option<&ReplaceExisting>,
+    ) -> Result<Registration> {
+        self.0
+            .data(
+                Method::POST,
+                &["agents", "insert"],
+                &[],
+                Some(&json!({
+                    "id": agent.id,
+                    "name": agent.name,
+                    "ip": agent.ip,
+                    "key": agent.key.expose_secret(),
+                    "force": force(replace),
+                })),
+            )
+            .await
+    }
+
     /// Removes the selected IDs regardless of status or age (`all`, `0s`).
     ///
     /// `DELETE /agents`. RBAC: `agent:delete`.
