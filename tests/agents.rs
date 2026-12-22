@@ -66,6 +66,28 @@ async fn node_members_excludes_other_nodes_and_the_manager() {
 }
 
 #[tokio::test]
+async fn node_members_reads_all_agents_for_a_name_that_wazuh_would_rewrite() {
+    let server = Server::start(|request| {
+        assert_eq!(request.path, "/agents");
+        // As a filter, `10.10` would become `10.1` and `null` an empty column.
+        assert!(!request.query.contains_key("node_name"));
+        let agents = json!([
+            {"id":"001","node_name":"10.10"},
+            {"id":"002","node_name":"10.1"},
+            {"id":"003","node_name":"null"},
+            {"id":"004"}
+        ]);
+        Reply::json(200, batch(agents, 4))
+    })
+    .await;
+
+    let client = server.manager();
+    let agents = client.agents();
+    assert_eq!(agents.node_members("10.10").await.unwrap(), [agent("001")]);
+    assert_eq!(agents.node_members("null").await.unwrap(), [agent("003")]);
+}
+
+#[tokio::test]
 async fn group_members_excludes_groups_that_wazuh_matches_by_pattern() {
     let server = Server::start(|request| {
         assert_eq!(request.path, "/groups/web_1/agents");

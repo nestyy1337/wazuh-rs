@@ -595,16 +595,22 @@ impl Agents<'_> {
     /// reasons. It ignores case, treats `all` as every agent, and leaves out
     /// disconnected agents without reporting them.
     ///
+    /// The result lacks agents that the user may not read. Agents that never
+    /// connected have the node `unknown`.
+    ///
     /// `GET /agents`. RBAC: `agent:read`.
     pub async fn node_members(self, node: &str) -> Result<Vec<AgentId>> {
         segment("node", node)?;
+
+        // Wazuh rewrites a filter value that reads as JSON: `10.10` becomes `10.1`
+        // and `null` an empty column. Such names are only compared below.
+        let mut query = Query::new().select("id,node_name");
+        if serde_json::from_str::<Value>(node).is_err() {
+            query = query.filter("node_name", node);
+        }
+
         self.0
-            .pages(
-                vec!["agents".into()],
-                Query::new()
-                    .filter("node_name", node)
-                    .select("id,node_name"),
-            )
+            .pages(vec!["agents".into()], query)
             .items()
             .try_filter(|agent: &Agent| {
                 let matches = agent.extra.get("node_name").and_then(Value::as_str) == Some(node);
