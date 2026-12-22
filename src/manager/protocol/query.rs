@@ -11,6 +11,13 @@ use std::collections::BTreeMap;
 /// so check the specification before using this for another route.
 pub(in crate::manager) fn target_params(targets: &AgentTargets) -> Result<Vec<(String, String)>> {
     let ids = targets.checked_ids()?;
+    if ids.len() > AgentTargets::MAX_PER_REQUEST {
+        return Err(Error::invalid(
+            "agents",
+            "exceed 1000 per request; split them with AgentTargets::chunks",
+        ));
+    }
+
     let mut list = String::with_capacity(ids.len() * 4);
     for id in ids {
         if !list.is_empty() {
