@@ -41,50 +41,34 @@ async fn reconnects_keep_every_receipt() {
 }
 
 #[tokio::test]
-async fn node_members_excludes_other_nodes_and_the_manager() {
+async fn node_members_compares_every_agent_with_the_exact_node() {
     let server = Server::start(|request| {
         assert_eq!(request.path, "/agents");
         assert_eq!(request.query["select"], "id,node_name");
-        // Wazuh ignores case, and drops the filter for `all`.
-        assert!(["worker", "all"].contains(&request.query["node_name"].as_str()));
+        // As a filter, Wazuh would rewrite `10.10` and `123e4567`, ignore the case
+        // of `worker` and drop `all`.
+        assert!(!request.query.contains_key("node_name"));
         let agents = json!([
             {"id":"000","node_name":"worker"},
             {"id":"001","node_name":"worker"},
             {"id":"002","node_name":"Worker"},
-            {"id":"003"}
+            {"id":"003","node_name":"10.10"},
+            {"id":"004","node_name":"10.1"},
+            {"id":"005","node_name":"123e4567"},
+            {"id":"006"}
         ]);
-        Reply::json(200, batch(agents, 4))
+        Reply::json(200, batch(agents, 7))
     })
     .await;
 
     let client = server.manager();
     let agents = client.agents();
-    assert_eq!(agents.node_members("worker").await.unwrap(), [agent("001")]);
+    for (node, member) in [("worker", "001"), ("10.10", "003"), ("123e4567", "005")] {
+        assert_eq!(agents.node_members(node).await.unwrap(), [agent(member)]);
+    }
     assert_eq!(agents.node_members("all").await.unwrap(), []);
     assert!(agents.node_members("").await.is_err());
-    assert_eq!(server.requests().len(), 2);
-}
-
-#[tokio::test]
-async fn node_members_reads_all_agents_for_a_name_that_wazuh_would_rewrite() {
-    let server = Server::start(|request| {
-        assert_eq!(request.path, "/agents");
-        // As a filter, `10.10` would become `10.1` and `null` an empty column.
-        assert!(!request.query.contains_key("node_name"));
-        let agents = json!([
-            {"id":"001","node_name":"10.10"},
-            {"id":"002","node_name":"10.1"},
-            {"id":"003","node_name":"null"},
-            {"id":"004"}
-        ]);
-        Reply::json(200, batch(agents, 4))
-    })
-    .await;
-
-    let client = server.manager();
-    let agents = client.agents();
-    assert_eq!(agents.node_members("10.10").await.unwrap(), [agent("001")]);
-    assert_eq!(agents.node_members("null").await.unwrap(), [agent("003")]);
+    assert_eq!(server.requests().len(), 4);
 }
 
 #[tokio::test]
