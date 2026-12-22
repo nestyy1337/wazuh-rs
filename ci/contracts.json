@@ -86,6 +86,13 @@
       ],
       "content_kind": "Rules"
     },
+    "DELETE /security/config": {
+      "source": "src/manager/security.rs",
+      "test": "tests/security.rs:token_control_and_login_settings_use_native_routes",
+      "methods": [
+        "Security.reset_configuration"
+      ]
+    },
     "DELETE /security/policies": {
       "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
@@ -119,6 +126,13 @@
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.delete_mapping_rules"
+      ]
+    },
+    "DELETE /security/user/authenticate": {
+      "source": "src/manager/security.rs",
+      "test": "tests/security.rs:token_control_and_login_settings_use_native_routes",
+      "methods": [
+        "Security.log_out"
       ]
     },
     "DELETE /security/users": {
@@ -458,6 +472,13 @@
         "Security.actions"
       ]
     },
+    "GET /security/config": {
+      "source": "src/manager/security.rs",
+      "test": "tests/security.rs:token_control_and_login_settings_use_native_routes",
+      "methods": [
+        "Security.configuration"
+      ]
+    },
     "GET /security/policies": {
       "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
@@ -672,7 +693,14 @@
       "source": "src/manager/client/auth.rs",
       "test": "tests/manager.rs:concurrent_requests_share_login_and_refresh_after_401",
       "methods": [
-        "ManagerClient.token"
+        "ManagerClient.login"
+      ]
+    },
+    "POST /security/user/authenticate/run_as": {
+      "source": "src/manager/client/auth.rs",
+      "test": "tests/security.rs:run_as_logs_in_with_the_context_and_renews_a_rejected_token",
+      "methods": [
+        "ManagerClient.login_as"
       ]
     },
     "POST /security/users": {
@@ -822,6 +850,13 @@
       ],
       "content_kind": "Rules"
     },
+    "PUT /security/config": {
+      "source": "src/manager/security.rs",
+      "test": "tests/security.rs:token_control_and_login_settings_use_native_routes",
+      "methods": [
+        "Security.replace_configuration"
+      ]
+    },
     "PUT /security/policies/{policy_id}": {
       "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
@@ -843,11 +878,25 @@
         "Security.replace_mapping_rule"
       ]
     },
+    "PUT /security/user/revoke": {
+      "source": "src/manager/security.rs",
+      "test": "tests/security.rs:token_control_and_login_settings_use_native_routes",
+      "methods": [
+        "Security.revoke_all_tokens"
+      ]
+    },
     "PUT /security/users/{user_id}": {
       "source": "src/manager/security.rs",
       "test": "tests/security.rs:users_roles_policies_and_mapping_rules_follow_native_contracts",
       "methods": [
         "Security.change_password"
+      ]
+    },
+    "PUT /security/users/{user_id}/run_as": {
+      "source": "src/manager/security.rs",
+      "test": "tests/security.rs:token_control_and_login_settings_use_native_routes",
+      "methods": [
+        "Security.set_run_as"
       ]
     },
     "PUT /syscheck": {

@@ -1,8 +1,8 @@
 //! Manager RBAC administration. Indexer permissions are a separate contract.
 
 use crate::{
-    Batch, Error, ManagerClient, Method, Query, Result, SecretString, error::Deferred,
-    manager::pagination::Pages,
+    Acknowledgement, Batch, Error, ManagerClient, Method, Query, Result, SecretString,
+    error::Deferred, manager::pagination::Pages,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -268,6 +268,38 @@ impl PolicyDefinition {
     }
 }
 
+/// What a user may do when no policy covers an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum RbacMode {
+    /// Denies whatever no policy allows. The manager's default.
+    White,
+    /// Allows whatever no policy denies.
+    Black,
+}
+
+/// Login settings for the whole manager API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SecurityConfiguration {
+    /// Token lifetime in seconds. The manager accepts 30 or more and defaults to 900.
+    /// This client renews a token 30 seconds before it expires, so a lifetime near
+    /// the minimum makes it log in before every request.
+    pub auth_token_exp_timeout: u64,
+    pub rbac_mode: RbacMode,
+}
+
+impl SecurityConfiguration {
+    /// Takes every setting, because an update replaces them all.
+    pub fn new(auth_token_exp_timeout: u64, rbac_mode: RbacMode) -> Self {
+        Self {
+            auth_token_exp_timeout,
+            rbac_mode,
+        }
+    }
+}
+
 /// Manager `/security` operations. ID slices must be nonempty.
 ///
 /// Batch methods retain item failures. Assigning or removing associations is
@@ -353,6 +385,134 @@ impl Security<'_> {
     pub async fn current_user(self) -> Result<Batch<CurrentUser>> {
         self.0
             .batch(Method::GET, &["security", "users", "me"], &[], None)
+            .await
+    }
+
+    /// Revokes the tokens of the current user, including this client's. For a
+    /// [`ManagerAuth::run_as`](crate::ManagerAuth::run_as) client that user is the
+    /// service account, so this logs out everyone it represents.
+    ///
+    /// **Do not rely on this for a leaked token.** Use
+    /// [`Self::revoke_all_tokens`]. The manager reports success, but a token can
+    /// stay valid until it expires:
+    ///
+    /// - The manager checks tokens in two processes by default, each with its own
+    ///   cache. Up to 4.14.12, one of them can miss the revocation.
+    /// - Before 4.14.8, nothing is revoked for a user without roles of its own,
+    ///   which is typical for a run-as service account.
+    ///
+    /// A client with credentials logs in again on its next request. The manager
+    /// compares whole seconds, so a token issued in the same second is rejected
+    /// too and that request can still fail with HTTP 401.
+    ///
+    /// `DELETE /security/user/authenticate`.
+    pub async fn log_out(self) -> Result<Acknowledgement> {
+        let receipt = self
+            .0
+            .acknowledged(
+                Method::DELETE,
+                &["security", "user", "authenticate"],
+                &[],
+                None,
+            )
+            .await?;
+
+        // The old token can still work, see above, so a 401 may never come.
+        self.0.forget_token();
+        Ok(receipt)
+    }
+
+    /// Revokes the tokens of all users, including this client's. Use it when an API
+    /// credential leaked, after changing the password: revoking does not stop
+    /// anyone from logging in again.
+    ///
+    /// **On a cluster, success does not prove that every node revoked its tokens.**
+    /// Wazuh skips nodes that are disconnected or that the user may not see, so the
+    /// user needs `cluster:read` for every node. From the others it returns the
+    /// result of only one. If another fails, for example because a daemon is
+    /// stopped there, the call still succeeds and tokens of that node stay valid.
+    ///
+    /// The manager replaces its signing keys, so this covers every token. A client
+    /// with credentials logs in again after the first HTTP 401. A request sent
+    /// before all manager processes have the new keys can still fail with 401.
+    ///
+    /// `PUT /security/user/revoke`. RBAC: `security:revoke`, and `cluster:read` when
+    /// clustering is enabled.
+    pub async fn revoke_all_tokens(self) -> Result<Acknowledgement> {
+        self.0
+            .acknowledged(Method::PUT, &["security", "user", "revoke"], &[], None)
+            .await
+    }
+
+    /// Allows or forbids [`ManagerAuth::run_as`](crate::ManagerAuth::run_as)
+    /// logins for a user and revokes the user's tokens, with the same exceptions as
+    /// [`Self::log_out`].
+    ///
+    /// `PUT /security/users/{user_id}/run_as`. RBAC: `security:edit_run_as`.
+    pub async fn set_run_as(self, user: SecurityId, allow: bool) -> Result<Batch<User>> {
+        self.0
+            .batch(
+                Method::PUT,
+                &["security", "users", &user.get().to_string(), "run_as"],
+                &[("allow_run_as".into(), allow.to_string())],
+                None,
+            )
+            .await
+    }
+
+    /// Reads the token lifetime and RBAC mode.
+    ///
+    /// `GET /security/config`. RBAC: `security:read_config`.
+    pub async fn configuration(self) -> Result<SecurityConfiguration> {
+        self.0
+            .data(Method::GET, &["security", "config"], &[], None)
+            .await
+    }
+
+    /// Replaces the token lifetime and RBAC mode, and revokes the tokens of all
+    /// users. On a cluster it skips disconnected nodes, and a node that fails can go
+    /// unreported, as with [`Self::revoke_all_tokens`]. Unlike there, it does not
+    /// matter which nodes the user may see. Later requests behave as described
+    /// there. An error can arrive after the settings changed.
+    ///
+    /// This always sends both fields. The manager stores only what it receives: an
+    /// omitted field makes it reject valid tokens and returns to its default at
+    /// the next restart.
+    ///
+    /// `PUT /security/config`. RBAC: `security:update_config`.
+    pub async fn replace_configuration(
+        self,
+        configuration: &SecurityConfiguration,
+    ) -> Result<Acknowledgement> {
+        if configuration.auth_token_exp_timeout < 30 {
+            return Err(Error::invalid(
+                "auth_token_exp_timeout",
+                "must be at least 30 seconds",
+            ));
+        }
+        self.0
+            .acknowledged(
+                Method::PUT,
+                &["security", "config"],
+                &[],
+                Some(&json!(configuration)),
+            )
+            .await
+    }
+
+    /// Restores the settings that the manager started with, and revokes tokens like
+    /// [`Self::replace_configuration`].
+    ///
+    /// **These are Wazuh's defaults only if the manager started with them.** At
+    /// startup Wazuh overwrites its defaults with the stored settings, so after a
+    /// restart a reset can keep mode `black` and still report success. To be sure
+    /// of the defaults, pass `SecurityConfiguration::new(900, RbacMode::White)` to
+    /// [`Self::replace_configuration`].
+    ///
+    /// `DELETE /security/config`. RBAC: `security:update_config`.
+    pub async fn reset_configuration(self) -> Result<Acknowledgement> {
+        self.0
+            .acknowledged(Method::DELETE, &["security", "config"], &[], None)
             .await
     }
 
