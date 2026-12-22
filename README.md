@@ -14,7 +14,7 @@ Add these dependencies to `Cargo.toml`:
 
 ```toml
 [dependencies]
-wazuh-rs = "0.1"
+wazuh-rs = "0.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

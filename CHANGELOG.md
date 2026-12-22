@@ -2,7 +2,7 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0, minor releases can contain breaking changes.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-22)
 
 - Fixed: requests sent after about five idle seconds no longer fail with "connection closed before message completed". The client drops idle connections before the manager does, and retries reads whose connection closed before an answer. Raw GET requests to `_search/scroll` are no longer retried at all, because a repeat could skip a page.
 - Fixed: `diagnostics().timed_out` is true when the manager times out a request (API code 3021). It matched a body field Wazuh does not send.
