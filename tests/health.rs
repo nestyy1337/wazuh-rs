@@ -188,9 +188,10 @@ async fn health_errors_are_not_converted_to_empty_healthy_results() {
             .await
             .is_err()
     );
+    assert!(health.manager_logs(&Query::new().limit(501)).await.is_err());
     assert!(
         health
-            .manager_logs(&Query::new().limit(2001))
+            .node_logs("worker1", &Query::new().limit(501))
             .await
             .is_err()
     );

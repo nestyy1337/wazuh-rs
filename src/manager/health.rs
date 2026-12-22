@@ -140,9 +140,11 @@ fn daemon_query(daemons: &[Daemon]) -> Vec<(String, String)> {
     }
 }
 
+/// The specification caps a log page at 500 entries, although the manager keeps
+/// the last 2000.
 fn logs_query(query: &Query) -> Result<Vec<(String, String)>> {
-    if query.limit > 2000 {
-        return Err(Error::invalid("limit", "must be 1 to 2000 for logs"));
+    if query.limit > 500 {
+        return Err(Error::invalid("limit", "must be 1 to 500 for logs"));
     }
     query.params()
 }
@@ -225,7 +227,8 @@ impl Health<'_> {
             .await
     }
 
-    /// Wazuh exposes only its last 2000 log entries, not a historical log export.
+    /// Reads up to 500 entries per page. Wazuh exposes only its last 2000 log
+    /// entries, not a historical log export.
     pub async fn manager_logs(self, query: &Query) -> Result<Batch<LogEntry>> {
         self.0
             .batch(Method::GET, &["manager", "logs"], &logs_query(query)?, None)
@@ -298,7 +301,7 @@ impl Health<'_> {
             .await
     }
 
-    /// Wazuh exposes only the node's last 2000 log entries.
+    /// Reads up to 500 entries per page from the node's last 2000.
     pub async fn node_logs(self, node: &str, query: &Query) -> Result<Batch<LogEntry>> {
         segment("node", node)?;
         self.0
