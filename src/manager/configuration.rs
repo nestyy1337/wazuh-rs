@@ -5,9 +5,9 @@ use crate::{
     Acknowledgement, AgentId, Batch, Error, ManagerClient, Method, RequestBody, Result,
     manager::{
         poll::{self, Observation, WaitOptions, WaitOutcome},
-        protocol::text_from,
+        protocol::{batch_from, node_name, text_from},
     },
-    transport::segment,
+    transport::{JsonResponse, segment},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -171,7 +171,8 @@ impl Configuration<'_> {
     /// [`Self::validate_manager`]. On a cluster use [`Self::restart_nodes`],
     /// because any node may answer.
     ///
-    /// `PUT /manager/restart`. RBAC: `manager:read`, `manager:restart`.
+    /// `PUT /manager/restart`. RBAC: `manager:read`, `manager:restart`, or
+    /// `cluster:read`, `cluster:restart` when clustering is enabled.
     pub async fn restart_manager(self) -> Result<Batch<String>> {
         self.0
             .batch(Method::PUT, &["manager", "restart"], &[], None)
@@ -182,9 +183,12 @@ impl Configuration<'_> {
     /// request. Use [`Self::restart_all_nodes`] to target all visible nodes.
     ///
     /// Receipts have the same meaning as in [`Self::restart_manager`]. Check
-    /// `failed_items` for nodes that did not accept the restart. A master that
-    /// failed to restart next to other nodes is only missing from
-    /// `affected_items`.
+    /// `failed_items` for nodes that did not accept the restart.
+    ///
+    /// Wazuh 4.14 restarts the master after the other nodes. If the master then
+    /// refuses, for example because of missing permissions, the whole call is an
+    /// error although the other nodes are already restarting. Earlier versions
+    /// restart all nodes at the same time.
     ///
     /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
     pub async fn restart_nodes(self, nodes: &[&str]) -> Result<Batch<String>> {
@@ -195,8 +199,8 @@ impl Configuration<'_> {
         self.send_cluster_restart(&nodes_query(nodes)?).await
     }
 
-    /// Restarts all visible cluster nodes, workers first. Receipts have the same
-    /// meaning as in [`Self::restart_nodes`].
+    /// Restarts all visible cluster nodes. Order, receipts and errors are the same
+    /// as in [`Self::restart_nodes`].
     ///
     /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
     pub async fn restart_all_nodes(self) -> Result<Batch<String>> {
@@ -204,7 +208,7 @@ impl Configuration<'_> {
     }
 
     // `wait_for_complete` is left out on purpose: 4.14.11 rejects it on both
-    // restart routes, and the manager already waits for the workers' answers.
+    // restart routes and always waits for the workers' answers.
     async fn send_cluster_restart(self, query: &[(String, String)]) -> Result<Batch<String>> {
         let mut batch: Batch<String> = self
             .0
@@ -214,19 +218,25 @@ impl Configuration<'_> {
         // 4.14 restarts the master after the workers. It then reports a master
         // named next to them as restarted and also as unknown (1730).
         let restarted = &batch.affected_items;
-        for failure in &mut batch.failed_items {
-            if failure.error.code == 1730 {
-                let before = failure.id.len();
-                failure
-                    .id
-                    .retain(|id| !restarted.iter().any(|node| id == node.as_str()));
-                let removed = before - failure.id.len();
-                batch.total_failed_items = batch.total_failed_items.saturating_sub(removed);
+        let mut removed = 0;
+        batch.failed_items.retain_mut(|failure| {
+            if failure.error.code != 1730 {
+                return true;
             }
-        }
-        batch.failed_items.retain(|failure| !failure.id.is_empty());
-        if batch.failed_items.is_empty() {
+
+            let before = failure.id.len();
+            failure
+                .id
+                .retain(|id| !restarted.iter().any(|node| id == node.as_str()));
+            removed += before - failure.id.len();
+            !failure.id.is_empty()
+        });
+
+        batch.total_failed_items = batch.total_failed_items.saturating_sub(removed);
+        if removed > 0 && batch.failed_items.is_empty() {
             batch.error = 0;
+            // It still says that some nodes failed.
+            batch.message = None;
         }
         Ok(batch)
     }
@@ -301,7 +311,8 @@ impl Configuration<'_> {
 
     /// Reads the complete `ossec.conf` as text with `raw=true`.
     ///
-    /// `GET /manager/configuration`. RBAC: `manager:read`.
+    /// `GET /manager/configuration`. RBAC: `manager:read`, or `cluster:read` when
+    /// clustering is enabled.
     pub async fn manager(self) -> Result<String> {
         text_from(
             self.0
@@ -321,14 +332,15 @@ impl Configuration<'_> {
     /// The manager validates the file and restores the previous one if that
     /// fails. The rejection is an [`Error::PartialBatch`] whose item failure has
     /// the reason. For an invalid setting that is usually code 1908 with the
-    /// parser's message.
+    /// parser's message. On success `extra["data"]` names the node that stored it.
     ///
-    /// `PUT /manager/configuration`. RBAC: `manager:update_config`.
+    /// `PUT /manager/configuration`. RBAC: `manager:update_config`, or
+    /// `cluster:update_config` when clustering is enabled.
     pub async fn replace_manager(self, xml: &str) -> Result<Acknowledgement> {
         require_content(xml)?;
-        let batch: Batch<String> = self
+        let response = self
             .0
-            .batch_body(
+            .response_json(
                 Method::PUT,
                 &["manager", "configuration"],
                 &[],
@@ -338,7 +350,7 @@ impl Configuration<'_> {
                 }),
             )
             .await?;
-        uploaded(batch)
+        uploaded(response)
     }
 
     /// Checks the manager's stored configuration, not arbitrary supplied XML.
@@ -375,7 +387,7 @@ impl Configuration<'_> {
     /// Recent managers mask credentials for users without
     /// `cluster:update_config`, so do not upload what such a user reads.
     pub async fn node(self, node: &str) -> Result<String> {
-        segment("node", node)?;
+        node_name(node)?;
         text_from(
             self.0
                 .raw(
@@ -393,13 +405,14 @@ impl Configuration<'_> {
     /// Nodes do not share this file. Rejections are reported as in
     /// [`Self::replace_manager`].
     ///
-    /// `PUT /cluster/{node_id}/configuration`. RBAC: `cluster:update_config`.
+    /// `PUT /cluster/{node_id}/configuration`. RBAC: `cluster:read`,
+    /// `cluster:update_config`.
     pub async fn replace_node(self, node: &str, xml: &str) -> Result<Acknowledgement> {
-        segment("node", node)?;
+        node_name(node)?;
         require_content(xml)?;
-        let batch: Batch<String> = self
+        let response = self
             .0
-            .batch_body(
+            .response_json(
                 Method::PUT,
                 &["cluster", node, "configuration"],
                 &[],
@@ -409,13 +422,14 @@ impl Configuration<'_> {
                 }),
             )
             .await?;
-        uploaded(batch)
+        uploaded(response)
     }
 
     /// Reads settings in use on the manager that answers, not the stored file.
     /// Compare them with the file to see whether a restart is still needed.
     ///
-    /// `GET /manager/configuration/{component}/{configuration}`. RBAC: `manager:read`.
+    /// `GET /manager/configuration/{component}/{configuration}`. RBAC:
+    /// `manager:read`, or `cluster:read` when clustering is enabled.
     pub async fn active_manager(
         self,
         component: &str,
@@ -443,7 +457,7 @@ impl Configuration<'_> {
         component: &str,
         configuration: &str,
     ) -> Result<Batch<Value>> {
-        segment("node", node)?;
+        node_name(node)?;
         segment("component", component)?;
         segment("configuration", configuration)?;
         self.0
@@ -533,10 +547,7 @@ impl Configuration<'_> {
 
 fn nodes_query(nodes: &[&str]) -> Result<Vec<(String, String)>> {
     for node in nodes {
-        segment("node", node)?;
-        if node.contains(',') {
-            return Err(Error::invalid("node", "cannot contain a comma"));
-        }
+        node_name(node)?;
     }
     Ok(if nodes.is_empty() {
         Vec::new()
@@ -546,11 +557,13 @@ fn nodes_query(nodes: &[&str]) -> Result<Vec<(String, String)>> {
 }
 
 /// One file goes to one node, so a failed item means nothing was replaced.
-fn uploaded(batch: Batch<String>) -> Result<Acknowledgement> {
-    let batch = batch.into_result()?;
+fn uploaded(response: JsonResponse) -> Result<Acknowledgement> {
+    let data = response.value.get("data").cloned();
+    let batch: Batch<String> = batch_from(response)?.into_result()?;
+
     Ok(Acknowledgement {
         message: batch.message,
-        extra: batch.extra,
+        extra: data.map(|data| ("data".into(), data)).into_iter().collect(),
     })
 }
 

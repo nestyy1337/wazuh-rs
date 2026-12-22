@@ -272,7 +272,7 @@ impl ManagerClient {
         Ok(response)
     }
 
-    async fn response_json(
+    pub(super) async fn response_json(
         &self,
         method: Method,
         path: &[&str],

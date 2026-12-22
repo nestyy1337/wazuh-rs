@@ -12,8 +12,8 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wazuh_rs::{
-    AgentId, AgentTargets, Error, ManagerAuth, ManagerClient, Method, Query, RequestBody,
-    RequestOptions, StatusCode, error::Delivery,
+    AgentId, AgentTargets, Error, IndexerAuth, IndexerClient, ManagerAuth, ManagerClient, Method,
+    Query, RequestBody, RequestOptions, StatusCode, error::Delivery,
 };
 
 #[tokio::test]
@@ -675,4 +675,77 @@ async fn reads_survive_a_connection_closed_before_the_answer_but_writes_do_not_r
         }
     ));
     assert_eq!(received.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_raw_scroll_advance_is_not_repeated() {
+    let (url, received) = closing_server().await;
+    let indexer = IndexerClient::builder(url, IndexerAuth::basic("user", "password"))
+        .connection(options())
+        .build()
+        .unwrap();
+
+    // OpenSearch moves the cursor for GET as well, so a repeat would skip a page.
+    let error = indexer
+        .raw_json(
+            Method::GET,
+            &["_search", "scroll"],
+            &[],
+            Some(&json!({"scroll_id": "cursor"})),
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, Error::Transport { .. }));
+    assert_eq!(received.load(Ordering::SeqCst), 1);
+}
+
+/// Answers any number of requests per connection and counts the connections.
+async fn keep_alive_server() -> (String, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let connections = Arc::new(AtomicUsize::new(0));
+    let count = connections.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                while stream
+                    .read_buf(&mut request)
+                    .await
+                    .is_ok_and(|read| read > 0)
+                {
+                    if !request.ends_with(b"\r\n\r\n") {
+                        continue;
+                    }
+
+                    request.clear();
+                    let body = batch(json!([]), 0).to_string();
+                    let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+                    stream.write_all((head + &body).as_bytes()).await.unwrap();
+                }
+            });
+        }
+    });
+    (url, connections)
+}
+
+#[tokio::test]
+async fn idle_connections_are_dropped_before_the_manager_closes_them() {
+    let (url, connections) = keep_alive_server().await;
+    let client = ManagerClient::builder(url, ManagerAuth::bearer("token"))
+        .connection(options())
+        .build()
+        .unwrap();
+
+    client.agents().list(&Query::new()).await.unwrap();
+    client.agents().list(&Query::new()).await.unwrap();
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+
+    // The manager closes connections after 5 idle seconds.
+    tokio::time::sleep(Duration::from_millis(4_300)).await;
+    client.agents().list(&Query::new()).await.unwrap();
+    assert_eq!(connections.load(Ordering::SeqCst), 2);
 }

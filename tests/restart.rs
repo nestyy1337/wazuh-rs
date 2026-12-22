@@ -35,7 +35,13 @@ async fn restarts_name_their_nodes_and_keep_failures() {
     assert_eq!(all.affected_items.len(), 2);
     assert_eq!(server.requests().len(), 3);
 
-    for nodes in [&[][..], &["worker,master"], &["../manager"]] {
+    // Wazuh would run a request for `unknown` on the master.
+    for nodes in [
+        &[][..],
+        &["worker,master"],
+        &["../manager"],
+        &["worker", "unknown"],
+    ] {
         assert!(matches!(
             config.restart_nodes(nodes).await,
             Err(Error::InvalidInput { .. })
@@ -55,13 +61,14 @@ async fn a_restarted_master_is_not_also_a_failure() {
         Reply::json(202, json!({"error":2,"data":{
             "affected_items":["master","worker"],"total_affected_items":2,
             "failed_items":[{"id":unknown,"error":{"code":1730,"message":"Node does not exist"}}],"total_failed_items":unknown.len()
-        }}))
+        },"message":"Restart request was not sent to some nodes"}))
     })
     .await;
     let client = server.manager();
     let config = client.configuration();
 
     let restarted = config.restart_nodes(&["master", "worker"]).await.unwrap();
+    assert_eq!(restarted.message, None);
     assert_eq!(restarted.into_result().unwrap().affected_items.len(), 2);
 
     let partial = config
@@ -71,6 +78,7 @@ async fn a_restarted_master_is_not_also_a_failure() {
     assert!(!partial.is_success());
     assert_eq!(partial.total_failed_items, 1);
     assert_eq!(partial.failed_items[0].id, [json!("absent")]);
+    assert!(partial.message.is_some());
 }
 
 #[tokio::test]
@@ -137,6 +145,7 @@ async fn node_configuration_targets_one_node() {
 
     assert!(config.node("../manager").await.is_err());
     assert!(config.replace_node("worker", " ").await.is_err());
+    assert!(config.replace_node("unknown", xml).await.is_err());
     assert_eq!(server.requests().len(), 6);
 }
 

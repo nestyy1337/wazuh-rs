@@ -1,7 +1,7 @@
 //! Manager API observations of agent, manager and cluster health.
 //! Counters can reset on restart. Connectivity alone does not prove event delivery.
 
-use crate::{AgentId, Batch, Error, ManagerClient, Query, Result, transport::segment};
+use crate::{AgentId, Batch, Error, ManagerClient, Query, Result, manager::protocol::node_name};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -257,10 +257,7 @@ impl Health<'_> {
     /// permission failures are returned as errors, never as healthy empty data.
     pub async fn cluster_health(self, nodes: &[&str]) -> Result<Batch<NodeHealth>> {
         for node in nodes {
-            segment("node", node)?;
-            if node.contains(',') {
-                return Err(Error::invalid("node", "cannot contain a comma"));
-            }
+            node_name(node)?;
         }
         let query = if nodes.is_empty() {
             Vec::new()
@@ -276,7 +273,7 @@ impl Health<'_> {
     ///
     /// `GET /cluster/{node_id}/status`. RBAC: `cluster:read`.
     pub async fn node_status(self, node: &str) -> Result<Batch<DaemonStatus>> {
-        segment("node", node)?;
+        node_name(node)?;
         self.0
             .batch(Method::GET, &["cluster", node, "status"], &[], None)
             .await
@@ -290,7 +287,7 @@ impl Health<'_> {
         node: &str,
         daemons: &[Daemon],
     ) -> Result<Batch<DaemonStats>> {
-        segment("node", node)?;
+        node_name(node)?;
         self.0
             .batch(
                 Method::GET,
@@ -303,7 +300,7 @@ impl Health<'_> {
 
     /// Reads up to 500 entries per page from the node's last 2000.
     pub async fn node_logs(self, node: &str, query: &Query) -> Result<Batch<LogEntry>> {
-        segment("node", node)?;
+        node_name(node)?;
         self.0
             .batch(
                 Method::GET,

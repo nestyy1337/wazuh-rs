@@ -1,14 +1,16 @@
-use crate::{AgentTargets, Error, Result};
+use crate::{AgentTargets, Error, Result, transport::segment};
 use std::collections::BTreeMap;
 
 /// Query parameters for an operation on explicit agents.
 ///
 /// The manager handles agents one at a time and by default abandons the request
 /// after 10 seconds. The agents it already reached stay affected, but their
-/// receipts are lost. `wait_for_complete` turns that limit off, so only the
-/// client's own timeouts apply. Every operation that uses these parameters
-/// accepts it in 4.10.5 through 4.14.x. The manager rejects unknown parameters,
-/// so check the specification before using this for another route.
+/// receipts are lost. `wait_for_complete` turns that limit off. What remains are
+/// the client's own timeouts and, for requests that a cluster forwards to another
+/// node, its `timeout_dapi_request` of 200 seconds. Every operation that uses
+/// these parameters accepts it in 4.10.5 through 4.14.x. The manager rejects
+/// unknown parameters, so check the specification before using this for another
+/// route.
 pub(in crate::manager) fn target_params(targets: &AgentTargets) -> Result<Vec<(String, String)>> {
     let ids = targets.checked_ids()?;
     if ids.len() > AgentTargets::MAX_PER_REQUEST {
@@ -29,6 +31,25 @@ pub(in crate::manager) fn target_params(targets: &AgentTargets) -> Result<Vec<(S
         ("agents_list".into(), list),
         ("wait_for_complete".into(), "true".into()),
     ])
+}
+
+/// Checks the name of one cluster node.
+///
+/// Wazuh runs a request for the node `unknown` on the master instead. It also
+/// reports `unknown` as the node of agents that never connected, so a caller who
+/// takes node names from agents can send it by accident.
+pub(in crate::manager) fn node_name(node: &str) -> Result<()> {
+    segment("node", node)?;
+    if node.contains(',') {
+        return Err(Error::invalid("node", "cannot contain a comma"));
+    }
+    if node == "unknown" {
+        return Err(Error::invalid(
+            "node",
+            "cannot be `unknown`, which would select the master",
+        ));
+    }
+    Ok(())
 }
 
 /// Manager offset pagination and server-side filters. Streams do not provide
