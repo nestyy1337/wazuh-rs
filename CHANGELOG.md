@@ -23,6 +23,9 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 - Added: `Agents::register_replacing` removes a stale agent with the same name or IP. `register` now always tells the manager not to replace one.
 - Added: fleet counts with `Agents::status_summary` and `overview`, and `outdated` and `ungrouped` agent lists.
 - Added: `Detection::send_events` injects events, `lists` reads CDB lists with their entries, and `rule_groups` and `rule_requirements` list the tags rules use.
+- Added: `InventoryKind` covers ports, hotfixes, system, networks, interfaces, protocols, hardware and groups. `InventoryQuery::indicator` finds endpoints that currently have an IP address, user or browser extension hash.
+- Changed: `InventoryDocument::file` is an `InventoryFile` instead of a JSON value. `host`, `group`, `source`, `destination`, `network` and `interface` moved from `extra` to typed fields.
+- Fixed: IP hunts match Sysmon network connections, including the uncompressed form in which Sysmon writes IPv6 addresses.
 
 ## 0.1.0 (2026-12-12)
 
