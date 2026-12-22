@@ -2,7 +2,8 @@ mod common;
 use common::{Reply, Server, batch};
 use futures_util::TryStreamExt;
 use serde_json::json;
-use wazuh_rs::{Error, Query, detection::Requirement};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use wazuh_rs::{Error, ManagerAuth, Query, detection::Requirement};
 
 #[tokio::test]
 async fn rule_and_list_catalogs_page_through_native_routes() {
@@ -104,4 +105,29 @@ async fn events_are_bounded_sent_once_and_keep_partial_failures() {
         ));
     }
     assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn an_expired_login_repeats_the_events_once() {
+    let logins = AtomicUsize::new(0);
+    let server = Server::start(move |request| {
+        if request.path == "/security/user/authenticate" {
+            let token = format!("token-{}", logins.fetch_add(1, Ordering::SeqCst));
+            return Reply::json(200, json!({"data":{"token":token},"error":0}));
+        }
+        assert_eq!(request.body, json!({"events":["event"]}));
+        if request.authorization == "Bearer token-0" {
+            return Reply::json(401, json!({"title":"Unauthorized"}));
+        }
+        Reply::json(200, batch(json!(["event"]), 1))
+    })
+    .await;
+
+    let client = server.manager_auth(ManagerAuth::credentials("user", "secret"));
+    let sent = client.detection().send_events(&["event"]).await.unwrap();
+    assert_eq!(sent.affected_items, ["event"]);
+
+    let paths: Vec<_> = server.requests().into_iter().map(|r| r.path).collect();
+    let login = "/security/user/authenticate";
+    assert_eq!(paths, [login, "/events", login, "/events"]);
 }

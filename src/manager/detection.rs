@@ -321,7 +321,8 @@ impl<'a> Detection<'a> {
     }
 
     /// Reads one page of CDB lists with their entries. Large lists can exceed the
-    /// response size limit, so filter by `filename` or lower the page size.
+    /// response size limit. Filter by `filename`, lower the page size or raise
+    /// [`ConnectionOptions::max_response_bytes`](crate::ConnectionOptions::max_response_bytes).
     ///
     /// One list that Wazuh cannot parse, such as an empty file or one with a blank
     /// line, fails the whole request with code 1800. Filter by the `filename` of
@@ -345,14 +346,15 @@ impl<'a> Detection<'a> {
     ///
     /// The alerts belong to the manager (agent 000) with location `API-Webhook`.
     /// The batch repeats the events that were queued, which does not mean they
-    /// matched a rule. Events over about 65,500 bytes are item failures with code
-    /// 1012, and identical ones share one failure. The manager allows at most 30 of
-    /// these requests per minute.
+    /// matched a rule. Its `Debug` output contains them. Events over about 65,500
+    /// bytes are item failures with code 1012. Events with the same error share one
+    /// failure, and identical ones share one entry in it. By default the manager
+    /// allows 30 of these requests per minute.
     ///
     /// The client never repeats a request that may have queued events. After an
     /// error some can still be queued, so sending them again can duplicate alerts.
-    /// Only an HTTP 401, which the manager sends before it reads the events, leads
-    /// to a new login and one more attempt.
+    /// Only an HTTP 401 leads to a new login and one more attempt, for clients that
+    /// log in with credentials. The manager sends it before it queues any event.
     ///
     /// `POST /events`. RBAC: `event:ingest`.
     pub async fn send_events(self, events: &[impl AsRef<str>]) -> Result<Batch<String>> {
