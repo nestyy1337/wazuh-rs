@@ -192,6 +192,13 @@
         "Health.logcollector_stats"
       ]
     },
+    "GET /cluster/configuration/validation": {
+      "source": "src/manager/configuration.rs",
+      "test": "tests/restart.rs:node_configuration_targets_one_node",
+      "methods": [
+        "Configuration.validate_nodes"
+      ]
+    },
     "GET /cluster/healthcheck": {
       "source": "src/manager/health.rs",
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
@@ -218,6 +225,20 @@
       "test": "tests/health.rs:cluster_queries_preserve_node_identity_synchronization_and_partial_failures",
       "methods": [
         "Health.cluster_status"
+      ]
+    },
+    "GET /cluster/{node_id}/configuration": {
+      "source": "src/manager/configuration.rs",
+      "test": "tests/restart.rs:node_configuration_targets_one_node",
+      "methods": [
+        "Configuration.node"
+      ]
+    },
+    "GET /cluster/{node_id}/configuration/{component}/{configuration}": {
+      "source": "src/manager/configuration.rs",
+      "test": "tests/restart.rs:node_configuration_targets_one_node",
+      "methods": [
+        "Configuration.active_node"
       ]
     },
     "GET /cluster/{node_id}/daemons/stats": {
@@ -314,6 +335,13 @@
       "test": "tests/content.rs:configuration_replacement_is_full_content_without_hidden_reload",
       "methods": [
         "Configuration.validate_manager"
+      ]
+    },
+    "GET /manager/configuration/{component}/{configuration}": {
+      "source": "src/manager/configuration.rs",
+      "test": "tests/restart.rs:node_configuration_targets_one_node",
+      "methods": [
+        "Configuration.active_manager"
       ]
     },
     "GET /manager/daemons/stats": {
@@ -713,6 +741,21 @@
         "Configuration.reload_all_analysisd"
       ]
     },
+    "PUT /cluster/restart": {
+      "source": "src/manager/configuration.rs",
+      "test": "tests/restart.rs:restarts_name_their_nodes_and_keep_failures",
+      "methods": [
+        "Configuration.restart_nodes",
+        "Configuration.restart_all_nodes"
+      ]
+    },
+    "PUT /cluster/{node_id}/configuration": {
+      "source": "src/manager/configuration.rs",
+      "test": "tests/restart.rs:node_configuration_targets_one_node",
+      "methods": [
+        "Configuration.replace_node"
+      ]
+    },
     "PUT /decoders/files/{filename}": {
       "source": "src/manager/content.rs",
       "test": "tests/content.rs:file_lifecycles_preserve_content_and_use_upstream_content_types",
@@ -755,6 +798,13 @@
       "test": "tests/content.rs:configuration_replacement_is_full_content_without_hidden_reload",
       "methods": [
         "Configuration.replace_manager"
+      ]
+    },
+    "PUT /manager/restart": {
+      "source": "src/manager/configuration.rs",
+      "test": "tests/restart.rs:restarts_name_their_nodes_and_keep_failures",
+      "methods": [
+        "Configuration.restart_manager"
       ]
     },
     "PUT /rootcheck": {

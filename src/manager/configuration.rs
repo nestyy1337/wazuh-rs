@@ -1,4 +1,5 @@
-//! Manager and group configuration files, cluster synchronization and analysisd reloads.
+//! Manager, node and group configuration files, restarts, cluster synchronization
+//! and analysisd reloads.
 
 use crate::{
     Acknowledgement, AgentId, Batch, Error, ManagerClient, Method, RequestBody, Result,
@@ -161,6 +162,75 @@ impl Configuration<'_> {
             .await
     }
 
+    /// Restarts the manager that answers the request. Use this to activate a
+    /// configuration written with [`Self::replace_manager`].
+    ///
+    /// A successful batch names the node that accepted the restart, not one that
+    /// finished it. The API goes down shortly afterwards, so expect transport
+    /// errors until the manager is back. Validate the configuration first with
+    /// [`Self::validate_manager`]. On a cluster use [`Self::restart_nodes`],
+    /// because any node may answer.
+    ///
+    /// `PUT /manager/restart`. RBAC: `manager:read`, `manager:restart`.
+    pub async fn restart_manager(self) -> Result<Batch<String>> {
+        self.0
+            .batch(Method::PUT, &["manager", "restart"], &[], None)
+            .await
+    }
+
+    /// Restarts the named cluster nodes. An empty list is rejected before any
+    /// request. Use [`Self::restart_all_nodes`] to target all visible nodes.
+    ///
+    /// Receipts have the same meaning as in [`Self::restart_manager`]. Check
+    /// `failed_items` for nodes that did not accept the restart. A master that
+    /// failed to restart next to other nodes is only missing from
+    /// `affected_items`.
+    ///
+    /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
+    pub async fn restart_nodes(self, nodes: &[&str]) -> Result<Batch<String>> {
+        if nodes.is_empty() {
+            return Err(Error::invalid("nodes", "cannot be empty"));
+        }
+
+        self.send_cluster_restart(&nodes_query(nodes)?).await
+    }
+
+    /// Restarts all visible cluster nodes, workers first. Receipts have the same
+    /// meaning as in [`Self::restart_nodes`].
+    ///
+    /// `PUT /cluster/restart`. RBAC: `cluster:read`, `cluster:restart`.
+    pub async fn restart_all_nodes(self) -> Result<Batch<String>> {
+        self.send_cluster_restart(&[]).await
+    }
+
+    // `wait_for_complete` is left out on purpose: 4.14.11 rejects it on both
+    // restart routes, and the manager already waits for the workers' answers.
+    async fn send_cluster_restart(self, query: &[(String, String)]) -> Result<Batch<String>> {
+        let mut batch: Batch<String> = self
+            .0
+            .batch(Method::PUT, &["cluster", "restart"], query, None)
+            .await?;
+
+        // 4.14 restarts the master after the workers. It then reports a master
+        // named next to them as restarted and also as unknown (1730).
+        let restarted = &batch.affected_items;
+        for failure in &mut batch.failed_items {
+            if failure.error.code == 1730 {
+                let before = failure.id.len();
+                failure
+                    .id
+                    .retain(|id| !restarted.iter().any(|node| id == node.as_str()));
+                let removed = before - failure.id.len();
+                batch.total_failed_items = batch.total_failed_items.saturating_sub(removed);
+            }
+        }
+        batch.failed_items.retain(|failure| !failure.id.is_empty());
+        if batch.failed_items.is_empty() {
+            batch.error = 0;
+        }
+        Ok(batch)
+    }
+
     /// Inspects custom ruleset synchronization, not activation. An empty list
     /// selects all visible nodes; a disabled cluster remains an error.
     pub async fn ruleset_synchronization(
@@ -277,6 +347,109 @@ impl Configuration<'_> {
             .batch(
                 Method::GET,
                 &["manager", "configuration", "validation"],
+                &[],
+                None,
+            )
+            .await
+    }
+
+    /// Checks the stored configuration of cluster nodes. An empty list selects all
+    /// visible nodes. A disabled cluster remains an error.
+    ///
+    /// `GET /cluster/configuration/validation`. RBAC: `cluster:read`.
+    pub async fn validate_nodes(self, nodes: &[&str]) -> Result<Batch<Validation>> {
+        self.0
+            .batch(
+                Method::GET,
+                &["cluster", "configuration", "validation"],
+                &nodes_query(nodes)?,
+                None,
+            )
+            .await
+    }
+
+    /// Reads one node's complete `ossec.conf` as text. [`Self::manager`] reads it
+    /// from whichever node answers.
+    ///
+    /// `GET /cluster/{node_id}/configuration`. RBAC: `cluster:read`.
+    /// Recent managers mask credentials for users without
+    /// `cluster:update_config`, so do not upload what such a user reads.
+    pub async fn node(self, node: &str) -> Result<String> {
+        segment("node", node)?;
+        text_from(
+            self.0
+                .raw(
+                    Method::GET,
+                    &["cluster", node, "configuration"],
+                    &[("raw".into(), "true".into())],
+                    None,
+                )
+                .await?,
+        )
+        .await
+    }
+
+    /// Uploads complete `ossec.conf` content to one node without restarting it.
+    /// Nodes do not share this file. Rejections are reported as in
+    /// [`Self::replace_manager`].
+    ///
+    /// `PUT /cluster/{node_id}/configuration`. RBAC: `cluster:update_config`.
+    pub async fn replace_node(self, node: &str, xml: &str) -> Result<Acknowledgement> {
+        segment("node", node)?;
+        require_content(xml)?;
+        let batch: Batch<String> = self
+            .0
+            .batch_body(
+                Method::PUT,
+                &["cluster", node, "configuration"],
+                &[],
+                Some(RequestBody::Bytes {
+                    bytes: xml.as_bytes(),
+                    content_type: "application/octet-stream",
+                }),
+            )
+            .await?;
+        uploaded(batch)
+    }
+
+    /// Reads settings in use on the manager that answers, not the stored file.
+    /// Compare them with the file to see whether a restart is still needed.
+    ///
+    /// `GET /manager/configuration/{component}/{configuration}`. RBAC: `manager:read`.
+    pub async fn active_manager(
+        self,
+        component: &str,
+        configuration: &str,
+    ) -> Result<Batch<Value>> {
+        segment("component", component)?;
+        segment("configuration", configuration)?;
+        self.0
+            .batch(
+                Method::GET,
+                &["manager", "configuration", component, configuration],
+                &[],
+                None,
+            )
+            .await
+    }
+
+    /// Reads settings in use on one cluster node, not its stored file.
+    ///
+    /// `GET /cluster/{node_id}/configuration/{component}/{configuration}`.
+    /// RBAC: `cluster:read`.
+    pub async fn active_node(
+        self,
+        node: &str,
+        component: &str,
+        configuration: &str,
+    ) -> Result<Batch<Value>> {
+        segment("node", node)?;
+        segment("component", component)?;
+        segment("configuration", configuration)?;
+        self.0
+            .batch(
+                Method::GET,
+                &["cluster", node, "configuration", component, configuration],
                 &[],
                 None,
             )
