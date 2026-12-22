@@ -11,7 +11,7 @@
 //! current files of one agent with [`Fim::files`](crate::manager::fim::Fim::files)
 //! and its `hash` filter.
 //!
-//! # Find endpoints with a connection to an address
+//! # Find endpoints with a TCP connection to an address
 //!
 //! ```no_run
 //! use serde_json::json;
@@ -48,7 +48,8 @@ pub enum InventoryKind {
     BrowserExtensions,
     /// Open sockets. `source` is always the endpoint's own side and
     /// `destination` the remote one, whoever opened the connection. An agent whose
-    /// syscollector does not set `<ports all="yes">` reports only listening ones.
+    /// syscollector does not set `<ports all="yes">` reports only listening TCP
+    /// sockets, but every UDP socket.
     Ports,
     /// Installed Windows updates.
     Hotfixes,
@@ -147,8 +148,9 @@ impl InventoryQuery {
     ///   have it.
     /// - an IP address on either side of ports, or assigned in networks. A
     ///   listening socket matches too.
-    /// - a user in users, or as a member in groups. These are local accounts,
-    ///   without a domain, and the match is case-sensitive.
+    /// - a user in users, or as a member in groups. The match is case-sensitive.
+    ///   Names have no domain, and besides local accounts Wazuh can list
+    ///   directory accounts, so the same name can be another person.
     ///
     /// Any other combination fails the search instead of matching nothing.
     /// Use [`AlertQuery::indicator`](super::AlertQuery::indicator) for past events.

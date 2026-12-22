@@ -65,8 +65,9 @@ impl AlertQuery {
 
     /// Matches an exact term in any of the stock fields for the indicator.
     /// IPs and usernames use source, destination and Windows event fields,
-    /// including those of Sysmon. Usernames are case-sensitive, and Sysmon records
-    /// them with the domain, such as `CORP\alice`.
+    /// including the addresses and the `User` field of Sysmon. Usernames are
+    /// case-sensitive, and Sysmon records them with the domain, such as
+    /// `CORP\alice`.
     /// Hashes use the FIM before/after fields, the `VirusTotal` integration's
     /// fields and `data`. That integration records MD5 and SHA-1 only.
     /// Use [`Self::filter`] for deployment-specific mappings.
@@ -135,7 +136,6 @@ fn indicator_filter(indicator: &Indicator) -> Result<Value> {
             "data.srcuser",
             "data.dstuser",
             "data.win.eventdata.targetUserName",
-            "data.win.eventdata.user",
         ],
         Indicator::FileHash(_) => match value.len() {
             32 => &[
@@ -163,6 +163,13 @@ fn indicator_filter(indicator: &Indicator) -> Result<Value> {
         .iter()
         .map(|field| json!({"term": {(*field): value}}))
         .collect();
+
+    // Wazuh keeps the backslashes of Windows event data escaped, so the account
+    // `CORP\alice` is stored with two of them.
+    if let Indicator::User(_) = indicator {
+        let stored = value.replace('\\', r"\\");
+        should.push(json!({"term": {"data.win.eventdata.user": stored}}));
+    }
 
     // Sysmon writes IPv6 without `::`, and these fields are keywords.
     if let Indicator::Ip(IpAddr::V6(ip)) = indicator {
@@ -238,9 +245,14 @@ mod tests {
 
     #[test]
     fn user_indicators_cover_sysmon() {
-        let clause = indicator_filter(&Indicator::User(r"CORP\alice".into())).unwrap();
+        // From `ruleset/testing/tests/sysmon_eid_3.ini`, as Wazuh indexes it.
+        let event: Value =
+            serde_json::from_str(r#"{"user":"EXCHANGETEST\\\\Administrator"}"#).unwrap();
+
+        let user = Indicator::User(r"EXCHANGETEST\Administrator".into());
+        let clause = indicator_filter(&user).unwrap();
         let should = clause["bool"]["should"].as_array().unwrap();
-        assert!(should.contains(&json!({"term": {"data.win.eventdata.user": r"CORP\alice"}})));
+        assert!(should.contains(&json!({"term": {"data.win.eventdata.user": event["user"]}})));
     }
 
     #[test]
