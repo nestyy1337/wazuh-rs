@@ -9,6 +9,7 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
 - Changed: one request accepts at most 1000 agents. Longer lists could exceed the manager's 16 KiB request limit and fail with HTTP 400. Split them with `AgentTargets::chunks`.
 - Fixed: log pages are limited to 500 entries, as in the manager specification. Limits from 501 to 2000 passed validation and then failed with HTTP 400.
 - Fixed: `CurrentUser` roles carry their mapping rules in `EffectiveRole::rules`. The previous `rule` field was always `None`. Both types now keep unrecognized fields in `extra`.
+- Fixed: `Configuration::replace_manager` reports a rejected `ossec.conf` as `Error::PartialBatch` with the item error, such as code 1908 and the parser's message. It was API error 1 with the reason only in the raw details.
 
 ## 0.1.0 (2026-12-12)
 

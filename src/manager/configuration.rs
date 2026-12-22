@@ -242,11 +242,19 @@ impl Configuration<'_> {
             .await
     }
 
-    /// Uploads complete ossec.conf content. No automatic restart is performed.
+    /// Uploads complete `ossec.conf` content without restarting the manager.
+    ///
+    /// The manager validates the file and restores the previous one if that
+    /// fails. The rejection is an [`Error::PartialBatch`] whose item failure has
+    /// the reason. For an invalid setting that is usually code 1908 with the
+    /// parser's message.
+    ///
+    /// `PUT /manager/configuration`. RBAC: `manager:update_config`.
     pub async fn replace_manager(self, xml: &str) -> Result<Acknowledgement> {
         require_content(xml)?;
-        self.0
-            .acknowledged_body(
+        let batch: Batch<String> = self
+            .0
+            .batch_body(
                 Method::PUT,
                 &["manager", "configuration"],
                 &[],
@@ -255,7 +263,8 @@ impl Configuration<'_> {
                     content_type: "application/octet-stream",
                 }),
             )
-            .await
+            .await?;
+        uploaded(batch)
     }
 
     /// Checks the manager's stored configuration, not arbitrary supplied XML.
@@ -355,6 +364,15 @@ fn nodes_query(nodes: &[&str]) -> Result<Vec<(String, String)>> {
         Vec::new()
     } else {
         vec![("nodes_list".into(), nodes.join(","))]
+    })
+}
+
+/// One file goes to one node, so a failed item means nothing was replaced.
+fn uploaded(batch: Batch<String>) -> Result<Acknowledgement> {
+    let batch = batch.into_result()?;
+    Ok(Acknowledgement {
+        message: batch.message,
+        extra: batch.extra,
     })
 }
 
