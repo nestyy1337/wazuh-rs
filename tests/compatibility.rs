@@ -125,6 +125,28 @@ where
     Err("expected fixture state was not observed within 80 seconds".into())
 }
 
+/// Waits until the manager can read an agent that was registered a moment ago.
+///
+/// The key file and the agent database can get a new agent after the response.
+/// Until then a removal fails with 1701 or 1731 and a replacement with a duplicate
+/// name. For reads only 1701 means "not yet"; anything else fails.
+async fn registered(manager: &ManagerClient, id: &AgentId) -> Result<()> {
+    eventually(|| async {
+        let agent = manager.agents().get(id).await?;
+        if !agent.failed_items.is_empty()
+            && agent
+                .failed_items
+                .iter()
+                .all(|failure| failure.error.code == 1701)
+        {
+            return Ok(false);
+        }
+
+        Ok(successful(agent)?.affected_items.len() == 1)
+    })
+    .await
+}
+
 /// Whether an error is expected while the manager restarts or its API comes back.
 fn restarting(error: &Error) -> bool {
     matches!(
@@ -1068,6 +1090,7 @@ async fn image_compatibility() -> Result<()> {
             "a duplicate ID replaced the registered agent",
         )?;
 
+        registered(&manager, &created.id).await?;
         successful(
             manager
                 .agents()
@@ -1081,6 +1104,7 @@ async fn image_compatibility() -> Result<()> {
             "import changed the agent's ID or key",
         )?;
 
+        registered(&manager, &inserted.id).await?;
         let replace = ReplaceExisting::new().registered_for(Duration::ZERO);
         let replacement = manager
             .agents()
@@ -1090,6 +1114,7 @@ async fn image_compatibility() -> Result<()> {
             replacement.id != created.id,
             "replacement kept the old identity",
         )?;
+        registered(&manager, &replacement.id).await?;
         successful(
             manager
                 .agents()
@@ -1228,22 +1253,7 @@ async fn image_compatibility() -> Result<()> {
             !created.key.expose_secret().is_empty(),
             "registration key missing",
         )?;
-        // A registered agent can take a moment to reach the agent database:
-        // CI on 4.14.11 read it back 10 ms after registration and got item
-        // failure 1701. Only that code means "not yet"; anything else fails.
-        eventually(|| async {
-            let registered = manager.agents().get(&created.id).await?;
-            if !registered.failed_items.is_empty()
-                && registered
-                    .failed_items
-                    .iter()
-                    .all(|failure| failure.error.code == 1701)
-            {
-                return Ok(false);
-            }
-            Ok(successful(registered)?.affected_items.len() == 1)
-        })
-        .await?;
+        registered(&manager, &created.id).await?;
         let removed = successful(
             manager
                 .agents()
