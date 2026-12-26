@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -28,14 +29,21 @@ MAPS = {"properties", "patternProperties", "definitions", "$defs", "responses", 
 LITERALS = {"default", "enum", "const", "value", "scopes", "mapping"}
 
 
+def download_spec(url):
+    # curl can truncate an output file on retry. A pipe retains partial responses.
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "spec.yaml"
+        # The watcher includes the command in issue bodies on failure. Keep it stable.
+        subprocess.run(
+            ["curl", "--fail", "--silent", "--show-error", "--max-time", "30",
+             "--retry", "4", "--retry-all-errors", "--retry-max-time", "60", "--output", path.name, url],
+            cwd=directory, check=True,
+        )
+        return path.read_bytes()
+
+
 def load_spec(location):
-    if location.startswith("https://"):
-        data = subprocess.run(
-            ["curl", "--fail", "--silent", "--show-error", "--retry", "2", "--max-time", "30", location],
-            check=True, capture_output=True,
-        ).stdout
-    else:
-        data = Path(location).read_bytes()
+    data = download_spec(location) if location.startswith("https://") else Path(location).read_bytes()
     document = yaml.safe_load(data)
     if not isinstance(document, dict) or not isinstance(document.get("paths"), dict):
         raise ValueError("specification does not contain an OpenAPI paths object")
