@@ -2,11 +2,14 @@
 
 import copy
 import contextlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
+from threading import Thread
 import unittest
 from unittest.mock import patch
 
@@ -120,6 +123,31 @@ def release(tag, draft=False, prerelease=False):
 
 
 class UpstreamTests(unittest.TestCase):
+    def test_retry_discards_a_partial_specification(self):
+        spec = b"paths: {}\n"
+        responses = iter([spec[:4], spec])
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(spec)))
+                self.end_headers()
+                self.wfile.write(next(responses))
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                with patch.dict(os.environ, {"no_proxy": "127.0.0.1"}):
+                    self.assertEqual(checker.download_spec(url), spec)
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_prerelease_selection_uses_semantic_order_and_skips_superseded_tags(self):
         releases = [release(tag) for tag in [
             "v4.10.6-rc2", "v4.10.6-rc10", "v4.10.6-beta20", "v4.10.6-alpha99",
